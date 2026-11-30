@@ -563,6 +563,48 @@ VALUE rune_gfx_texture_filter(VALUE) {
     return h;
 }
 
+// C6: Wasserfläche. Rune::Gfx.water = {on:, height:, color:, reflectivity:,
+// waves:, alpha:}. nil schaltet ab. Werte werden geklemmt (water_sanitized).
+VALUE rune_gfx_water_set(VALUE, VALUE v) {
+    if (!app().renderer) return v;
+    if (NIL_P(v)) { app().renderer->set_water(gfx::WaterSettings{}); return Qnil; }
+    if (!RB_TYPE_P(v, T_HASH))
+        rb_raise(rb_eArgError, "Rune::Gfx.water braucht einen Hash (on/height/color/...)");
+    gfx::WaterSettings s = app().renderer->water();
+    auto bool_field = [&](const char* key, bool& out) {
+        VALUE f = vm_hash_get(v, key);
+        if (!NIL_P(f)) out = RTEST(f);
+    };
+    auto num_field = [&](const char* key, float& out) {
+        VALUE f = vm_hash_get(v, key);
+        double d;
+        if (!NIL_P(f) && vm_number(f, d)) out = static_cast<float>(d);
+    };
+    bool_field("on", s.on);
+    num_field("height", s.height);
+    num_field("reflectivity", s.reflectivity);
+    num_field("waves", s.waves);
+    num_field("alpha", s.alpha);
+    VALUE col = vm_hash_get(v, "color");
+    double cd;
+    if (!NIL_P(col) && vm_number(col, cd)) s.color = static_cast<std::uint32_t>(cd) & 0xFFFFFF;
+    app().renderer->set_water(s);
+    return v;
+}
+
+VALUE rune_gfx_water(VALUE) {
+    VALUE h = rb_hash_new();
+    if (!app().renderer) return h;
+    const gfx::WaterSettings& s = app().renderer->water();
+    rb_hash_aset(h, ID2SYM(rb_intern("on")), s.on ? Qtrue : Qfalse);
+    rb_hash_aset(h, ID2SYM(rb_intern("height")), DBL2NUM(s.height));
+    rb_hash_aset(h, ID2SYM(rb_intern("color")), UINT2NUM(s.color));
+    rb_hash_aset(h, ID2SYM(rb_intern("reflectivity")), DBL2NUM(s.reflectivity));
+    rb_hash_aset(h, ID2SYM(rb_intern("waves")), DBL2NUM(s.waves));
+    rb_hash_aset(h, ID2SYM(rb_intern("alpha")), DBL2NUM(s.alpha));
+    return h;
+}
+
 // C1: Himmel-Rotation. Rune::Gfx.sky_rotation = [pitch, yaw, roll] (Radiant).
 VALUE rune_gfx_sky_rotation_set(VALUE, VALUE v) {
     if (!app().renderer) return v;
@@ -1296,6 +1338,8 @@ void register_bindings() {
     rb_define_module_function(mGfx, "sky_rotation=", RUBY_METHOD_FUNC(rune_gfx_sky_rotation_set), 1);
     rb_define_module_function(mGfx, "texture_filter", RUBY_METHOD_FUNC(rune_gfx_texture_filter), 0);
     rb_define_module_function(mGfx, "texture_filter=", RUBY_METHOD_FUNC(rune_gfx_texture_filter_set), 1);
+    rb_define_module_function(mGfx, "water", RUBY_METHOD_FUNC(rune_gfx_water), 0);
+    rb_define_module_function(mGfx, "water=", RUBY_METHOD_FUNC(rune_gfx_water_set), 1);
     rb_define_module_function(mGfx, "sun", RUBY_METHOD_FUNC(rune_gfx_sun), 4);
     rb_define_module_function(mGfx, "sky_look", RUBY_METHOD_FUNC(rune_gfx_sky_look), -1);
     rb_define_module_function(mGfx, "shadows=", RUBY_METHOD_FUNC(rune_gfx_shadows_set), 1);

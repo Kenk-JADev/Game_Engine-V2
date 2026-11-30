@@ -17,6 +17,7 @@
 #include "world/sky_settings.h"
 #include "gfx/post_settings.h"
 #include "gfx/texture_filter.h"
+#include "gfx/water_settings.h"
 
 #include <chrono>
 
@@ -140,6 +141,10 @@ public:
     void set_texture_filter(const TextureFilterSettings& s);
     const TextureFilterSettings& texture_filter() const { return m_tex_filter; }
 
+    // C6: Wasserfläche mit Himmel-Reflexion (Fresnel + Wellen). Opt-in.
+    void set_water(const WaterSettings& s) { m_water = water_sanitized(s); }
+    const WaterSettings& water() const { return m_water; }
+
     int  draw_count() const { return static_cast<int>(m_cmds.size()); }
 
     ID3D11Device* device() const { return m_device; }
@@ -156,6 +161,9 @@ private:
     bool create_targets(int width, int height);
     void release_targets();
     void rebuild_texture_sampler();   // C4: m_samp aus m_tex_filter neu bauen
+    bool create_water();              // C6: Wasser-Shader/Blend/DSS/CB
+    void release_water();
+    void render_water();              // C6: Wasser-Quad nach der Szene
     void apply_pipeline();
     // Teil C: Post-Processing-Ziele/Shader und der Kompositions-Pass.
     bool create_post(int width, int height);
@@ -186,6 +194,14 @@ private:
     ID3D11Buffer*            m_ib = nullptr;
     ID3D11SamplerState*      m_samp = nullptr;
     TextureFilterSettings    m_tex_filter{};   // C4: Standard Point (Retro)
+
+    // C6: Wasser.
+    WaterSettings            m_water{};
+    ID3D11VertexShader*      m_water_vs = nullptr;
+    ID3D11PixelShader*       m_water_ps = nullptr;
+    ID3D11Buffer*            m_water_cb = nullptr;
+    ID3D11BlendState*        m_water_blend = nullptr;
+    ID3D11DepthStencilState* m_water_dss = nullptr;
 
     // Himmel: eigener Mini-Shader (Fullscreen-Dreieck ohne Vertexbuffer).
     ID3D11VertexShader*      m_sky_vs = nullptr;

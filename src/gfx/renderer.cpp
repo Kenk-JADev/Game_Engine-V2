@@ -320,6 +320,66 @@ ShadowVSOut ShadowVS(VSIn i)
     o.clip = mul(gLightVP, worldPos);
     return o;
 }
+
+// ---------------------------------------------------------------- Wasser (C6)
+cbuffer WaterCB : register(b1)
+{
+    float4x4 gWaterVP;
+    float4   gWaterCam;       // xyz = Kamera
+    float4   gWaterParams;    // x height, y reflectivity, z waves, w time
+    float4   gWaterColor;     // rgb = Wasserfarbe, w = alpha
+    float4   gWaterSkyTop;
+    float4   gWaterSkyBottom;
+    float4   gWaterSun;       // xyz = Richtung zur Sonne
+    float4   gWaterSunRgb;
+    float4   gWaterTone;
+};
+
+struct WaterVSOut
+{
+    float4 clip : SV_POSITION;
+    float3 wpos : TEXCOORD0;
+};
+
+// Kamerafolgendes Quad (±1000 m) auf der Wasserhöhe, ohne Vertexbuffer.
+WaterVSOut WaterVS(uint id : SV_VertexID)
+{
+    float2 corners[6] = {
+        float2(-1,-1), float2(1,-1), float2(-1,1),
+        float2(-1,1),  float2(1,-1), float2(1,1)
+    };
+    float2 c = corners[id] * 1000.0f;
+    float3 wp = float3(gWaterCam.x + c.x, gWaterParams.x, gWaterCam.z + c.y);
+    WaterVSOut o;
+    o.clip = mul(gWaterVP, float4(wp, 1.0f));
+    o.wpos = wp;
+    return o;
+}
+
+float4 WaterPS(WaterVSOut i) : SV_TARGET
+{
+    float3 V = normalize(i.wpos - gWaterCam.xyz);
+    float w = gWaterParams.z;
+    float t = gWaterParams.w;
+    float3 N = float3(0.0f, 1.0f, 0.0f);
+    if (w > 0.001f)
+    {
+        float r1 = sin(i.wpos.x * 0.3f + t * 1.3f) * cos(i.wpos.z * 0.2f + t * 0.9f);
+        float r2 = sin(i.wpos.x * 0.7f - t * 1.1f) * cos(i.wpos.z * 0.5f + t * 1.7f);
+        N = normalize(float3(r1 * w * 0.15f, 1.0f, r2 * w * 0.15f));
+    }
+    float3 R = reflect(V, N);
+    // Himmel-Reflexion: Verlauf + Sonnenglanz.
+    float up = R.y;
+    float3 sky = lerp(gWaterSkyBottom.rgb, gWaterSkyTop.rgb, pow(saturate(up), 0.5f));
+    float sd = saturate(dot(R, normalize(gWaterSun.xyz)));
+    sky += gWaterSunRgb.rgb * (pow(sd, 800.0f) * 3.0f + pow(sd, 20.0f) * 0.3f);
+    // Fresnel: flacher Blick = mehr Spiegelung.
+    float f = pow(1.0f - saturate(dot(-V, N)), 5.0f);
+    f = lerp(0.02f, 1.0f, f);
+    float3 col = lerp(gWaterColor.rgb, sky, saturate(f * gWaterParams.y));
+    return float4(apply_tone(col, gWaterTone), gWaterColor.w);
+}
 )";
 
 // ---------------------------------------------------------------- Post (Teil C)
@@ -556,6 +616,19 @@ struct SkyCB {
     float rot[4];              // C1: Himmel-Rotation (Radiant), w = an
 };
 
+// C6: Wasser-Constant-Buffer (Reihenfolge = HLSL-WaterCB).
+struct WaterCB {
+    float view_proj[16];
+    float cam[4];
+    float params[4];   // height, reflectivity, waves, time
+    float color[4];    // rgb, alpha
+    float sky_top[4];
+    float sky_bottom[4];
+    float sun[4];
+    float sun_rgb[4];
+    float tone[4];
+};
+
 // Teil C: Post-Processing-Constant-Buffer (Reihenfolge = HLSL-PostCB).
 struct PostCB {
     float bloom[4];
@@ -740,6 +813,7 @@ bool Renderer::init(HWND hwnd, int width, int height, bool warp) {
     if (!create_shaders()) return false;
     if (!create_cube()) return false;
     if (!create_post(width, height)) return false;
+    if (!create_water()) return false;
 
     m_width = width;
     m_height = height;
@@ -1205,6 +1279,95 @@ void Renderer::render_post() {
         draw_to(m_rtv);
         m_context->PSSetShaderResources(0, 1, &null_srv);
     }
+}
+
+// C6: Wasser-Shader/Blend/DSS/CB anlegen.
+bool Renderer::create_water() {
+    if (!m_device) return false;
+    ID3DBlob* blob = nullptr;
+    if (!compile_stage("WaterVS", "vs_5_0", &blob)) return false;
+    HRESULT hr = m_device->CreateVertexShader(blob->GetBufferPointer(), blob->GetBufferSize(), nullptr, &m_water_vs);
+    blob->Release();
+    if (FAILED(hr)) { log_error("Water-VS fehlgeschlagen: " + hresult_text(hr)); return false; }
+    if (!compile_stage("WaterPS", "ps_5_0", &blob)) return false;
+    hr = m_device->CreatePixelShader(blob->GetBufferPointer(), blob->GetBufferSize(), nullptr, &m_water_ps);
+    blob->Release();
+    if (FAILED(hr)) { log_error("Water-PS fehlgeschlagen: " + hresult_text(hr)); return false; }
+
+    D3D11_BUFFER_DESC cbd{};
+    cbd.ByteWidth = sizeof(WaterCB);
+    cbd.Usage = D3D11_USAGE_DYNAMIC;
+    cbd.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
+    cbd.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
+    if (FAILED(m_device->CreateBuffer(&cbd, nullptr, &m_water_cb))) { log_error("Water-CB fehlgeschlagen"); return false; }
+
+    D3D11_BLEND_DESC bd{};
+    bd.RenderTarget[0].BlendEnable = TRUE;
+    bd.RenderTarget[0].SrcBlend = D3D11_BLEND_SRC_ALPHA;
+    bd.RenderTarget[0].DestBlend = D3D11_BLEND_INV_SRC_ALPHA;
+    bd.RenderTarget[0].BlendOp = D3D11_BLEND_OP_ADD;
+    bd.RenderTarget[0].SrcBlendAlpha = D3D11_BLEND_ONE;
+    bd.RenderTarget[0].DestBlendAlpha = D3D11_BLEND_INV_SRC_ALPHA;
+    bd.RenderTarget[0].BlendOpAlpha = D3D11_BLEND_OP_ADD;
+    bd.RenderTarget[0].RenderTargetWriteMask = D3D11_COLOR_WRITE_ENABLE_ALL;
+    if (FAILED(m_device->CreateBlendState(&bd, &m_water_blend))) { log_error("Water-Blend fehlgeschlagen"); return false; }
+
+    D3D11_DEPTH_STENCIL_DESC dd{};
+    dd.DepthEnable = TRUE;
+    dd.DepthWriteMask = D3D11_DEPTH_WRITE_MASK_ZERO;   // Wasser schreibt keine Tiefe
+    dd.DepthFunc = D3D11_COMPARISON_LESS_EQUAL;
+    if (FAILED(m_device->CreateDepthStencilState(&dd, &m_water_dss))) { log_error("Water-DSS fehlgeschlagen"); return false; }
+    return true;
+}
+
+void Renderer::release_water() {
+    if (m_water_dss) { m_water_dss->Release(); m_water_dss = nullptr; }
+    if (m_water_blend) { m_water_blend->Release(); m_water_blend = nullptr; }
+    if (m_water_cb) { m_water_cb->Release(); m_water_cb = nullptr; }
+    if (m_water_ps) { m_water_ps->Release(); m_water_ps = nullptr; }
+    if (m_water_vs) { m_water_vs->Release(); m_water_vs = nullptr; }
+}
+
+// C6: Wasser-Quad nach der opaque Szene (alpha-blendet über den Hintergrund).
+void Renderer::render_water() {
+    if (!m_water.on || !m_water_vs || !m_water_ps || !m_water_cb || !m_water_blend || !m_water_dss) return;
+    const WaterSettings ws = water_sanitized(m_water);
+    D3D11_MAPPED_SUBRESOURCE mapped{};
+    if (FAILED(m_context->Map(m_water_cb, 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped))) return;
+    WaterCB cb;
+    std::memcpy(cb.view_proj, m_view_proj.m, sizeof(cb.view_proj));
+    cb.cam[0] = m_eye.x; cb.cam[1] = m_eye.y; cb.cam[2] = m_eye.z; cb.cam[3] = 0.0f;
+    cb.params[0] = ws.height; cb.params[1] = ws.reflectivity; cb.params[2] = ws.waves; cb.params[3] = sky_time_seconds();
+    cb.color[0] = ((ws.color >> 16) & 0xFF) / 255.0f;
+    cb.color[1] = ((ws.color >> 8) & 0xFF) / 255.0f;
+    cb.color[2] = (ws.color & 0xFF) / 255.0f;
+    cb.color[3] = ws.alpha;
+    cb.sky_top[0] = ((m_sky_top >> 16) & 0xFF) / 255.0f;
+    cb.sky_top[1] = ((m_sky_top >> 8) & 0xFF) / 255.0f;
+    cb.sky_top[2] = (m_sky_top & 0xFF) / 255.0f; cb.sky_top[3] = 1.0f;
+    cb.sky_bottom[0] = ((m_sky_bottom >> 16) & 0xFF) / 255.0f;
+    cb.sky_bottom[1] = ((m_sky_bottom >> 8) & 0xFF) / 255.0f;
+    cb.sky_bottom[2] = (m_sky_bottom & 0xFF) / 255.0f; cb.sky_bottom[3] = 1.0f;
+    const Vec3 sun = normalize(m_sun);
+    cb.sun[0] = sun.x; cb.sun[1] = sun.y; cb.sun[2] = sun.z; cb.sun[3] = 0.0f;
+    for (int k = 0; k < 3; ++k) { cb.sun_rgb[k] = m_look.sun_rgb[k]; cb.tone[k] = m_look.tone[k]; }
+    cb.sun_rgb[3] = 1.0f; cb.tone[3] = m_look.tone[3];
+    std::memcpy(mapped.pData, &cb, sizeof(cb));
+    m_context->Unmap(m_water_cb, 0);
+
+    m_context->IASetInputLayout(nullptr);
+    m_context->IASetVertexBuffers(0, 0, nullptr, nullptr, nullptr);
+    m_context->IASetIndexBuffer(nullptr, DXGI_FORMAT_UNKNOWN, 0);
+    m_context->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+    m_context->VSSetShader(m_water_vs, nullptr, 0);
+    m_context->PSSetShader(m_water_ps, nullptr, 0);
+    m_context->VSSetConstantBuffers(1, 1, &m_water_cb);
+    m_context->PSSetConstantBuffers(1, 1, &m_water_cb);
+    m_context->OMSetBlendState(m_water_blend, nullptr, 0xFFFFFFFF);
+    m_context->OMSetDepthStencilState(m_water_dss, 0);
+    m_context->Draw(6, 0);
+
+    apply_pipeline();   // Hauptszene-Pipeline wiederherstellen
 }
 
 void Renderer::resize(int width, int height) {
@@ -2080,6 +2243,9 @@ void Renderer::end_frame() {
         m_context->DrawIndexed(static_cast<UINT>(m_index_count), 0, 0);
     }
 
+    // C6: Wasserfläche über die opaque Szene blenden (vor Post).
+    render_water();
+
     // Teil C: Post-Kette auf den Backbuffer, bevor das 2D-Overlay kommt.
     if (post_active()) {
         render_post();
@@ -2101,6 +2267,7 @@ void Renderer::end_frame() {
 void Renderer::shutdown() {
     release_targets();
     release_post();
+    release_water();
     m_ui.shutdown();
     clear_terrain();
     clear_meshes();

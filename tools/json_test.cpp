@@ -30,6 +30,7 @@
 #include "gfx/post_settings.h"
 #include "gfx/texture_filter.h"
 #include "gfx/model_loader.h"
+#include "gfx/water_settings.h"
 #include "editor/event_layout.h"
 #include "editor/event_view_win.h"
 #include "editor/listbox_win.h"
@@ -3382,6 +3383,29 @@ void model_loader_tests() {
     check("OBJ unbekannte Zeilen ignoriert", parse_obj(misc, m, err) && m.indices.size() == 3);
 }
 
+// == C6: Wasser-Einstellungen ==
+void water_settings_tests() {
+    using namespace rune::gfx;
+    WaterSettings w;
+    check("Wasser Standard aus", !w.on && !w.any());
+    w.on = true;
+    check("Wasser an -> any()", w.any());
+    WaterSettings wild; wild.height = 999.0f; wild.reflectivity = -1.0f; wild.waves = 5.0f; wild.alpha = 0.0f;
+    const WaterSettings c = water_sanitized(wild);
+    check("Wasserhöhe geklemmt", c.height == 200.0f);
+    check("Reflexivität geklemmt", c.reflectivity == 0.0f);
+    check("Wellen geklemmt", c.waves == 1.0f);
+    check("Alpha geklemmt (min 0.3)", c.alpha == 0.3f);
+    WaterSettings nan; nan.height = NAN; nan.reflectivity = NAN; nan.alpha = NAN;
+    const WaterSettings f = water_sanitized(nan);
+    check("Wasser NaN -> Standard", f.height == 0.0f && f.reflectivity == 0.7f && f.alpha == 0.85f);
+    WaterSettings col; col.color = 0xFF123456;
+    check("Wasserfarbe auf RGB maskiert", water_sanitized(col).color == 0x123456);
+    WaterSettings ok; ok.height = -5.0f; ok.reflectivity = 0.4f; ok.waves = 0.2f; ok.alpha = 0.9f;
+    const WaterSettings k = water_sanitized(ok);
+    check("gültige Wasser-Werte bleiben", k.height == -5.0f && k.reflectivity == 0.4f && k.waves == 0.2f && k.alpha == 0.9f);
+}
+
 // == B4: Befehls-Zwischenablage (Kopieren/Einfügen in der Befehlsliste) ==
 void event_command_copy_tests() {
     using namespace rune::editor;
@@ -4504,6 +4528,7 @@ int main(int argc, char** argv) {
     post_settings_tests();
     texture_filter_tests();
     model_loader_tests();
+    water_settings_tests();
     event_command_copy_tests();
     event_page_preview_tests();
     event_clipboard_tests();
