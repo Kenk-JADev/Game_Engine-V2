@@ -1,4 +1,25 @@
-# Handoff für die nächste KI - Rune3D, Stand nach Etappe 48
+# Handoff für die nächste KI - Rune3D, Stand nach Etappe 49
+
+**Etappe 49 (Playtest-Sperre — Editorfenster „Playtest läuft") — fertig.**
+Beim Playtest (F4) erscheint jetzt ein eigenes Fenster **„Playtest läuft"**
+(`RuneEditorPlaytestDlg`), und der Editor ist gesperrt, solange `Rune3D.exe`
+läuft: Hauptfenster **und alle offenen moduslosen Dialoge** werden deaktiviert
+(gleiche Sammelroutine wie die Daten-Rückfrage). Ein 250-ms-Timer beobachtet den
+Prozess und zeigt die Laufzeit (`m:ss`); endet das Spiel, gibt `playtest_finish()`
+den Editor wieder frei. **„Playtest beenden"** (und Schließen/X) beendet den
+Spielprozess hart und entsperrt sofort. F4 während eines Laufs holt nur das
+Fenster nach vorn (kein zweites Spiel); Kamera und Tastenkürzel sind zusätzlich
+abgeschaltet; `WM_CLOSE`/`WM_DESTROY` beenden einen laufenden Playtest. Portable
+Logik in `src/editor/playtest_guard.h` (`PlaytestGuard`, `playtest_elapsed_text`,
+`playtest_map_label`), kopflos getestet (`tools/playtest_guard_test.cpp`, **27/0**).
+Windows-UI-Smoke: neuer Ablauf `test_playtest_lock` (Fenster erscheint, Hauptfenster
+gesperrt, „Beenden" schließt Fenster + entsperrt + beendet den Kindprozess).
+Cross-Compile `editor_main.cpp`/`editor_ui_smoke.cpp` EXIT 0; json 1121/0,
+catalog 32/0, settings 29/0, prepare48 65/0, editor_workflow 67/0. CI: neuer
+cpp-logik-Schritt „Playtest-Wächter portabel prüfen". Doku:
+`docs/ETAPPE_49_PLAYTEST_SPERRE.md`.
+
+---
 
 **Etappe 48 (die 30 vorbereiteten XP-Befehle an die Engine anbinden) — fertig.**
 Register jetzt **103 Befehle / 11 Bereiche** (73 Alt + 30 neu), synchron in

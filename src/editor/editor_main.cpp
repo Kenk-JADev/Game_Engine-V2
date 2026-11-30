@@ -86,6 +86,7 @@
 #include "editor/number_format.h"
 #include "editor/object_props_form.h"
 #include "editor/placement_form.h"
+#include "editor/playtest_guard.h"
 #include "editor/playtest_win.h"
 #include "editor/project_scan_win.h"
 #include "editor/terrain_preview.h"
@@ -665,6 +666,9 @@ bool database_request_close();
 void open_soundtest_dialog();
 bool soundtest_focused();
 void start_playtest();
+// Etappe 49: Playtest-Wächter - Editor gesperrt, solange Rune3D.exe läuft.
+bool playtest_running();
+void playtest_stop();
 
 // Etappe 17h: Werkzeugleiste mit prozeduralen Icons (kein Ressourcen-File).
 void create_toolbar(HWND parent);
@@ -5969,6 +5973,8 @@ bool object_field_focused() {
 void update_camera(float dt) {
     // Eingaben in anderen Programmen oder moduslosen Editorfenstern gehören
     // nicht zur Kamera. Auch Objektfelder und ein Drag halten sie still.
+    // Etappe 49: während des Playtests ist der Editor gesperrt.
+    if (playtest_running()) return;
     if (GetForegroundWindow() != g.main || object_field_focused() || g.dragging) return;
     const bool fast = (GetAsyncKeyState(VK_SHIFT) & 0x8000) != 0;
     const float speed = fast ? 30.0f : 10.0f;
@@ -6007,6 +6013,7 @@ void handle_shortcuts() {
     // GetAsyncKeyState sieht systemweite Tasten. Projekt-/Tileset-Dialoge und
     // andere Programme dürfen damit nicht versehentlich Objekte verändern.
     if (GetForegroundWindow() != g.main) return;
+    if (playtest_running()) return;   // Etappe 49: Editor gesperrt während Playtest
     if (g.props_dlg) return;   // kein Editieren hinter einem offenen Dialog
     if (event_editor_focused()) return;   // Tippen im Event-Editor soll nichts auslösen
     if (script_editor_focused()) return;  // dito für den Script-Editor
@@ -6727,7 +6734,9 @@ LRESULT CALLBACK main_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
                                 L"Rückgängig/Wiederholen: Toolbar-Pfeile oder Strg+Z / Strg+Y.\n"
                                 L"Bei wenig Platz lassen sich die Seitenleisten scrollen.\n"
                                 L"Playtest: speichert die gewählte Karte und startet\n"
-                                L"Rune3D.exe mit Projekt und Karte (ohne Titelbildschirm).\n\n"
+                                L"Rune3D.exe mit Projekt und Karte (ohne Titelbildschirm).\n"
+                                L"Solange der Playtest läuft, ist der Editor gesperrt; das\n"
+                                L"Fenster \"Playtest läuft\" beendet ihn auf Wunsch.\n\n"
                                 L"Karten, Projektstart und RGSS-Scripts werden in den "
                                 L"Projektdateien bearbeitet. Scripts sind keine Sandbox.",
                                 L"RuneEditor - Bedienung", MB_OK | MB_ICONINFORMATION);
@@ -6841,6 +6850,9 @@ LRESULT CALLBACK main_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         }
 
         case WM_CLOSE:
+            // Etappe 49: ein laufender Playtest wird beim Schließen beendet,
+            // damit kein Spielprozess ohne betreuenden Editor zurückbleibt.
+            if (playtest_running()) playtest_stop();
             if (g.props_dlg) {
                 SetForegroundWindow(g.props_dlg);
                 return 0;   // erst den offenen Dialog bestätigen oder abbrechen
@@ -7078,6 +7090,8 @@ LRESULT CALLBACK main_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         }
 
         case WM_DESTROY:
+            // Etappe 49: Playtest-Prozess und Sperrfenster sauber freigeben.
+            if (playtest_running()) playtest_stop();
             cancel_splitter_drag();
             PostQuitMessage(0);
             return 0;
@@ -11683,8 +11697,177 @@ bool soundtest_focused() {
     return fg == g_snd.win || (fg && IsChild(g_snd.win, fg));
 }
 
+// ============================================================================
+//  Etappe 49: Playtest-Wächter
+//
+//  "Playtest starten" (F4) speichert die Karte und startet Rune3D.exe als
+//  eigenen Prozess. Solange dieser läuft, zeigt ein eigenes Fenster
+//  "Playtest läuft" und der Editor ist gesperrt (Hauptfenster und alle offenen
+//  moduslosen Dialoge). Erst wenn der Prozess endet - oder der Nutzer "Playtest
+//  beenden" drückt - wird der Editor wieder freigegeben. Die reine Zustands-
+//  logik liegt in playtest_guard.h (kopflos getestet, tools/playtest_guard_test).
+// ============================================================================
+enum {
+    IDPLAY_STOP  = 8121,   // Schaltfläche "Playtest beenden"
+    IDPLAY_TIME  = 8122,   // Laufzeit-Anzeige
+    IDT_PLAYTEST = 8123,   // Timer: Prozess beobachten + Laufzeit anzeigen
+};
+
+struct PlaytestState {
+    PlaytestGuard guard;
+    HWND win = nullptr;
+    HWND lbl_time = nullptr;
+    HANDLE process = nullptr;
+    ULONGLONG start_tick = 0;
+    std::vector<HWND> locked;   // zuvor aktive Editorfenster (zum Entsperren)
+};
+static PlaytestState g_play;
+
+bool playtest_running() { return g_play.guard.running(); }
+
+void playtest_update_time() {
+    if (!g_play.lbl_time) return;
+    const long long secs = static_cast<long long>((GetTickCount64() - g_play.start_tick) / 1000);
+    const std::wstring line = L"Laufzeit: " + utf8_to_wide(playtest_elapsed_text(secs));
+    SetWindowTextW(g_play.lbl_time, line.c_str());
+}
+
+// Editor entsperren, Fenster schließen, Prozesshandle freigeben. Idempotent:
+// nur aktiv, solange der Wächter einen Lauf meldet.
+void playtest_finish() {
+    if (!g_play.guard.running()) return;
+    DWORD exit_code = 0;
+    if (g_play.process) {
+        GetExitCodeProcess(g_play.process, &exit_code);
+        CloseHandle(g_play.process);
+        g_play.process = nullptr;
+    }
+    if (g_play.win) {
+        HWND win = g_play.win;
+        g_play.win = nullptr;
+        g_play.lbl_time = nullptr;
+        KillTimer(win, IDT_PLAYTEST);
+        DestroyWindow(win);
+    }
+    for (HWND win : g_play.locked) if (IsWindow(win)) EnableWindow(win, TRUE);
+    g_play.locked.clear();
+    g_play.guard.finish();
+    EnableWindow(g.main, TRUE);
+    SetForegroundWindow(g.main);
+    core::log_info("Playtest beendet (Exit-Code " + std::to_string(exit_code) + ")");
+    status_mode(L"Playtest beendet - Editor wieder bedienbar");
+}
+
+// "Playtest beenden": Spielprozess hart beenden und den Editor freigeben.
+void playtest_stop() {
+    if (!g_play.guard.running()) return;
+    if (g_play.process) TerminateProcess(g_play.process, 0);
+    playtest_finish();
+}
+
+LRESULT CALLBACK playtest_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
+    switch (msg) {
+        case WM_COMMAND:
+            if (LOWORD(wp) == IDPLAY_STOP) { playtest_stop(); return 0; }
+            break;
+        case WM_TIMER:
+            if (wp == IDT_PLAYTEST) {
+                playtest_update_time();
+                if (g_play.process && WaitForSingleObject(g_play.process, 0) == WAIT_OBJECT_0)
+                    playtest_finish();
+                return 0;
+            }
+            break;
+        case WM_CLOSE:
+            // Schließen beendet den Playtest; sonst bliebe der Editor gesperrt.
+            playtest_stop();
+            return 0;
+        case WM_DESTROY:
+            if (g_play.win == h) { g_play.win = nullptr; g_play.lbl_time = nullptr; }
+            return 0;
+    }
+    return DefWindowProcW(h, msg, wp, lp);
+}
+
+// Sperrfenster öffnen und den Editor sperren. Übernimmt das Prozesshandle bei
+// Erfolg; bei Misserfolg bleibt es beim Aufrufer (der es schließen muss).
+bool open_playtest_window(HANDLE process, const std::string& project, const std::string& map) {
+    if (!g_play.guard.start()) return false;
+    g_play.process = process;
+    g_play.start_tick = GetTickCount64();
+
+    // Hauptfenster und alle offenen moduslosen Editorfenster sperren. Der
+    // Statusdialog wird erst danach erzeugt und bleibt als einziges bedienbar.
+    DataPromptWindows lock{};
+    lock.owner = nullptr;   // auch das Hauptfenster selbst sammeln
+    if (EnumThreadWindows(GetCurrentThreadId(), collect_data_prompt_windows,
+                          reinterpret_cast<LPARAM>(&lock)) && !lock.failed) {
+        try { g_play.locked = lock.disabled; }
+        catch (...) { g_play.locked.clear(); }
+    }
+    for (HWND win : g_play.locked) EnableWindow(win, FALSE);
+    EnableWindow(g.main, FALSE);
+
+    WNDCLASSW wc{};
+    wc.lpfnWndProc = playtest_proc;
+    wc.hInstance = GetModuleHandleW(nullptr);
+    wc.lpszClassName = L"RuneEditorPlaytestDlg";
+    wc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
+    wc.hbrBackground = GetSysColorBrush(COLOR_BTNFACE);
+    RegisterClassW(&wc);
+
+    RECT mr{};
+    GetWindowRect(g.main, &mr);
+    const int width = ui_px(400), height = ui_px(200);
+    g_play.win = CreateWindowExW(WS_EX_DLGMODALFRAME, L"RuneEditorPlaytestDlg",
+                                 L"Playtest läuft", WS_POPUP | WS_CAPTION | WS_SYSMENU,
+                                 mr.left + (mr.right - mr.left - width) / 2,
+                                 mr.top + ui_px(140), width, height,
+                                 g.main, nullptr, GetModuleHandleW(nullptr), nullptr);
+    if (!g_play.win) {
+        // Fenster fehlt: Editor nicht gesperrt lassen, Lauf zurücknehmen.
+        for (HWND win : g_play.locked) if (IsWindow(win)) EnableWindow(win, TRUE);
+        g_play.locked.clear();
+        EnableWindow(g.main, TRUE);
+        g_play.process = nullptr;
+        g_play.guard.finish();
+        core::log_warn("Playtest-Fenster konnte nicht erzeugt werden");
+        return false;
+    }
+
+    auto ctl = [&](const wchar_t* cls, const wchar_t* text, DWORD style,
+                   int x, int y, int w, int hh, int id) {
+        HWND c = CreateWindowExW(0, cls, text, WS_CHILD | WS_VISIBLE | style,
+                                 ui_px(x), ui_px(y), ui_px(w), ui_px(hh), g_play.win,
+                                 reinterpret_cast<HMENU>(static_cast<INT_PTR>(id)),
+                                 GetModuleHandleW(nullptr), nullptr);
+        SendMessageW(c, WM_SETFONT, reinterpret_cast<WPARAM>(ui_dialog_font()), TRUE);
+        return c;
+    };
+
+    ctl(L"Static", L"Rune3D.exe läuft als eigener Prozess.", 0, 12, 10, 376, 18, 0);
+    const std::wstring proj = L"Projekt: " + utf8_to_wide(project);
+    ctl(L"Static", proj.c_str(), 0, 12, 30, 376, 18, 0);
+    const std::wstring karte = L"Karte: " + utf8_to_wide(playtest_map_label(map));
+    ctl(L"Static", karte.c_str(), 0, 12, 50, 376, 18, 0);
+    g_play.lbl_time = ctl(L"Static", L"Laufzeit: 0:00", 0, 12, 70, 376, 18, IDPLAY_TIME);
+    ctl(L"Static", L"Der Editor ist gesperrt, bis der Playtest endet.", 0, 12, 96, 376, 18, 0);
+    ctl(L"Button", L"Playtest beenden", BS_PUSHBUTTON, 12, 128, 170, 30, IDPLAY_STOP);
+
+    ShowWindow(g_play.win, SW_SHOW);
+    SetForegroundWindow(g_play.win);
+    SetTimer(g_play.win, IDT_PLAYTEST, 250, nullptr);
+    playtest_update_time();
+    return true;
+}
+
 // Ausgewählte Karte speichern und im eigenen Spielprozess testen.
 void start_playtest() {
+    // Etappe 49: läuft bereits ein Playtest, nur dessen Fenster nach vorn holen.
+    if (playtest_running()) {
+        if (g_play.win) SetForegroundWindow(g_play.win);
+        return;
+    }
     std::string map_id;
     if (g.cur_map >= 0) {
         const int map_index = g.cur_map;
@@ -11733,8 +11916,11 @@ void start_playtest() {
                     L"RuneEditor", MB_OK | MB_ICONERROR);
         return;
     }
-    CloseHandle(pi.hProcess);
     CloseHandle(pi.hThread);
+    // Etappe 49: Prozesshandle behalten und den Editor sperren, bis das Spiel
+    // endet. Schlägt das Fenster fehl, läuft das Spiel unbetreut weiter.
+    if (!open_playtest_window(pi.hProcess, g.project_name, map_id))
+        CloseHandle(pi.hProcess);
     core::log_info("Playtest gestartet: Projekt " + g.project_name +
                    (map_id.empty() ? " (Projekt-Startkarte)" : ", Karte " + map_id));
 }

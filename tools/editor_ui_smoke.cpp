@@ -5,6 +5,7 @@
 // in einem eigens neu angelegten Projekt unter dieser Wurzel geschrieben.
 #include <windows.h>
 #include <shellapi.h>
+#include <tlhelp32.h>
 
 #include "editor/json.h"
 
@@ -510,6 +511,84 @@ bool test_scripts(HWND main, const std::wstring& data) {
     return true;
 }
 
+// Etappe 49: Rune3D.exe-Kindprozess des Editors finden (für die Playtest-Sperre).
+DWORD editor_game_process() {
+    HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+    if (snap == INVALID_HANDLE_VALUE) return 0;
+    PROCESSENTRY32W pe{};
+    pe.dwSize = sizeof(pe);
+    DWORD found = 0;
+    if (Process32FirstW(snap, &pe)) {
+        do {
+            if (pe.th32ParentProcessID == child_id &&
+                _wcsicmp(pe.szExeFile, L"Rune3D.exe") == 0) {
+                found = pe.th32ProcessID;
+                break;
+            }
+        } while (Process32NextW(snap, &pe));
+    }
+    CloseHandle(snap);
+    return found;
+}
+
+bool game_process_running() {
+    const DWORD pid = editor_game_process();
+    if (!pid) return false;
+    HANDLE proc = OpenProcess(SYNCHRONIZE, FALSE, pid);
+    if (!proc) return false;
+    const DWORD result = WaitForSingleObject(proc, 0);
+    CloseHandle(proc);
+    return result == WAIT_TIMEOUT;
+}
+
+// F4 startet Rune3D.exe; solange es läuft, zeigt der Editor "Playtest läuft"
+// und ist gesperrt. "Playtest beenden" beendet das Spiel und gibt den Editor
+// wieder frei. IDs wie in editor_main.cpp: ID_MENU_PLAYTEST=113, IDPLAY_STOP=8121.
+bool test_playtest_lock(HWND main) {
+    if (!post_command(main, 113)) return false;
+    HWND status = wait_window(L"RuneEditorPlaytestDlg", L"Playtest läuft");
+    if (!check("Playtest-Fenster erscheint", status != nullptr)) {
+        ui_detail(std::wstring(L"Playtest-Fenster fehlt; Editor lebt=") + (alive() ? L"1" : L"0"));
+        return false;
+    }
+    // Die Sperre greift, bevor das Fenster sichtbar wird. Ein sehr schnell
+    // endendes Spiel darf den Check nicht verfälschen: nur werten, wenn das
+    // Fenster noch da ist.
+    bool locked_seen = false;
+    wait_until([&] {
+        if (IsWindow(status) && !IsWindowEnabled(main)) { locked_seen = true; return true; }
+        return !IsWindow(status);
+    });
+    if (!check("Editor ist während des Playtests gesperrt", locked_seen)) {
+        ui_detail(dialog_detail(status));
+        if (IsWindow(status)) post_command(status, 8121);
+        wait_until([&] { return !IsWindow(status); });
+        return false;
+    }
+    HWND stop = GetDlgItem(status, 8121);
+    if (!check("Playtest-Fenster bietet 'Playtest beenden'",
+               stop != nullptr && text(stop).find(L"beenden") != std::wstring::npos)) {
+        ui_detail(dialog_detail(status));
+        if (IsWindow(status)) post_command(status, 8121);
+        wait_until([&] { return !IsWindow(status); });
+        return false;
+    }
+    // "Playtest beenden": Spielprozess endet, Fenster schließt, Editor frei.
+    if (IsWindow(status)) post_command(status, 8121);
+    if (!check("Playtest-Fenster schließt nach 'Beenden'",
+               wait_until([&] { return !IsWindow(status); }))) {
+        ui_detail(dialog_detail(status));
+        return false;
+    }
+    if (!check("Editor ist nach dem Playtest wieder bedienbar", IsWindowEnabled(main))) return false;
+    if (!check("Spielprozess ist nach 'Beenden' beendet",
+               wait_until([&] { return !game_process_running(); }))) {
+        ui_detail(L"Rune3D.exe-Kindprozess läuft weiter");
+        return false;
+    }
+    return true;
+}
+
 } // namespace
 
 int main() {
@@ -533,7 +612,8 @@ int main() {
     if (check("Editor startet mit dem isolierten Testprojekt", ready)) {
         if (check("Markerablauf vollständig", test_markers(main)) &&
             check("Spielerstart-Ablauf vollständig", test_project_start(main, data)) &&
-            check("F11-Ablauf vollständig", test_scripts(main, data)))
+            check("F11-Ablauf vollständig", test_scripts(main, data)) &&
+            check("Playtest-Sperre vollständig", test_playtest_lock(main)))
             check("Projektwechsel-Ablauf vollständig", test_project_switch(main, root, data, project));
     }
     if (alive()) {
