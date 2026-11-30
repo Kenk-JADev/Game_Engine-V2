@@ -56,8 +56,9 @@ class Party
     end
 
     # Gesamt-Exp, die die nächste Stufe braucht (XP: Game_Actor#next_exp).
+    # Eigene `exp_list` des Helden hat Vorrang vor der globalen Kurve.
     def next_exp
-      Party.exp_for_level(level.to_i + 1)
+      Party.exp_fuer(self, level.to_i + 1)
     end
 
     # Gelernte Fertigkeiten (XP: Game_Actor#skills) - IDs aus database.json.
@@ -109,11 +110,76 @@ class Party
   # Erfahrung hebt mehrere Stufen auf einmal. Rückgabe: neue Stufe.
   def self.set_exp(actor, value)
     return actor.level if actor.nil?
-    gesamtziel = actor[:exp] = [[value.to_i, 0].max, exp_for_level(MAX_LEVEL)].min
-    while actor.level.to_i < MAX_LEVEL && gesamtziel >= exp_for_level(actor.level.to_i + 1)
+    gesamtziel = actor[:exp] = [[value.to_i, 0].max, exp_fuer(actor, MAX_LEVEL)].min
+    while actor.level.to_i < MAX_LEVEL && gesamtziel >= exp_fuer(actor, actor.level.to_i + 1)
       level_up!(actor)
     end
     actor.level
+  end
+
+  # A6: Datenbank-Definition eines Helden (für Kurven aus RPG::Actor).
+  def self.actor_def(id)
+    return nil unless defined?(::Database) && ::Database.respond_to?(:database)
+    db = ::Database.database
+    return nil unless db.is_a?(Hash)
+
+    Array(db['actors']).find { |h| h.is_a?(Hash) && h['id'].to_s == id.to_s }
+  end
+
+  # A6: eigene EXP-Kurve des Helden (XP: Game_Actor#exp_list). Ohne Angabe
+  # gilt die globale Kurve. `exp_list` ist eine Liste je Stufe (Index 0 =
+  # Stufe 1) oder ein Hash {stufe => exp}.
+  def self.exp_kurve(actor)
+    defi = actor_def(actor.respond_to?(:id) ? actor.id : actor)
+    liste = defi.is_a?(Hash) ? defi['exp_list'] : nil
+    return nil if liste.nil?
+    if liste.is_a?(Hash)
+      liste.each_with_object({}) { |(k, v), h| h[k.to_i] = v.to_i }
+    elsif liste.is_a?(Array)
+      liste.each_with_index.each_with_object({}) { |(v, i), h| h[i + 1] = v.to_i }
+    end
+  end
+
+  # EXP-Schwelle für einen Helden auf einer Stufe (eigene Kurve zuerst).
+  def self.exp_fuer(actor, level)
+    kurve = exp_kurve(actor)
+    return exp_for_level(level) unless kurve
+
+    stufe = [[level.to_i, 1].max, MAX_LEVEL].min
+    return kurve[stufe].to_i if kurve.key?(stufe)
+    # Oberhalb der Kurve: letzte Schwelle weiterschreiben (kein Absturz).
+    letzte = kurve.keys.max || 1
+    return kurve[letzte].to_i if stufe <= letzte
+    exp_for_level(stufe)
+  end
+
+  # A6: Parameterkurve des Helden (XP: RPG::Actor#parameters, Table 6x100).
+  # Zeilen: 0 maxhp, 1 maxsp, 2 str, 3 dex, 4 agi, 5 int. Die JSON-Form darf
+  # auch benannte Listen führen ({"max_hp" => [...], "str" => [...]}).
+  # Rückgabe: Hash mit Listen (Index 0 = Stufe 1) oder nil.
+  PARAMETER_ZEILEN = %w[max_hp max_mp str dex agi int].freeze
+
+  def self.parameter_kurve(actor)
+    defi = actor_def(actor.respond_to?(:id) ? actor.id : actor)
+    werte = defi.is_a?(Hash) ? defi['parameters'] : nil
+    return nil if werte.nil?
+    if werte.is_a?(Array)
+      return nil unless werte.size >= 6
+      PARAMETER_ZEILEN.each_with_index.each_with_object({}) do |(name, i), h|
+        h[name] = Array(werte[i]).map(&:to_i)
+      end
+    elsif werte.is_a?(Hash)
+      werte.each_with_object({}) do |(name, liste), h|
+        h[name.to_s] = Array(liste).map(&:to_i)
+      end
+    end
+  end
+
+  # Wert einer Kurve auf einer Stufe; fehlt die Stufe, gilt der letzte Wert.
+  def self.kurven_wert(kurve, name, level)
+    liste = kurve[name.to_s]
+    return nil if !liste.is_a?(Array) || liste.empty?
+    liste[[[level.to_i, 1].max, liste.size].min - 1]
   end
 
   # Erfahrung gutschreiben (Kampfsieg). Rückgabe: Anzahl Stufen, die der
@@ -129,9 +195,13 @@ class Party
   # wächst jeder Wert prozentual. HP/MP bleiben wie in XP stehen (nur das
   # Maximum steigt) - geheilt wird beim Aufstieg nicht.
   def self.level_up!(actor)
+    neue_stufe = actor.level.to_i + 1
+    kurve = parameter_kurve(actor)
+    return level_up_aus_kurve(actor, neue_stufe, kurve) if kurve
+
     hp_plus = [(actor.max_hp.to_i * 0.08).round, 1].max
     mp_plus = actor.max_mp.to_i.positive? ? [(actor.max_mp.to_i * 0.08).round, 1].max : 0
-    actor.level = actor.level.to_i + 1
+    actor.level = neue_stufe
     actor.max_hp = actor.max_hp.to_i + hp_plus
     actor.max_mp = actor.max_mp.to_i + mp_plus
     %i[atk def spi agi].each do |wert|
@@ -139,6 +209,33 @@ class Party
     end
     Rune::Log.info("Party: #{actor.name} erreicht Stufe #{actor.level}")
     actor.level
+  end
+
+  # A6: Stufenaufstieg aus der Parameterkurve (XP: RPG::Actor#parameters).
+  # Die Kurve setzt die Werte, statt sie prozentual zu erhöhen. XP-Grundwerte
+  # werden auf das Rune3D-Modell abgebildet (str->atk, dex->def, int->spi);
+  # benennt die Kurve atk/def/spi/agi direkt, haben diese Vorrang.
+  KURVEN_MAPPING = { 'atk' => 'str', 'def' => 'dex', 'spi' => 'int', 'agi' => 'agi' }.freeze
+
+  def self.level_up_aus_kurve(actor, stufe, kurve)
+    actor.level = stufe
+    hp = kurven_wert(kurve, 'max_hp', stufe)
+    mp = kurven_wert(kurve, 'max_mp', stufe)
+    actor.max_hp = [hp.to_i, 1].max if hp
+    actor.max_mp = [mp.to_i, 0].max if mp
+    # HP/MP bleiben wie in XP stehen (nur das Maximum steigt), werden aber
+    # auf das neue Maximum geklemmt.
+    actor.hp = [[actor.hp.to_i, 0].max, actor.max_hp.to_i].min
+    actor.mp = [[actor.mp.to_i, 0].max, actor.max_mp.to_i].min
+    KURVEN_MAPPING.each do |ziel, quelle|
+      wert = kurven_wert(kurve, ziel, stufe)
+      wert = kurven_wert(kurve, quelle, stufe) if wert.nil?
+      next if wert.nil?
+
+      actor[ziel.to_sym] = [wert.to_i, ziel == 'spi' ? 0 : 1].max
+    end
+    Rune::Log.info("Party: #{actor.name} erreicht Stufe #{stufe} (Kurve)")
+    stufe
   end
 
   # Aus der Datenbank (Hash) neu aufsetzen; HP/MP starten voll.

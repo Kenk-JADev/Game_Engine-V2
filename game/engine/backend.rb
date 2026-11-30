@@ -62,6 +62,7 @@ module Backend
     'xp_scenes'         => :backend, # XP::Scene_*-Lader + XPSceneBridge (B-3)
 
     'combat'            => :backend, # A6: XP-Kampfmathematik (Ränge/Treffer/Streuung)
+    'enemy_ai'          => :backend, # A6: Gegner-Aktionstabelle (Bedingungen/Rang)
 
     # ---- Übergangsgerüst: Spiellogik, die das XP-Defaultscript trägt ----
     'battle'            => :uebergang, # Kampf-Simulation -> XP Scene_Battle (081-084)

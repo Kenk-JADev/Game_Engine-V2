@@ -209,11 +209,11 @@ eigene Skripte und ein vollständiges Spielgefühl entstehen, fehlen:
 | Befehle je Held | ✅ Angriff/Fertigkeit/**Wache**/Item/Flucht | — | Wache halbiert Schaden bis zur nächsten eigenen Runde (`guarding?`, Reset am Rundenbeginn) |
 | Skills | ✅ MP/Power/Art/Ziel + **Elemente/Erfolgsrate/Status-Plus-Minus** | — | `element_set` × `element_ranks` (A..F, E immun/F Absorption), `hit`-Erfolgsrate, Trefferprobe, `variance`, `plus/minus_state_set` |
 | Zustände | ✅ poison/regen/Boni + Schlaf/Stille/Paralyse + **Rang/Folgewirkung** | — | `restriction`, Slip-Damage, `auto_release_prob`, `shock_release_prob`, `cant_evade`, `rating` (Hauptzustand), `state_ranks` (Immunität), `plus/minus_state_set` |
-| Parameter | ✅ Basiswerte + **Ausrüstung wirkt** + XP-Ableitung | Klassentabellen je Stufe (siehe Level-Up) | `Combat.parameter` leitet Str/Dex/Agi/Int → Atk/Pdef/Mdef/Hit/Eva ab; `ausruestung_boni` addiert Waffen-/Rüstungswerte auf das JSON-Modell |
-| Gegner-KI | ⚠️ greift zufällig an | Aktionstabelle mit Bedingungen (HP-%, Runde, Zustand) | `$data_enemies`-Aktionen mit Bedingungen und Zielen |
-| Animationen | ❌ | Animation1/Animation2 je Battler | Treffer-/Skill-Animationen (Billboard + Partikel) |
-| Battleback/BGM/ME | ⚠️ Befehle da | 3D-Kampfumgebung + Kampf-Musik koppeln | Karte als Kulisse, Kampf-BGM/End-ME aus System |
-| Level-Up | ⚠️ prozentuales Wachstum | XP rechnet aus `RPG::Class`-Kurven | Klassen-Parameterkurven je Stufe (F9-Reiter) |
+| Parameter | ✅ Basiswerte + **Ausrüstung wirkt** + XP-Ableitung | — | `Combat.parameter` leitet Str/Dex/Agi/Int → Atk/Pdef/Mdef/Hit/Eva ab; `ausruestung_boni` addiert Waffen-/Rüstungswerte auf das JSON-Modell |
+| Gegner-KI | ✅ Aktionstabelle mit Bedingungen | — | `EnemyAI`: kind/basic/skill, Bedingungen always/turn/hp/level/switch (+state), Rangfenster und gewichtete Wahl wie XP `make_action` |
+| Animationen | ✅ Animation1/Animation2 je Kämpfer | Echte Animationsframes (Billboard-Sheets) | `animation1_id` (Anwender) / `animation2_id` (Ziel) aus Fertigkeit, Waffe oder Gegner; 3D-Partikel an Kämpferposition |
+| Battleback/BGM/ME | ✅ gekoppelt | — | `MapEffects.draw_battleback`, `musik_start` (battle_bgm) und `musik_ende` (battle_end_me bei Sieg) sind im Kampfablauf verdrahtet |
+| Level-Up | ✅ Kurven aus `RPG::Actor#parameters` | F9-Reiter für die Kurvenpflege | Kurve setzt Werte je Stufe (XP-Table 6×100 oder benannte Listen), eigene `exp_list` je Held; ohne Kurve bleibt prozentuales Wachstum |
 
 **Dateien:** `game/engine/battle.rb`, `game/engine/party.rb` (`level_up!`),
 `game/engine/state.rb`, `game/data/database.json`.
@@ -245,8 +245,25 @@ Folgewirkungen (`plus/minus_state_set`), Abschütteln bei Treffern
 tragen `element_set`, Gegner `element_ranks`, Zustände `rating`; Schlaf ist
 nicht ausweichbar und wird bei Treffern abgeschüttelt, Wut weckt aus Schlaf.
 Tests: `combat_test` (58 Prüfungen) und `battle_a6_test` (Elemente, Immun/Absorption,
-Treffer/Ausweichen, Ausrüstung, Zustandsfolgen). Offen: Gegner-Aktionstabelle,
-Animationen, Level-Up-Kurven.
+Treffer/Ausweichen, Ausrüstung, Zustandsfolgen).
+
+**A6-Teilschritt (Gegner-KI, Level-Up, Animationen):** Neues Backend-Modul
+`game/engine/enemy_ai.rb` liest die XP-Aktionstabelle (`RPG::Enemy::Action`):
+`kind` basic/skill/transform, `basic` attack/guard/escape/nothing, Bedingungen
+always/turn/hp/level/switch (Rune3D zusätzlich state) und `rating`. Wie XP
+`make_action` wird das Rangfenster (max − 3) gewichtet gezogen; ohne `actions`
+bleibt der einfache Angriff erhalten. `Battle.gegner_zug` führt die Aktion aus
+(Fertigkeit auf Helden bzw. eigene Reihe, Verwandlung, Wache, Flucht).
+**XP-Korrektur:** Die Parameterkurven liegen in `RPG::Actor#parameters`
+(Table 6×100: maxhp/maxsp/str/dex/agi/int), **nicht** in `RPG::Class`.
+`Party.level_up!` nutzt sie jetzt (`level_up_aus_kurve`, XP-Grundwerte werden
+auf atk/def/spi/agi abgebildet), dazu eine eigene `exp_list` je Held über
+`Party.exp_fuer`; ohne Kurve bleibt das prozentuale Wachstum. Animationen sind
+über `animation1_id`/`animation2_id` (Fertigkeit → Waffe → Kämpfer) an
+Kämpferpositionen gebunden; Battleback/BGM/ME waren bereits verdrahtet und sind
+jetzt als ✅ geführt. Datenbank: `bandit`/`kristallwache` tragen Aktionstabellen,
+Fertigkeiten Zielanimationen, Gegner Animations-IDs. Tests: `enemy_ai_test`,
+`level_up_test` (Kurvenblock), `battle_a6_test` (KI im Kampf, Animationen).
 
 ## A7. Event-Befehle — Restlücken — Priorität: Mittel
 

@@ -128,7 +128,9 @@
       "element_ranks": {
         "feuer": "B",
         "eis": "C"
-      }
+      },
+      "animation1_id": 1,
+      "animation2_id": 1
     },
     {
       "id": "wolf",
@@ -148,7 +150,9 @@
       "element_ranks": {
         "feuer": "A",
         "eis": "D"
-      }
+      },
+      "animation1_id": 1,
+      "animation2_id": 1
     },
     {
       "id": "bandit",
@@ -168,7 +172,24 @@
       "element_ranks": {
         "feuer": "C",
         "eis": "C"
-      }
+      },
+      "animation1_id": 1,
+      "animation2_id": 1,
+      "actions": [
+        {
+          "kind": "basic",
+          "basic": "attack",
+          "rating": 5
+        },
+        {
+          "kind": "basic",
+          "basic": "guard",
+          "rating": 7,
+          "condition": "hp",
+          "param1": 0,
+          "param2": 40
+        }
+      ]
     },
     {
       "id": "kristallwache",
@@ -188,7 +209,32 @@
       "element_ranks": {
         "feuer": "E",
         "eis": "A"
-      }
+      },
+      "animation1_id": 1,
+      "animation2_id": 1,
+      "actions": [
+        {
+          "kind": "basic",
+          "basic": "attack",
+          "rating": 5
+        },
+        {
+          "kind": "skill",
+          "skill": "eisspeer",
+          "rating": 8,
+          "condition": "turn",
+          "param1": 1,
+          "param2": 2
+        },
+        {
+          "kind": "basic",
+          "basic": "guard",
+          "rating": 6,
+          "condition": "hp",
+          "param1": 0,
+          "param2": 50
+        }
+      ]
     }
   ],
   "troops": [
@@ -307,7 +353,8 @@
       "scope": "enemy",
       "mp": 5,
       "power": 20,
-      "desc": "Wuchtiger Hieb mit 20 Grundschaden."
+      "desc": "Wuchtiger Hieb mit 20 Grundschaden.",
+      "animation2_id": 1
     },
     {
       "id": "wutausbruch",
@@ -346,7 +393,8 @@
       "desc": "Feuerschaden; 40 % Chance auf Brand.",
       "element_set": [
         "feuer"
-      ]
+      ],
+      "animation2_id": 2
     },
     {
       "id": "eisspeer",
@@ -358,7 +406,8 @@
       "desc": "Günstiger Eiszauber mit 12 Grundschaden.",
       "element_set": [
         "eis"
-      ]
+      ],
+      "animation2_id": 2
     },
     {
       "id": "heilung",
@@ -520,14 +569,16 @@
       "name": "Treffer",
       "animation_name": "",
       "position": 1,
-      "frame_max": 1
+      "frame_max": 1,
+      "color": 16769354
     },
     {
       "id": 2,
       "name": "Feuer",
       "animation_name": "",
       "position": 1,
-      "frame_max": 1
+      "frame_max": 1,
+      "color": 16742954
     }
   ],
   "tilesets": [

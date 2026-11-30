@@ -79,6 +79,7 @@ module Database
         'hit' => 0 }
     ],
     'troops' => [{ 'id' => 'eins', 'name' => 'Eins', 'enemies' => %w[neutral] }],
+    'animations' => [{ 'id' => 2, 'name' => 'Feuer', 'color' => 0xFF7A2A }],
     'skills' => [
       { 'id' => 'feuer', 'name' => 'Feuer', 'kind' => 'damage', 'scope' => 'enemy',
         'mp' => 0, 'power' => 20, 'element_set' => ['feuer'] },
@@ -294,6 +295,120 @@ check('Zustandsrang A lässt den Zustand immer wirken') do
                               defi: { 'state_ranks' => { 'schlaf' => 'A' } })
   mit_wurf(0.99) { Battle.wende_skill_an(Battle.actors[0], Battle.skill_def('fluch'), ziel) }
   ziel.state?('schlaf')
+end
+
+puts '== A6: Gegner-Aktionstabelle im Kampf =='
+def ki_gegner(aktionen, hp: 500, max_hp: 500)
+  defi = { 'id' => 'ki', 'name' => 'KI', 'hp' => max_hp, 'atk' => 20, 'def' => 0,
+           'agi' => 1, 'actions' => aktionen }
+  Battle::Battler.new(id: 'ki', name: 'KI', hp: hp, max_hp: max_hp, atk: 20,
+                      def_: 0, agi: 1, actor: false, defi: defi)
+end
+
+check('ohne actions greift der einfache Angriff') do
+  reset
+  g = ki_gegner(nil)
+  ziel_hp = Battle.actors[0].hp
+  mit_wurf(0.5) { Battle.gegner_zug(g) }
+  Battle.actors[0].hp < ziel_hp
+end
+check('basic guard setzt Wache') do
+  reset
+  g = ki_gegner([{ 'kind' => 'basic', 'basic' => 'guard', 'rating' => 5 }])
+  Battle.gegner_zug(g)
+  g.guarding?
+end
+check('basic escape verbirgt den Gegner') do
+  reset
+  g = ki_gegner([{ 'kind' => 'basic', 'basic' => 'escape', 'rating' => 5 }])
+  Battle.gegner_zug(g)
+  g.hidden
+end
+check('basic nothing lässt die Helden unversehrt') do
+  reset
+  g = ki_gegner([{ 'kind' => 'basic', 'basic' => 'nothing', 'rating' => 5 }])
+  hp0 = Battle.actors[0].hp
+  Battle.gegner_zug(g)
+  Battle.actors[0].hp == hp0
+end
+check('skill wirkt auf einen Helden') do
+  reset
+  g = ki_gegner([{ 'kind' => 'skill', 'skill' => 'feuer', 'rating' => 5 }])
+  hp0 = Battle.actors[0].hp
+  mit_wurf(0.5) { Battle.gegner_zug(g) }
+  Battle.actors[0].hp < hp0
+end
+check('HP-Bedingung wählt die Fertigkeit nur unter 50 %') do
+  reset
+  aktionen = [{ 'kind' => 'basic', 'basic' => 'nothing', 'rating' => 5 },
+              { 'kind' => 'skill', 'skill' => 'feuer', 'rating' => 9,
+                'condition' => 'hp', 'param1' => 0, 'param2' => 50 }]
+  voll = ki_gegner(aktionen)
+  hp0 = Battle.actors[0].hp
+  mit_wurf(0.5) { Battle.gegner_zug(voll) }
+  unveraendert = Battle.actors[0].hp == hp0
+  halb = ki_gegner(aktionen, hp: 100, max_hp: 500)
+  mit_wurf(0.5) { Battle.gegner_zug(halb) }
+  unveraendert && Battle.actors[0].hp < hp0
+end
+check('unbekannte Fertigkeit fällt auf Angriff zurück') do
+  reset
+  g = ki_gegner([{ 'kind' => 'skill', 'skill' => 'gibtsnicht', 'rating' => 5 }])
+  hp0 = Battle.actors[0].hp
+  mit_wurf(0.5) { Battle.gegner_zug(g) }
+  Battle.actors[0].hp < hp0
+end
+check('Heilung der eigenen Reihe trifft keinen Helden') do
+  reset
+  Database.database['skills'] << { 'id' => 'gheal', 'name' => 'GHeil', 'kind' => 'heal',
+                                   'scope' => 'ally', 'mp' => 0, 'power' => 30 }
+  g = ki_gegner([{ 'kind' => 'skill', 'skill' => 'gheal', 'rating' => 5 }], hp: 100)
+  Battle.enemies << g   # Heilung sucht den schwächsten eigenen Kämpfer
+  hp0 = Battle.actors[0].hp
+  Battle.gegner_zug(g)
+  Database.database['skills'].reject! { |s| s['id'] == 'gheal' }
+  Battle.actors[0].hp == hp0 && g.hp > 100
+end
+
+puts '== A6: Animationen (animation1_id / animation2_id) =='
+check('Fertigkeit liefert ihre eigenen Animations-IDs') do
+  reset
+  ids = Battle.animations_ids(Battle.actors[0], { 'animation1_id' => 3, 'animation2_id' => 4 })
+  ids == [3, 4]
+end
+check('ohne Fertigkeit gelten die IDs des Kämpfers') do
+  reset
+  g = ki_gegner([])
+  g.defi['animation1_id'] = 1
+  g.defi['animation2_id'] = 2
+  Battle.animations_ids(g) == [1, 2]
+end
+check('Waffen-Animation hat Vorrang vor dem Kämpfer') do
+  reset
+  Database.database['weapons'].first['animation1_id'] = 5
+  Party.change_equipment('a', 'weapon', 'klinge')
+  ids = Battle.animations_ids(Battle.actors[0])
+  Database.database['weapons'].first.delete('animation1_id')
+  ids == [5, 0]
+end
+check('Animationsdefinition wird aus der Datenbank gelesen') do
+  reset
+  Battle.animation_def(2)['name'] == 'Feuer' && Battle.animation_def(0).nil?
+end
+check('ID 0 löst keine Animation aus') do
+  reset
+  Battle.animation_an(Battle.actors[0], 0).nil?
+end
+check('Helden haben eine Position hinter der Kamera') do
+  reset
+  pos = Battle.kaempfer_position(Battle.actors[0])
+  pos.is_a?(Array) && pos.size == 3
+end
+check('Gegner stehen vor dem Spieler') do
+  reset
+  gegner_pos = Battle.kaempfer_position(Battle.enemies[0])
+  held_pos = Battle.kaempfer_position(Battle.actors[0])
+  gegner_pos[2] > held_pos[2]
 end
 
 Battle.abort! if Battle.active?

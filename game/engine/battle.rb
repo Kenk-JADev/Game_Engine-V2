@@ -55,6 +55,7 @@
 # ============================================================================
 
 require 'combat'   # A6: XP-Kampfmathematik (Elemente/Ränge/Treffer/Streuung)
+require 'enemy_ai' # A6: Gegner-Aktionstabelle (XP RPG::Enemy::Action)
 
 module Battle
   # Ein Kämpfer (XP: Game_Battler - hier Helden wie Gegner in einer Klasse,
@@ -643,6 +644,69 @@ module Battle
 
   # Einfache Kampfanimation als Partikelburst am Gegner (XP 337). Ein Projekt
   # kann später eine echte Animationsdatei hinterlegen; der Key wird geführt.
+  # A6: Animationsdefinition aus der Datenbank (XP: RPG::Animation).
+  def self.animation_def(id)
+    return nil if id.nil? || id.to_i.zero?
+    return nil unless defined?(::Database) && ::Database.respond_to?(:database)
+    db = ::Database.database
+    return nil unless db.is_a?(Hash)
+
+    Array(db['animations']).find { |a| a.is_a?(Hash) && a['id'].to_i == id.to_i }
+  end
+
+  # A6: XP animation1_id wirkt auf den Anwender, animation2_id auf das Ziel.
+  # Die Fertigkeit hat Vorrang; sonst gelten die IDs des Kämpfers (Gegner)
+  # bzw. seiner Waffe.
+  def self.animations_ids(quelle, skill = nil)
+    if skill.is_a?(Hash) && (skill['animation1_id'] || skill['animation2_id'])
+      return [skill['animation1_id'].to_i, skill['animation2_id'].to_i]
+    end
+    h = defi_hash_von(quelle)
+    waffe = Combat.ausruestung(h) { |art, id| equipment_def(art, id) }
+                  .find { |t| t.is_a?(Hash) && t['kind'].to_s == 'weapon' }
+    if waffe && (waffe['animation1_id'] || waffe['animation2_id'])
+      return [waffe['animation1_id'].to_i, waffe['animation2_id'].to_i]
+    end
+    [h['animation1_id'].to_i, h['animation2_id'].to_i]
+  end
+
+  # Position eines Kämpfers in der 3D-Kulisse: Gegner stehen vor dem Spieler,
+  # Helden dahinter (die Kamera blickt nach vorn).
+  def self.kaempfer_position(battler)
+    return nil unless defined?(Rune::Player) && defined?(Game)
+
+    treffer = enemy_positions.find { |(_x, _y, _z, g)| g.equal?(battler) }
+    return treffer[0, 3] if treffer
+    return nil unless battler.respond_to?(:actor?) && battler.actor?
+
+    px, _py, pz = Rune::Player.position
+    idx = @actors.index { |a| a.equal?(battler) } || 0
+    x = px + (idx - (@actors.size - 1) / 2.0) * 1.2
+    [x, Game.gy(x, pz - 1.5) + 0.9, pz - 1.5]
+  end
+
+  # A6: eine Animation an einem Kämpfer auslösen (0 = keine).
+  def self.animation_an(battler, id)
+    return if id.to_i.zero?
+    return unless defined?(Effects) && battler
+
+    pos = kaempfer_position(battler)
+    return unless pos
+
+    defi = animation_def(id)
+    farbe = defi && defi['color'] ? defi['color'].to_i : 0xFFE14A
+    x, y, z = pos
+    Effects.burst(x, y, z, color: farbe, count: 16, speed: 2.4, life: 0.6)
+    Rune::Log.info("Battle: Animation #{id} auf #{battler.name}")
+  end
+
+  # A6: Anwender- und Zielanimation eines Angriffs/einer Fertigkeit.
+  def self.spiele_animationen(quelle, ziel, skill = nil)
+    a1, a2 = animations_ids(quelle, skill)
+    animation_an(quelle, a1)
+    animation_an(ziel, a2)
+  end
+
   def self.animation_at(battler, key = nil)
     return unless defined?(Effects) && defined?(Rune::Player)
     pos = enemy_positions.find { |(_x, _y, _z, g)| g.equal?(battler) }
@@ -1036,9 +1100,8 @@ module Battle
         log("#{g.name} kann sich nicht bewegen!")
         next
       end
-      ziel = living_actors.sample
-      break unless ziel
-      angriff(g, ziel, gegner: true)
+      break if living_actors.empty?
+      gegner_zug(g)
     end
 
     # 20a: Zustände wirken am Rundenende (Gift/Regeneration) und zählen
@@ -1150,7 +1213,63 @@ module Battle
     log("#{ziel.name} fällt!") if ziel.dead?
     # A6: shock_release_prob - ein Treffer kann einen Zustand abschütteln.
     schuettel_zustaende(ziel)
+    spiele_animationen(quelle, ziel)
     sync_actors!
+  end
+
+  # A6: Gegnerzug aus der Aktionstabelle (XP: Game_Enemy#make_action).
+  # Ohne `actions` greift der bisherige einfache Angriff auf einen zufälligen
+  # Helden - alte Datenbanken bleiben also unverändert spielbar.
+  def self.gegner_zug(gegner)
+    aktion = EnemyAI.waehle(gegner.defi_hash['actions'], gegner_kontext(gegner), wurf: rand)
+    return angriff(gegner, living_actors.sample, gegner: true) unless aktion
+
+    case EnemyAI.art(aktion)
+    when 'skill'
+      skill = skill_def(EnemyAI.skill_id(aktion))
+      unless skill
+        log("#{gegner.name}: unbekannte Fertigkeit #{EnemyAI.skill_id(aktion)}")
+        return angriff(gegner, living_actors.sample, gegner: true)
+      end
+      ziel = if EnemyAI.auf_helden?(aktion, skill)
+               living_actors.sample
+             elsif skill_scope(skill) == 'self'
+               gegner
+             else
+               (@enemies.select(&:alive?).min_by { |g| g.hp.to_f / [g.max_hp, 1].max } || gegner)
+             end
+      return unless ziel
+
+      wende_skill_an(gegner, skill, ziel)
+    when 'transform'
+      neue = (aktion['enemy'] || aktion['enemy_id']).to_s
+      log("#{gegner.name} verwandelt sich!") if gegner.transform(neue)
+    else
+      case EnemyAI.basic(aktion)
+      when 'guard'
+        gegner.guard!
+        log("#{gegner.name} geht in Wache")
+      when 'escape'
+        gegner.hidden = true
+        log("#{gegner.name} flieht!")
+      when 'nothing'
+        log("#{gegner.name} beobachtet das Geschehen")
+      else
+        ziel = living_actors.sample
+        angriff(gegner, ziel, gegner: true) if ziel
+      end
+    end
+  end
+
+  # Bedingungen der Aktionstabelle (XP: condition_type).
+  def self.gegner_kontext(gegner)
+    {
+      turn: @turn.to_i,
+      hp_prozent: (gegner.hp.to_f * 100 / [gegner.max_hp, 1].max).round,
+      level: defined?(::Party) && ::Party.leader ? ::Party.leader.level.to_i : 1,
+      switch: ->(id) { defined?(::GameState) ? ::GameState.switch(id) : false },
+      state: ->(id) { gegner.state?(id) }
+    }
   end
 
   # A6: XP shock_release_prob (0..100) - Schaden kann Zustände lösen.
@@ -1250,6 +1369,7 @@ module Battle
       skill_zustaende(skill, ziel)
     end
     Rune::Sound.play('landung', 0.5) if defined?(Rune::Sound)
+    spiele_animationen(quelle, ziel, skill)
     sync_actors!
     true
   end
