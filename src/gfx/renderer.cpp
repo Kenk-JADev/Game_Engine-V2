@@ -1254,10 +1254,10 @@ bool Renderer::create_post(int width, int height) {
     if (!make_rgba8(m_smaa_blend_tex, m_smaa_blend_rtv, m_smaa_blend_srv, "SMAA-Blend")) return false;
 
     // C2+: SMAA-Lookup-Texturen aus den eingebetteten Referenzdaten.
-    auto make_lookup = [&](const unsigned char* data, int w, int h, DXGI_FORMAT fmt, UINT pitch,
+    auto make_lookup = [&](const unsigned char* data, int w, int ht, DXGI_FORMAT fmt, UINT pitch,
                            ID3D11Texture2D*& tex, ID3D11ShaderResourceView*& srv, const char* what) -> bool {
         D3D11_TEXTURE2D_DESC td{};
-        td.Width = static_cast<UINT>(w); td.Height = static_cast<UINT>(h);
+        td.Width = static_cast<UINT>(w); td.Height = static_cast<UINT>(ht);
         td.MipLevels = 1; td.ArraySize = 1;
         td.Format = fmt;
         td.SampleDesc.Count = 1;
