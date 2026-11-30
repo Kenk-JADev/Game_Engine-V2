@@ -3307,6 +3307,15 @@ void post_settings_tests() {
     PostSettings an; an.ao_radius = NAN; an.ao_range = NAN;
     const PostSettings af = post_sanitized(an);
     check("AO NaN -> Standard", af.ao_radius == 8.0f && af.ao_range == 2.0f);
+    // C2: Kantenglättung.
+    PostSettings sm;
+    check("SMAA Standard aus", !sm.smaa_on && sm.smaa_intensity == 1.0f);
+    sm.smaa_on = true;
+    check("SMAA an -> any()", sm.any());
+    PostSettings sw; sw.smaa_intensity = 5.0f;
+    check("SMAA-Intensität geklemmt", post_sanitized(sw).smaa_intensity == 1.0f);
+    PostSettings sn; sn.smaa_intensity = NAN;
+    check("SMAA NaN -> Standard", post_sanitized(sn).smaa_intensity == 1.0f);
 }
 
 // == C4: Textur-Filterung + Mip-Level ==

@@ -342,6 +342,7 @@ cbuffer PostCB : register(b0)
     float4 gOutline;  // C8: x intensity, y threshold, z thickness, w on
     float4 gAO;       // C3: x radius(px), y intensity, z bias(m), w on
     float4 gDepthParams; // x near, y far, z ao_range(m)
+    float4 gSmaa;     // C2: x intensity, w on
 };
 
 struct PostVSOut
@@ -477,6 +478,42 @@ float4 CompositePS(PostVSOut i) : SV_TARGET
     }
     return float4(saturate(c), 1.0f);
 }
+
+// C2: morphologische Kantenglättung (FXAA-Stil). Läuft als eigener Pass auf
+// dem LDR-Ergebnis der Komposition; gScene ist hier das AA-Eingangsziel.
+float aa_luma(float3 c) { return dot(c, float3(0.299f, 0.587f, 0.114f)); }
+
+float4 AAPS(PostVSOut i) : SV_TARGET
+{
+    float2 inv = gTexel.xy;
+    float3 rgbM  = gScene.Sample(gLinear, i.uv).rgb;
+    float3 rgbNW = gScene.Sample(gLinear, i.uv + float2(-inv.x, -inv.y)).rgb;
+    float3 rgbNE = gScene.Sample(gLinear, i.uv + float2( inv.x, -inv.y)).rgb;
+    float3 rgbSW = gScene.Sample(gLinear, i.uv + float2(-inv.x,  inv.y)).rgb;
+    float3 rgbSE = gScene.Sample(gLinear, i.uv + float2( inv.x,  inv.y)).rgb;
+    float lM = aa_luma(rgbM), lNW = aa_luma(rgbNW), lNE = aa_luma(rgbNE);
+    float lSW = aa_luma(rgbSW), lSE = aa_luma(rgbSE);
+    float lMin = min(lM, min(min(lNW, lNE), min(lSW, lSE)));
+    float lMax = max(lM, max(max(lNW, lNE), max(lSW, lSE)));
+    float range = lMax - lMin;
+    if (range < max(0.0312f, lMax * 0.125f))
+        return float4(rgbM, 1.0f);                 // keine Kante -> unverändert
+    float2 dir;
+    dir.x = -((lNW + lNE) - (lSW + lSE));
+    dir.y =  ((lNW + lSW) - (lNE + lSE));
+    float dirReduce = max((lNW + lNE + lSW + lSE) * 0.0625f, 1.0f / 128.0f);
+    float rcpDirMin = 1.0f / (min(abs(dir.x), abs(dir.y)) + dirReduce);
+    dir = clamp(dir * rcpDirMin, -8.0f, 8.0f) * inv;
+    float3 rgbA = 0.5f * (
+        gScene.Sample(gLinear, i.uv + dir * (1.0f / 3.0f - 0.5f)).rgb +
+        gScene.Sample(gLinear, i.uv + dir * (2.0f / 3.0f - 0.5f)).rgb);
+    float3 rgbB = rgbA * 0.5f + 0.25f * (
+        gScene.Sample(gLinear, i.uv + dir * -0.5f).rgb +
+        gScene.Sample(gLinear, i.uv + dir *  0.5f).rgb);
+    float lB = aa_luma(rgbB);
+    float3 aa = (lB < lMin || lB > lMax) ? rgbA : rgbB;
+    return float4(lerp(rgbM, aa, gSmaa.x), 1.0f);
+}
 )";
 
 struct BoxVertex {
@@ -530,6 +567,7 @@ struct PostCB {
     float outline[4];  // C8
     float ao[4];       // C3
     float depth_params[4];  // near, far, ao_range
+    float smaa[4];     // C2
 };
 
 // Schattenkarte (Etappe 35): Auflösung als Konstante, damit Viewport,
@@ -994,6 +1032,23 @@ bool Renderer::create_post(int width, int height) {
     for (int i = 0; i < 2; ++i)
         if (!make_target(m_bloom_w, m_bloom_h, m_bloom_tex[i], m_bloom_rtv[i], m_bloom_srv[i])) return false;
 
+    // C2: LDR-Zwischenziel für die Kantenglättung (Komposition -> AA -> Backbuffer).
+    {
+        D3D11_TEXTURE2D_DESC td{};
+        td.Width = static_cast<UINT>(width); td.Height = static_cast<UINT>(height);
+        td.MipLevels = 1; td.ArraySize = 1;
+        td.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+        td.SampleDesc.Count = 1;
+        td.Usage = D3D11_USAGE_DEFAULT;
+        td.BindFlags = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
+        HRESULT h = m_device->CreateTexture2D(&td, nullptr, &m_aa_tex);
+        if (FAILED(h)) { log_error("AA-Textur fehlgeschlagen: " + hresult_text(h)); return false; }
+        h = m_device->CreateRenderTargetView(m_aa_tex, nullptr, &m_aa_rtv);
+        if (FAILED(h)) { log_error("AA-RTV fehlgeschlagen: " + hresult_text(h)); return false; }
+        h = m_device->CreateShaderResourceView(m_aa_tex, nullptr, &m_aa_srv);
+        if (FAILED(h)) { log_error("AA-SRV fehlgeschlagen: " + hresult_text(h)); return false; }
+    }
+
     ID3DBlob* blob = nullptr;
     if (!compile_post_stage("PostVS", "vs_5_0", &blob)) return false;
     HRESULT hr = m_device->CreateVertexShader(blob->GetBufferPointer(), blob->GetBufferSize(), nullptr, &m_post_vs);
@@ -1010,6 +1065,7 @@ bool Renderer::create_post(int width, int height) {
     if (!make_ps("BrightPS", m_bright_ps)) return false;
     if (!make_ps("BlurPS", m_blur_ps)) return false;
     if (!make_ps("CompositePS", m_composite_ps)) return false;
+    if (!make_ps("AAPS", m_aa_ps)) return false;
 
     D3D11_BUFFER_DESC cbd{};
     cbd.ByteWidth = sizeof(PostCB);
@@ -1028,6 +1084,10 @@ bool Renderer::create_post(int width, int height) {
 void Renderer::release_post() {
     if (m_post_samp) { m_post_samp->Release(); m_post_samp = nullptr; }
     if (m_post_cb) { m_post_cb->Release(); m_post_cb = nullptr; }
+    if (m_aa_srv) { m_aa_srv->Release(); m_aa_srv = nullptr; }
+    if (m_aa_rtv) { m_aa_rtv->Release(); m_aa_rtv = nullptr; }
+    if (m_aa_tex) { m_aa_tex->Release(); m_aa_tex = nullptr; }
+    if (m_aa_ps) { m_aa_ps->Release(); m_aa_ps = nullptr; }
     if (m_composite_ps) { m_composite_ps->Release(); m_composite_ps = nullptr; }
     if (m_blur_ps) { m_blur_ps->Release(); m_blur_ps = nullptr; }
     if (m_bright_ps) { m_bright_ps->Release(); m_bright_ps = nullptr; }
@@ -1086,6 +1146,8 @@ void Renderer::render_post() {
         // near/far wie in camera.cpp (perspective_fov_lh ... 0.08, 600).
         cb.depth_params[0] = 0.08f; cb.depth_params[1] = 600.0f;
         cb.depth_params[2] = p.ao_range; cb.depth_params[3] = 0.0f;
+        cb.smaa[0] = p.smaa_intensity; cb.smaa[1] = cb.smaa[2] = 0.0f;
+        cb.smaa[3] = p.smaa_on ? 1.0f : 0.0f;
         std::memcpy(m.pData, &cb, sizeof(cb));
         m_context->Unmap(m_post_cb, 0);
     };
@@ -1126,11 +1188,23 @@ void Renderer::render_post() {
     // C12/C8: Tiefe nur binden, wenn ein tiefenbasierter Effekt aktiv ist.
     ID3D11ShaderResourceView* depth_srv = (p.dof_on || p.outline_on || p.ao_on) ? m_depth_srv : nullptr;
     m_context->PSSetShaderResources(2, 1, &depth_srv);
-    draw_to(m_rtv);
+    // C2: bei Kantenglättung erst ins LDR-Zwischenziel, sonst direkt Backbuffer.
+    const bool aa = p.smaa_on && m_aa_ps && m_aa_rtv && m_aa_srv;
+    draw_to(aa ? m_aa_rtv : m_rtv);
     ID3D11ShaderResourceView* null_srv = nullptr;
     m_context->PSSetShaderResources(0, 1, &null_srv);
     m_context->PSSetShaderResources(1, 1, &null_srv);
     m_context->PSSetShaderResources(2, 1, &null_srv);
+
+    // C2: Kantenglättung auf das Kompositionsergebnis -> Backbuffer. gTexel
+    // steht bereits auf volle Auflösung (Kompositions-set_cb).
+    if (aa) {
+        m_context->OMSetRenderTargets(0, nullptr, nullptr);   // AA-Ziel lösen
+        m_context->PSSetShader(m_aa_ps, nullptr, 0);
+        m_context->PSSetShaderResources(0, 1, &m_aa_srv);
+        draw_to(m_rtv);
+        m_context->PSSetShaderResources(0, 1, &null_srv);
+    }
 }
 
 void Renderer::resize(int width, int height) {

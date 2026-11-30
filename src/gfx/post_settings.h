@@ -50,7 +50,12 @@ struct PostSettings {
     float ao_bias = 0.05f;       // Mindest-Tiefenunterschied in Metern (0.001..1)
     float ao_range = 2.0f;       // Reichweite des Occluders in Metern (0.1..10)
 
-    bool any() const { return bloom_on || vignette_on || color_on || dof_on || outline_on || ao_on; }
+    // C2 Kantenglättung (SMAA-Auftrag, umgesetzt als morphologisches FXAA):
+    // glättet Silhouetten nach der Komposition. Braucht keine Lookup-Texturen.
+    bool  smaa_on = false;
+    float smaa_intensity = 1.0f;   // Mischung geglättet/Original (0..1)
+
+    bool any() const { return bloom_on || vignette_on || color_on || dof_on || outline_on || ao_on || smaa_on; }
 };
 
 inline float post_clamp(float v, float lo, float hi, float fallback) {
@@ -80,6 +85,7 @@ inline PostSettings post_sanitized(const PostSettings& s) {
     r.ao_intensity = post_clamp(s.ao_intensity, 0.0f, 1.0f, 0.5f);
     r.ao_bias = post_clamp(s.ao_bias, 0.001f, 1.0f, 0.05f);
     r.ao_range = post_clamp(s.ao_range, 0.1f, 10.0f, 2.0f);
+    r.smaa_intensity = post_clamp(s.smaa_intensity, 0.0f, 1.0f, 1.0f);
     return r;
 }
 

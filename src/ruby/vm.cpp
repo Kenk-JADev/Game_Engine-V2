@@ -477,6 +477,8 @@ VALUE rune_gfx_post_set(VALUE, VALUE v) {
     num_field("ao_intensity", s.ao_intensity);
     num_field("ao_bias", s.ao_bias);
     num_field("ao_range", s.ao_range);
+    bool_field("smaa", s.smaa_on);
+    num_field("smaa_intensity", s.smaa_intensity);
     app().renderer->set_post(s);
     return v;
 }
@@ -548,6 +550,7 @@ VALUE rune_gfx_post(VALUE) {
     put_f("outline_threshold", s.outline_threshold); put_f("outline_thickness", s.outline_thickness);
     put_b("ao", s.ao_on); put_f("ao_radius", s.ao_radius); put_f("ao_intensity", s.ao_intensity);
     put_f("ao_bias", s.ao_bias); put_f("ao_range", s.ao_range);
+    put_b("smaa", s.smaa_on); put_f("smaa_intensity", s.smaa_intensity);
     return h;
 }
 

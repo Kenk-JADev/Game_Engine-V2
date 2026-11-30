@@ -248,6 +248,10 @@ private:
     ID3D11PixelShader*       m_bright_ps = nullptr;
     ID3D11PixelShader*       m_blur_ps = nullptr;
     ID3D11PixelShader*       m_composite_ps = nullptr;
+    ID3D11PixelShader*       m_aa_ps = nullptr;        // C2: Kantenglättung
+    ID3D11Texture2D*         m_aa_tex = nullptr;       // C2: LDR-Zwischenziel
+    ID3D11RenderTargetView*  m_aa_rtv = nullptr;
+    ID3D11ShaderResourceView* m_aa_srv = nullptr;
     ID3D11Buffer*            m_post_cb = nullptr;
     ID3D11SamplerState*      m_post_samp = nullptr;
 };
