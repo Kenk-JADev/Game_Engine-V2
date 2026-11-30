@@ -168,6 +168,9 @@ enum {
     IDC_MAPTREE       = 3027,
     IDC_LBL_MAPS      = 3028,
     IDC_BTN_HEIGHT    = 3029,
+    IDC_BTN_SHAPE_PEN     = 3043, // B2: Zeichenwerkzeuge wie XP
+    IDC_BTN_SHAPE_RECT    = 3044,
+    IDC_BTN_SHAPE_ELLIPSE = 3045,
     IDC_GRP_TOOL      = 3030,
     IDC_GRP_PREFAB    = 3031,
     IDC_GRP_ACT       = 3032,
@@ -350,6 +353,7 @@ struct Editor {
     HFONT main_font = nullptr;     // eigene DPI-skalierte Hauptfenster-Schrift
     HMENU menu = nullptr;
     HMENU menu_map = nullptr;      // Karten-Untermenü (dynamisch)
+    HMENU menu_draw = nullptr;     // B2: Zeichnen-Menü (Stift/Rechteck/Ellipse)
     HWND   props_dlg = nullptr;    // offener Dialog (moduslos)
     int    dlg_mode = 0;           // 1 = Eigenschaften, 2 = Neue Karte
 
@@ -408,6 +412,8 @@ struct Editor {
     MapMarkerSelection marker_selection;
     bool project_start_visible = false;
     double project_start_x = 0, project_start_z = 0;
+    rune::editor::BrushShape brush_shape = rune::editor::BrushShape::Pen; // B2
+    float stroke_anchor_x = 0.0f, stroke_anchor_z = 0.0f;  // Ziehecke der Form
     float paint_size = 8.0f;       // Brush-Grösse in Metern (Kantenlänge)
     std::string paint_tex = "weg"; // Textur des Pinsels
     bool dragging = false;         // gerade Objekt per Maus verschieben
@@ -599,6 +605,8 @@ void sync_marker_list();
 void sync_property_fields();
 void toolbar_sync_layer();
 void toolbar_sync_tool();
+int active_editor_tool();   // B9: Werkzeugnummer für die Einstellungen
+void toolbar_sync_shape();  // B2: Zeichenform (Stift/Rechteck/Ellipse)
 void map_tree_set_dpi(unsigned dpi);
 void object_list_set_dpi(unsigned dpi);
 void marker_list_set_dpi(unsigned dpi);
@@ -811,15 +819,6 @@ std::string settings_path() {
     return g.root + "\\" + rune::editor::editor_settings_filename();
 }
 
-// Aktuelles Werkzeug aus den Modus-Schaltern zurücklesen (set_mode setzt sie).
-int settings_current_tool() {
-    if (g.place_mode) return 1;
-    if (g.move_mode) return 3;
-    if (g.paint_mode) return 4;
-    if (g.height_mode) return 5;
-    return 2;
-}
-
 void settings_load() {
     std::string text;
     if (read_file(settings_path(), text)) {
@@ -829,6 +828,7 @@ void settings_load() {
     }
     g.wanted_map_height = g.settings.map_height;
     g.scale_index = g.settings.scale;
+    g.brush_shape = static_cast<BrushShape>(g.settings.shape);
     g.grid = static_cast<float>(g.settings.grid_step);
     core::log_info("Einstellungen: " + settings_path() +
                    (g.settings.window_placed ? " (Fensterplatz gemerkt)" : " (Standard)"));
@@ -843,9 +843,10 @@ void settings_capture() {
     // beim Start speichert schon). Sonst würde der gemerkte Modus verloren.
     if (g.tool_ready) {
         g.settings.layer = static_cast<int>(g.layer);
-        g.settings.tool = settings_current_tool();
+        g.settings.tool = active_editor_tool();
     }
     g.settings.scale = g.scale_index;
+    g.settings.shape = static_cast<int>(g.brush_shape);
     g.settings.grid_step = static_cast<double>(g.grid);
     // Ein Fenster, das nie gezeigt wurde (Startfehler), darf den gemerkten
     // Platz nicht mit der Windows-Standardposition überschreiben.
@@ -3527,6 +3528,7 @@ void set_mode(int mode) {
                            ID_MENU_LAYER_TERRAIN + static_cast<int>(g.layer), MF_BYCOMMAND);
     toolbar_sync_layer();
     toolbar_sync_tool();
+    toolbar_sync_shape();   // B2: Form bleibt sichtbar, auch beim Werkzeugwechsel
 }
 
 // Etappe 19c: Anzeigename/Material eines Objekts fuer Liste und Introspektion.
@@ -4793,6 +4795,50 @@ void tool_move(HDC dc) {
     DeleteObject(pen);
 }
 
+// B2: Zeichenwerkzeuge (XP: Stift/Rechteck/Ellipse).
+void shape_pen(HDC dc) {
+    HPEN pen = CreatePen(PS_SOLID, 1, RGB(40, 55, 70));
+    HGDIOBJ op = SelectObject(dc, pen);
+    HBRUSH body = CreateSolidBrush(RGB(225, 195, 90));
+    HGDIOBJ ob = SelectObject(dc, body);
+    POINT shaft[] = { {9, 2}, {14, 7}, {7, 13}, {3, 9} };
+    Polygon(dc, shaft, 4);
+    SelectObject(dc, ob);
+    DeleteObject(body);
+    HBRUSH tip = CreateSolidBrush(RGB(45, 60, 75));
+    ob = SelectObject(dc, tip);
+    POINT point[] = { {3, 9}, {7, 13}, {2, 14} };
+    Polygon(dc, point, 3);
+    SelectObject(dc, op);
+    SelectObject(dc, ob);
+    DeleteObject(tip);
+    DeleteObject(pen);
+}
+
+void shape_rect(HDC dc) {
+    HPEN pen = CreatePen(PS_SOLID, 2, RGB(35, 90, 140));
+    HGDIOBJ op = SelectObject(dc, pen);
+    HBRUSH fill = CreateSolidBrush(RGB(120, 190, 235));
+    HGDIOBJ ob = SelectObject(dc, fill);
+    Rectangle(dc, 2, 4, 14, 13);
+    SelectObject(dc, op);
+    SelectObject(dc, ob);
+    DeleteObject(fill);
+    DeleteObject(pen);
+}
+
+void shape_ellipse(HDC dc) {
+    HPEN pen = CreatePen(PS_SOLID, 2, RGB(120, 60, 140));
+    HGDIOBJ op = SelectObject(dc, pen);
+    HBRUSH fill = CreateSolidBrush(RGB(205, 150, 230));
+    HGDIOBJ ob = SelectObject(dc, fill);
+    Ellipse(dc, 1, 3, 15, 14);
+    SelectObject(dc, op);
+    SelectObject(dc, ob);
+    DeleteObject(fill);
+    DeleteObject(pen);
+}
+
 void tool_paint(HDC dc) {
     HPEN pen = CreatePen(PS_SOLID, 1, RGB(60, 45, 35));
     HGDIOBJ op = SelectObject(dc, pen);
@@ -5027,6 +5073,11 @@ static const ToolbarItem TOOLBAR_ITEMS[] = {
     {IDC_BTN_PAINT,  ico::tool_paint,  L"Boden malen (XP: Ebene 1)"},
     {IDC_BTN_HEIGHT, ico::tool_height, L"Höhe malen (XP: Ebene 1)"},
     {0, nullptr, nullptr},
+    // B2: Zeichenform wie in XP - wirkt auf Boden- und Höhenpinsel.
+    {IDC_BTN_SHAPE_PEN,     ico::shape_pen,     L"Zeichnen: Stift (freier Strich)"},
+    {IDC_BTN_SHAPE_RECT,    ico::shape_rect,    L"Zeichnen: Rechteck aufziehen"},
+    {IDC_BTN_SHAPE_ELLIPSE, ico::shape_ellipse, L"Zeichnen: Ellipse aufziehen"},
+    {0, nullptr, nullptr},
     {ID_MENU_MAPPROPS,  ico::props,     L"Karten-Eigenschaften (F2)"},
     {ID_MENU_PLACEMENT, ico::placement, L"NPCs, Schilder und Objekte (F5)"},
     {ID_MENU_EVENTS,    ico::events,    L"Event-Editor (F6)"},
@@ -5071,6 +5122,19 @@ void toolbar_sync_tool() {
     for (int m = 1; m <= 5; ++m)
         SendMessageW(g_toolbar, TB_CHECKBUTTON, static_cast<WPARAM>(ids[m]),
                      MAKELPARAM(m == active ? TRUE : FALSE, 0));
+}
+
+// B2: Die Formgruppe rastet ein wie die Werkzeuge (nur eine Form aktiv).
+void toolbar_sync_shape() {
+    if (!g_toolbar) return;
+    const int ids[3] = {IDC_BTN_SHAPE_PEN, IDC_BTN_SHAPE_RECT, IDC_BTN_SHAPE_ELLIPSE};
+    const int aktiv = static_cast<int>(g.brush_shape);
+    for (int i = 0; i < 3; ++i)
+        SendMessageW(g_toolbar, TB_CHECKBUTTON, static_cast<WPARAM>(ids[i]),
+                     MAKELPARAM(i == aktiv ? TRUE : FALSE, 0));
+    if (g.menu_draw)
+        CheckMenuRadioItem(g.menu_draw, IDC_BTN_SHAPE_PEN, IDC_BTN_SHAPE_ELLIPSE,
+                           ids[aktiv], MF_BYCOMMAND);
 }
 
 void toolbar_set_dpi(unsigned dpi) {
@@ -5136,10 +5200,17 @@ void create_toolbar(HWND parent) {
             const bool tool = item.command == IDC_BTN_PLACE || item.command == IDC_BTN_SELECT ||
                               item.command == IDC_BTN_MOVE || item.command == IDC_BTN_PAINT ||
                               item.command == IDC_BTN_HEIGHT;
-            buttons[i].fsStyle = (layer || tool) ? BTNS_CHECKGROUP : BTNS_BUTTON;
+            // B2: Die Formgruppe rastet wie die Werkzeuge ein (eigene Gruppe,
+            // durch den Trenner von den Werkzeugen getrennt).
+            const bool shape = item.command == IDC_BTN_SHAPE_PEN ||
+                               item.command == IDC_BTN_SHAPE_RECT ||
+                               item.command == IDC_BTN_SHAPE_ELLIPSE;
+            buttons[i].fsStyle = (layer || tool || shape) ? BTNS_CHECKGROUP : BTNS_BUTTON;
             if (layer && item.command == ID_MENU_LAYER_TERRAIN + static_cast<int>(g.layer))
                 buttons[i].fsState |= TBSTATE_CHECKED;
             if (tool && item.command == IDC_BTN_PLACE) buttons[i].fsState |= TBSTATE_CHECKED;
+            if (shape && item.command == IDC_BTN_SHAPE_PEN + static_cast<int>(g.brush_shape))
+                buttons[i].fsState |= TBSTATE_CHECKED;
         } else {
             buttons[i].iBitmap = main_layout_scale(8, g.main_dpi);
             buttons[i].fsStyle = BTNS_SEP;
@@ -5395,6 +5466,17 @@ void begin_brush_stroke(HWND view, const math::Vec3& hit, bool height, bool shif
     g.stroke_last_x = hit.x;
     g.stroke_last_z = hit.z;
     g.stroke_last_regen = 0;
+    // B2: Rechteck/Ellipse werden erst beim Loslassen gefüllt. Bis dahin
+    // zeigt der Viewport nur den Umriss - ein Undo-Schritt für die ganze Form.
+    if (brush_shape_is_area(g.brush_shape)) {
+        g.stroke_anchor_x = hit.x;
+        g.stroke_anchor_z = hit.z;
+        const std::wstring form = utf8_to_wide(brush_shape_name(g.brush_shape));
+        status_mode((form + L" aufziehen … (Maus gedrückt halten)").c_str());
+        SetCapture(view);
+        if (GetCapture() != view) finish_brush_stroke();
+        return;
+    }
     const bool changed = brush_stamp(hit.x, hit.z);
     brush_regen_if_due(true);
     if (!g.stroke_active) return;               // Budget-Meldung hat abgebrochen
@@ -5409,6 +5491,12 @@ void begin_brush_stroke(HWND view, const math::Vec3& hit, bool height, bool shif
 
 void continue_brush_stroke(const math::Vec3& hit) {
     if (!g.stroke_active) return;
+    // B2: Bei Flächen nur die zweite Ecke nachziehen (Vorschau), nicht stempeln.
+    if (brush_shape_is_area(g.brush_shape)) {
+        g.stroke_last_x = hit.x;
+        g.stroke_last_z = hit.z;
+        return;
+    }
     const float spacing = brush_stroke_spacing(g.paint_size, g.grid);
     if (!brush_stroke_should_stamp({g.stroke_last_x, g.stroke_last_z}, {hit.x, hit.z}, spacing, g.grid)) return;
     g.stroke_last_x = hit.x;
@@ -5420,13 +5508,51 @@ void continue_brush_stroke(const math::Vec3& hit) {
 void finish_brush_stroke() {
     if (!g.stroke_active) return;
     g.stroke_active = false;                    // zuerst: ReleaseCapture ruft uns erneut
+    // B2: Fläche in einem Zug füllen. Die Stempelzahl ist begrenzt, und ein
+    // Budget-Abbruch von splat_edit beendet die Schleife sofort.
+    if (brush_shape_is_area(g.brush_shape)) {
+        auto zellen = brush_shape_stamps(g.brush_shape,
+            {g.stroke_anchor_x, g.stroke_anchor_z}, {g.stroke_last_x, g.stroke_last_z},
+            g.paint_size, g.grid);
+        // Budget EINMAL vorab prüfen (dieselbe Engine-Funktion wie splat_edit).
+        // Sonst würde eine zu große Form für jede Zelle eine Meldung öffnen.
+        if (!g.stroke_height && !g.stroke_shift && !zellen.empty()) {
+            TerrainPreview probe = terrain_preview_read(g.map_root);
+            if (probe.ok()) {
+                const float s = std::max(g.grid, brush_snap(g.paint_size, g.grid));
+                for (const BrushPoint& p : zellen)
+                    probe.splats.push_back(world::SplatRect{p.x - s * 0.5f, p.z - s * 0.5f,
+                                                            s, s, g.paint_tex});
+                if (world::terrain_check_splats(probe.plan, probe.splats) !=
+                    world::TerrainProblem::None) {
+                    MessageBoxW(g.main,
+                                L"Diese Form würde das Terrain-Budget überschreiten. "
+                                L"Kleiner ziehen oder den Pinsel vergrößern.",
+                                L"Terrain", MB_OK | MB_ICONWARNING);
+                    zellen.clear();
+                }
+            }
+        }
+        int fehlversuche = 0;
+        for (const BrushPoint& zelle : zellen) {
+            if (brush_stamp(zelle.x, zelle.z)) { fehlversuche = 0; continue; }
+            // Einzelne Randzellen können außerhalb des Terrain liegen; dauert
+            // der Ausfall an, ist etwas grundsätzlich unmöglich - abbrechen.
+            if (++fehlversuche >= 3) break;
+        }
+    }
     brush_regen_if_due(true);
     if (g.stroke_changed) {
         push_undo_text(std::move(g.stroke_before));
         g.dirty = true;
         update_title();
-        status_mode(g.stroke_height ? L"Höhenstrich fertig (Strg+Z nimmt ihn zurück)"
-                                    : L"Bodenstrich fertig (Strg+Z nimmt ihn zurück)");
+        if (brush_shape_is_area(g.brush_shape)) {
+            const std::wstring form = utf8_to_wide(brush_shape_name(g.brush_shape));
+            status_mode((form + L" gefüllt (Strg+Z nimmt es zurück)").c_str());
+        } else {
+            status_mode(g.stroke_height ? L"Höhenstrich fertig (Strg+Z nimmt ihn zurück)"
+                                        : L"Bodenstrich fertig (Strg+Z nimmt ihn zurück)");
+        }
     }
     g.stroke_before.clear();
     g.stroke_changed = false;
@@ -5937,6 +6063,17 @@ void push_hover_marker() {
     if (g.place_mode || g.move_mode || g.paint_mode || g.height_mode) {
         for (const BrushLine& line : brush_grid_lines(cx, cz, g.grid, 4))
             push_ground_line(line.a.x, line.a.z, line.b.x, line.b.z, 0x9FB3C8, 0.03f, 0.025f);
+    }
+    // B2: Wird eine Fläche aufgezogen, zeigt der Umriss die echte Form.
+    if (g.stroke_active && brush_shape_is_area(g.brush_shape)) {
+        const auto umriss = brush_shape_outline(g.brush_shape,
+            {g.stroke_anchor_x, g.stroke_anchor_z}, {g.stroke_last_x, g.stroke_last_z},
+            g.paint_size, g.grid);
+        const uint32_t farbe = g.stroke_height ? 0xFF8830 : 0x66CCFF;
+        for (size_t i = 1; i < umriss.size(); ++i)
+            push_ground_line(umriss[i - 1].x, umriss[i - 1].z, umriss[i].x, umriss[i].z,
+                             farbe, 0.09f, 0.10f);
+        return;
     }
     if (g.paint_mode) {
         // Rahmen des QUADRATISCHEN Bodenpinsels, an der gerasterten Stelle,
@@ -6871,6 +7008,9 @@ LRESULT CALLBACK main_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
                                 L"Boden/Höhe malen: Maus gedrückt halten und ziehen = Strich\n"
                                 L"(ein Strg+Z pro Strich). +/- = Pinselgröße, Shift = Radierer\n"
                                 L"bzw. Senke. Ring/Rahmen zeigt die echte Pinselfläche.\n"
+                                L"Zeichnen (XP-Werkzeuge): Stift = freier Strich, Rechteck und\n"
+                                L"Ellipse spannen beim Ziehen eine Form auf und füllen sie beim\n"
+                                L"Loslassen - ein Strg+Z nimmt die ganze Form zurück.\n"
                                 L"Events/NPCs: im Modus Events oder mit Verschieben ziehen.\n\n"
                                 L"Links wie RPG Maker XP: Palette oben, Kartenbaum unten.\n"
                                 L"Ansicht: Bereiche vergrößern, Seitenleisten breiter/schmaler,\n"
@@ -6960,6 +7100,26 @@ LRESULT CALLBACK main_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
                     core::log_info("H\xC3\xB6hen-Malwerkzeug aktiviert (Schritt " +
                                    std::to_string(height_step()) + " m, Grösse " +
                                    std::to_string(g.paint_size) + " m)");
+                    return 0;
+                }
+                case IDC_BTN_SHAPE_PEN:
+                case IDC_BTN_SHAPE_RECT:
+                case IDC_BTN_SHAPE_ELLIPSE: {
+                    // B2: Form wählen. Außerhalb der Malmodi wechselt der Klick
+                    // auf Boden malen - wie XP, wo das Werkzeug auf die aktive
+                    // Ebene wirkt und nicht ins Leere zeigt.
+                    const int wahl = id == IDC_BTN_SHAPE_PEN ? 0
+                                   : (id == IDC_BTN_SHAPE_RECT ? 1 : 2);
+                    g.brush_shape = static_cast<BrushShape>(wahl);
+                    if (!g.paint_mode && !g.height_mode)
+                        SendMessageW(h, WM_COMMAND, IDC_BTN_PAINT, 0);
+                    toolbar_sync_shape();
+                    const std::wstring form = utf8_to_wide(brush_shape_name(g.brush_shape));
+                    status_mode((L"Zeichnen: " + form +
+                                 (brush_shape_is_area(g.brush_shape)
+                                      ? L" | Maus ziehen spannt die Form auf, Loslassen füllt"
+                                      : L" | freier Strich")).c_str());
+                    settings_save();
                     return 0;
                 }
                 case IDC_BTN_UNDO:
@@ -12212,6 +12372,14 @@ int main(int argc, char** argv) {
     AppendMenuW(layer_menu, MF_STRING, ID_MENU_LAYER_TERRAIN, L"&Gelände (XP: Ebene 1 – Boden/Höhe)");
     AppendMenuW(layer_menu, MF_STRING, ID_MENU_LAYER_OBJECTS, L"&Objekte (XP: Ebene 2/3)");
     AppendMenuW(layer_menu, MF_STRING, ID_MENU_LAYER_EVENTS, L"&Events (XP: Ereignisebene)");
+    // B2: Menü „Zeichnen" wie XP (Stift/Rechteck/Ellipse), synchron zur Toolbar.
+    HMENU draw_menu = CreatePopupMenu();
+    g.menu_draw = draw_menu;
+    AppendMenuW(draw_menu, MF_STRING, IDC_BTN_SHAPE_PEN, L"&Stift (freier Strich)");
+    AppendMenuW(draw_menu, MF_STRING, IDC_BTN_SHAPE_RECT, L"&Rechteck aufziehen");
+    AppendMenuW(draw_menu, MF_STRING, IDC_BTN_SHAPE_ELLIPSE, L"&Ellipse aufziehen");
+    CheckMenuRadioItem(draw_menu, IDC_BTN_SHAPE_PEN, IDC_BTN_SHAPE_ELLIPSE,
+                       IDC_BTN_SHAPE_PEN + static_cast<int>(g.brush_shape), MF_BYCOMMAND);
     HMENU scale_menu = CreatePopupMenu();
     g.menu_scale = scale_menu;
     AppendMenuW(scale_menu, MF_STRING, ID_MENU_SCALE_NEAR, L"1/1 &nah");
@@ -12225,6 +12393,7 @@ int main(int argc, char** argv) {
     AppendMenuW(g.menu, MF_POPUP, reinterpret_cast<UINT_PTR>(file_menu), L"&Datei");
     AppendMenuW(g.menu, MF_POPUP, reinterpret_cast<UINT_PTR>(map_menu), L"&Karte");
     AppendMenuW(g.menu, MF_POPUP, reinterpret_cast<UINT_PTR>(layer_menu), L"&Modus");
+    AppendMenuW(g.menu, MF_POPUP, reinterpret_cast<UINT_PTR>(draw_menu), L"&Zeichnen");
     AppendMenuW(g.menu, MF_POPUP, reinterpret_cast<UINT_PTR>(scale_menu), L"Maßs&tab");
     AppendMenuW(g.menu, MF_POPUP, reinterpret_cast<UINT_PTR>(tex_menu), L"&Grafik");
     AppendMenuW(g.menu, MF_POPUP, reinterpret_cast<UINT_PTR>(view_menu), L"&Ansicht");

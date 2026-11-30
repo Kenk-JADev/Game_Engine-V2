@@ -34,6 +34,7 @@ int main() {
         check("Werkzeug Setzen", s.tool == 1);
         check("Maßstab mittel", s.scale == 1);
         check("Raster 1 Meter", s.grid_step == 1.0);
+        check("Zeichenform Stift", s.shape == 0);
         check("kein Projektverlauf", s.recent_projects.empty() && s.last_project.empty());
     }
 
@@ -45,7 +46,7 @@ int main() {
         s.maximized = true;
         s.left_width = 260; s.right_width = 300; s.map_height = 240;
         s.inspector_visible = false;
-        s.layer = 2; s.tool = 5; s.scale = 2; s.grid_step = 0.5;
+        s.layer = 2; s.tool = 5; s.scale = 2; s.shape = 2; s.grid_step = 0.5;
         editor_settings_note_project(s, "projekte/dorf");
         editor_settings_note_project(s, "projekte/wald");
 
@@ -60,6 +61,7 @@ int main() {
         check("Ebene/Werkzeug/Maßstab überleben",
               neu.layer == 2 && neu.tool == 5 && neu.scale == 2);
         check("Rasterschritt überlebt", neu.grid_step == 0.5);
+        check("Zeichenform überlebt", neu.shape == 2);
         check("neuestes Projekt zuerst", neu.last_project == "projekte/wald");
         check("Verlauf behält beide", neu.recent_projects.size() == 2 &&
               neu.recent_projects[1] == "projekte/dorf");
@@ -83,12 +85,13 @@ int main() {
 
         const EditorSettings falsch = editor_settings_parse(
             "{\"layout\":{\"map_height\":\"hoch\",\"left_width\":true},"
-            "\"view\":{\"tool\":42,\"scale\":-3,\"grid_step\":900}}");
+            "\"view\":{\"tool\":42,\"scale\":-3,\"shape\":9,\"grid_step\":900}}");
         check("falscher Typ ergibt Standardhöhe", falsch.map_height == 180);
         check("falscher Typ ergibt automatische Breite", falsch.left_width == 0);
         check("Werkzeug wird geklemmt", falsch.tool == 5);
         check("Maßstab wird geklemmt", falsch.scale == 0);
         check("unbrauchbares Raster fällt auf 1 Meter", falsch.grid_step == 1.0);
+        check("Zeichenform wird geklemmt", falsch.shape == 2);
 
         const EditorSettings klein = editor_settings_parse(
             "{\"layout\":{\"map_height\":5,\"left_width\":20,\"right_width\":30}}");

@@ -59,6 +59,7 @@ struct EditorSettings {
     int layer = 0;               // 0 Gelände, 1 Objekte, 2 Events
     int tool = 1;                // 1 Setzen, 2 Auswahl, 3 Verschieben, 4 Boden, 5 Höhe
     int scale = 1;               // Maßstab-Menü: 0 nah, 1 mittel, 2 weit
+    int shape = 0;               // B2: 0 Stift, 1 Rechteck, 2 Ellipse
     double grid_step = 1.0;
 
     // Projektverlauf (neuestes zuerst).
@@ -190,6 +191,7 @@ inline EditorSettings editor_settings_from_json(const JsonValue& root) {
         s.layer = editor_settings_int(*view, "layer", 0, 0, 2);
         s.tool = editor_settings_int(*view, "tool", 1, 1, 5);
         s.scale = editor_settings_int(*view, "scale", 1, 0, 2);
+        s.shape = editor_settings_int(*view, "shape", 0, 0, 2);
         const JsonValue* g = view->find("grid_step");
         if (g && g->is_num()) {
             const double d = g->number();
@@ -254,6 +256,7 @@ inline JsonValue editor_settings_to_json(const EditorSettings& s) {
     view.set("layer", JsonValue::make_num(s.layer, true));
     view.set("tool", JsonValue::make_num(s.tool, true));
     view.set("scale", JsonValue::make_num(s.scale, true));
+    view.set("shape", JsonValue::make_num(s.shape, true));
     view.set("grid_step", JsonValue::make_num(s.grid_step));
     root.set("view", std::move(view));
 

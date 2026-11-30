@@ -509,19 +509,33 @@ schreibt schon). Tests: `tools/editor_settings_test.cpp` (69 Prüfungen).
 
 ## B2. Werkzeugleiste & Modi — Priorität: Hoch
 
-- **Heute:** fünf Werkzeug-Icons, Modus-Menü (Gelände/Objekte/Events),
-  Maßstab-Menü; XP trennt Ebenenknöpfe und Zeichenwerkzeuge.
+- **Heute:** fünf Werkzeug-Icons, drei Zeichenformen (Stift/Rechteck/Ellipse),
+  Modus-Menü (Gelände/Objekte/Events), Maßstab-Menü und das neue Menü
+  „Zeichnen".
 - **Ausbau:**
-  - **Zeichenwerkzeuge** wie XP: Stift / Rechteck / Ellipse / Füllen / Auswahl
-    als eigene Knöpfe (für Boden-Malen und Block-Zonen).
-  - **Ebenen-/Modusgruppe** einrastend mit Icons (Ereignisebene = blauer Würfel),
-    synchron mit Menü/Palette; aktive Ebene immer sichtbar.
-  - **Bearbeiten-Gruppe** (Ausschneiden/Kopieren/Einfügen/Undo/Redo) in der
-    Toolbar; Menü „Bearbeiten" und „Zeichnen" ergänzen (fehlen heute).
-  - Tooltips mit Tastenkürzel an jedem Knopf; keine ausgegrauten Pseudo-Einträge.
+  - ✅ **Zeichenwerkzeuge** Stift / Rechteck / Ellipse als eigene, einrastende
+    Knöpfe für Boden- und Höhenpinsel; ⚠️ Füllen/Auswahl fehlen noch.
+  - ✅ **Ebenen-/Modusgruppe** einrastend mit Icons (Ereignisebene = blauer
+    Würfel), synchron mit Menü/Palette; aktive Ebene immer sichtbar.
+  - **Bearbeiten-Gruppe**: ✅ Undo/Redo in der Toolbar, ✅ Menü „Zeichnen";
+    ⚠️ Ausschneiden/Kopieren/Einfügen und ein Menü „Bearbeiten" fehlen.
+  - ✅ Tooltips mit Tastenkürzel an jedem Knopf; keine ausgegrauten
+    Pseudo-Einträge.
 
 **Dateien:** `editor_main.cpp` (`create_toolbar`, `TOOLBAR_ITEMS`),
-`editor_modes.h`, `icon_alpha.h`.
+`editor_modes.h`, `icon_alpha.h`, `brush_tools.h`.
+
+**B2-Teilschritt (Zeichenformen):** `brush_tools.h` rechnet die Formen portabel
+(`brush_shape_stamps`, `brush_shape_outline`): Anfangs- und Endpunkt des Zugs
+werden gerastert, die Fläche wächst um die halbe Pinselgröße, und die Stempel
+folgen demselben Abstand wie ein Pinselstrich. Stift bleibt der freie Strich;
+Rechteck und Ellipse füllen erst beim Loslassen — mit **einem** Undo-Schritt.
+Das Terrain-Budget wird vorab einmal geprüft (dieselbe Engine-Funktion wie
+`splat_edit`), damit eine zu große Form nicht für jede Zelle eine Meldung
+öffnet; die Stempelzahl ist zusätzlich begrenzt. Beim Ziehen zeigt der
+Viewport den echten Umriss. Toolbar und Menü „Zeichnen" rasten gemeinsam ein,
+die gewählte Form steht in `editor_settings.json`. Tests: `tools/json_test.cpp`
+(Formen) und `tools/editor_settings_test.cpp` (Persistenz).
 
 ## B3. Kartenbaum — Priorität: Mittel
 

@@ -3064,6 +3064,58 @@ void brush_tools_tests() {
           !brush_stroke_should_stamp({0.0f, 0.0f}, {NAN, 0.0f}, 1.0f, 1.0f));
     check("Gelände-Neuaufbau gedrosselt",
           !brush_regen_due(1030, 1000) && brush_regen_due(1060, 1000) && brush_regen_due(5, 1000));
+    // B2: Zeichenformen (Stift/Rechteck/Ellipse) für Boden und Höhe.
+    check("Formnamen wie XP", std::string(brush_shape_name(BrushShape::Pen)) == "Stift" &&
+          std::string(brush_shape_name(BrushShape::Rect)) == "Rechteck" &&
+          std::string(brush_shape_name(BrushShape::Ellipse)) == "Ellipse");
+    check("nur Rechteck/Ellipse sind Flächen", !brush_shape_is_area(BrushShape::Pen) &&
+          brush_shape_is_area(BrushShape::Rect) && brush_shape_is_area(BrushShape::Ellipse));
+    {
+        const auto stift = brush_shape_stamps(BrushShape::Pen, {0, 0}, {3.4f, 2.2f}, 2.0f, 1.0f);
+        check("Stift setzt einen gerasterten Stempel", stift.size() == 1 &&
+              stift[0].x == 3.0f && stift[0].z == 2.0f);
+
+        const auto rechteck = brush_shape_stamps(BrushShape::Rect, {0, 0}, {8, 8}, 4.0f, 1.0f);
+        // Fläche 8x8 plus halbe Pinselgröße (2) an jedem Rand => -2..10, Schritt 2.
+        check("Rechteck füllt die ganze Fläche", rechteck.size() == 49);
+        check("Rechteck beginnt in der ersten Ecke", rechteck.front().x == -2.0f &&
+              rechteck.front().z == -2.0f);
+        check("Rechteck endet in der letzten Ecke", rechteck.back().x == 10.0f &&
+              rechteck.back().z == 10.0f);
+        bool steigend = true;
+        for (size_t i = 1; i < rechteck.size(); ++i) {
+            if (rechteck[i].z < rechteck[i - 1].z) steigend = false;
+            if (rechteck[i].z == rechteck[i - 1].z && rechteck[i].x <= rechteck[i - 1].x)
+                steigend = false;
+        }
+        check("Reihenfolge ist Zeilen entlang x", steigend);
+
+        const auto ellipse = brush_shape_stamps(BrushShape::Ellipse, {0, 0}, {8, 8}, 4.0f, 1.0f);
+        check("Ellipse lässt die Ecken weg", ellipse.size() < rechteck.size() &&
+              ellipse.size() > rechteck.size() / 2);
+        bool keine_ecke = true;
+        for (const auto& p : ellipse) if (p.x == -2.0f && p.z == -2.0f) keine_ecke = false;
+        check("Eckzelle gehört nicht zur Ellipse", keine_ecke);
+
+        const auto klein = brush_shape_stamps(BrushShape::Rect, {5, 5}, {5, 5}, 2.0f, 1.0f);
+        check("Klick ohne Zug malt eine Pinselbreite", klein.size() == 9);
+
+        const auto begrenzt = brush_shape_stamps(BrushShape::Rect, {0, 0}, {200, 200}, 1.0f, 1.0f, 50);
+        check("Stempelzahl ist begrenzt", begrenzt.size() == 50);
+
+        const auto unendlich = brush_shape_stamps(BrushShape::Rect, {NAN, 0}, {4, 4}, 2.0f, 1.0f);
+        check("ungültige Koordinate ergibt nichts", unendlich.empty());
+
+        const auto umriss = brush_shape_outline(BrushShape::Rect, {0, 0}, {8, 8}, 4.0f, 1.0f);
+        check("Rechteck-Umriss ist geschlossen", umriss.size() == 5 &&
+              umriss.front().x == umriss.back().x && umriss.front().z == umriss.back().z);
+        const auto rund = brush_shape_outline(BrushShape::Ellipse, {0, 0}, {8, 8}, 4.0f, 1.0f);
+        check("Ellipsen-Umriss ist ein geschlossener Zug", rund.size() == 49 &&
+              std::fabs(rund.front().x - rund.back().x) < 0.001f &&
+              std::fabs(rund.front().z - rund.back().z) < 0.001f);
+        check("Stift hat keinen Flächen-Umriss",
+              brush_shape_outline(BrushShape::Pen, {0, 0}, {8, 8}, 4.0f, 1.0f).empty());
+    }
     const auto ring = brush_ring_points(0.0f, 0.0f, 4.0f);
     bool on_circle = !ring.empty();
     for (const BrushPoint& p : ring) on_circle = on_circle && std::fabs(std::sqrt(p.x * p.x + p.z * p.z) - 4.0f) < 1e-3f;

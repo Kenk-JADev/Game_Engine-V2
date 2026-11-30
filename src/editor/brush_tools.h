@@ -115,4 +115,107 @@ inline float brush_nudge(double value, int direction, double grid) {
     return static_cast<float>(std::round(value / g) * g + (direction > 0 ? g : -g));
 }
 
+// ---------------------------------------------------------------- B2: Formen
+// XP hat Zeichenwerkzeuge (Stift/Rechteck/Ellipse/Füllen). Für Boden und Höhe
+// heißt das: beim Ziehen eine Form aufspannen und beim Loslassen EINmalig
+// füllen - ein Undo-Schritt, wie beim Pinselstrich. Die Rechnung steht hier,
+// damit sie kopflos geprüft ist (json_test.cpp).
+
+enum class BrushShape { Pen = 0, Rect = 1, Ellipse = 2 };
+
+inline bool brush_shape_is_area(BrushShape shape) {
+    return shape == BrushShape::Rect || shape == BrushShape::Ellipse;
+}
+
+// Werkzeugname für Statuszeile/Tooltip (deutsch, wie XP-Begriffe).
+inline const char* brush_shape_name(BrushShape shape) {
+    switch (shape) {
+    case BrushShape::Rect:    return "Rechteck";
+    case BrushShape::Ellipse: return "Ellipse";
+    case BrushShape::Pen:     break;
+    }
+    return "Stift";
+}
+
+// Stempelmittelpunkte einer Form. Anfang/Ende sind die beiden Ziehecken;
+// die Form wächst um die halbe Pinselgröße, damit der Rand mitgemalt wird.
+// Reihenfolge: Zeilen entlang x, dann z - bestimmbar und damit testbar.
+// max_stamps schützt das Splat-Budget vor riesigen Zügen.
+inline std::vector<BrushPoint> brush_shape_stamps(BrushShape shape, const BrushPoint& a,
+                                                  const BrushPoint& b, float brush_size,
+                                                  float grid, int max_stamps = 4096) {
+    std::vector<BrushPoint> out;
+    if (!brush_finite(a.x) || !brush_finite(a.z) || !brush_finite(b.x) || !brush_finite(b.z))
+        return out;
+    const float g = (grid > 0.0f && std::isfinite(grid)) ? grid : 1.0f;
+    const float step = brush_stroke_spacing(brush_size, g);
+    const float half = std::max(g, brush_size) * 0.5f;
+    const float x0 = brush_snap(std::min(a.x, b.x) - half, g);
+    const float x1 = brush_snap(std::max(a.x, b.x) + half, g);
+    const float z0 = brush_snap(std::min(a.z, b.z) - half, g);
+    const float z1 = brush_snap(std::max(a.z, b.z) + half, g);
+    if (!brush_finite(x0) || !brush_finite(x1) || !brush_finite(z0) || !brush_finite(z1))
+        return out;
+    if (shape == BrushShape::Pen) {
+        out.push_back({brush_snap(b.x, g), brush_snap(b.z, g)});
+        return out;
+    }
+    const float cx = (x0 + x1) * 0.5f, cz = (z0 + z1) * 0.5f;
+    const float rx = std::max(g * 0.5f, (x1 - x0) * 0.5f);
+    const float rz = std::max(g * 0.5f, (z1 - z0) * 0.5f);
+    const int limit = std::max(1, max_stamps);
+    // Besuchsgrenze: eine sehr dünne Ellipse über eine riesige Fläche könnte
+    // sonst Millionen Zellen prüfen, ohne einen Stempel zu setzen.
+    int besucht = 0;
+    const int besuch_limit = 200000;
+    for (float z = z0; z <= z1 + g * 0.5f; z += step) {
+        for (float x = x0; x <= x1 + g * 0.5f; x += step) {
+            if (++besucht > besuch_limit) return out;
+            if (shape == BrushShape::Ellipse) {
+                const float dx = (x - cx) / rx, dz = (z - cz) / rz;
+                // Kleine Toleranz, damit die Randzellen einer Ellipse nicht
+                // durch Rundungsfehler wegfallen.
+                if (dx * dx + dz * dz > 1.02f) continue;
+            }
+            out.push_back({brush_snap(x, g), brush_snap(z, g)});
+            if (static_cast<int>(out.size()) >= limit) return out;
+        }
+    }
+    return out;
+}
+
+// Umriss der Form für die Vorschau im Viewport: geschlossener Zug von
+// Eckpunkten (Rechteck) bzw. Polygonzug (Ellipse). Leer beim Stift.
+inline std::vector<BrushPoint> brush_shape_outline(BrushShape shape, const BrushPoint& a,
+                                                   const BrushPoint& b, float brush_size,
+                                                   float grid) {
+    std::vector<BrushPoint> out;
+    if (shape == BrushShape::Pen) return out;
+    if (!brush_finite(a.x) || !brush_finite(a.z) || !brush_finite(b.x) || !brush_finite(b.z))
+        return out;
+    const float g = (grid > 0.0f && std::isfinite(grid)) ? grid : 1.0f;
+    const float half = std::max(g, brush_size) * 0.5f;
+    const float x0 = brush_snap(std::min(a.x, b.x) - half, g);
+    const float x1 = brush_snap(std::max(a.x, b.x) + half, g);
+    const float z0 = brush_snap(std::min(a.z, b.z) - half, g);
+    const float z1 = brush_snap(std::max(a.z, b.z) + half, g);
+    if (shape == BrushShape::Rect) {
+        out.push_back({x0, z0});
+        out.push_back({x1, z0});
+        out.push_back({x1, z1});
+        out.push_back({x0, z1});
+        out.push_back({x0, z0});
+        return out;
+    }
+    const float cx = (x0 + x1) * 0.5f, cz = (z0 + z1) * 0.5f;
+    const float rx = std::max(g * 0.5f, (x1 - x0) * 0.5f);
+    const float rz = std::max(g * 0.5f, (z1 - z0) * 0.5f);
+    const int schritte = 48;
+    for (int i = 0; i <= schritte; ++i) {
+        const float t = 6.28318530718f * static_cast<float>(i) / static_cast<float>(schritte);
+        out.push_back({cx + rx * std::cos(t), cz + rz * std::sin(t)});
+    }
+    return out;
+}
+
 } // namespace rune::editor
