@@ -25,14 +25,58 @@ Manifest analysiert, aber **noch nicht als Spielablauf lauffähig**. Der Editor
 hat Hauptfenster, Kartenbaum, 3D-Viewport, F2–F11-Dialoge, Undo/Redo und
 Playtest mit Sperre.
 
+**Zielarchitektur (siehe A0):** Das Ingame-System läuft **nur über Scriptcode
+im Script-Editor** — die **RGSS-Defaultscripts mit wenigen 3D-Umschreibungen**,
+kein vorinstallierter Eigencode. **C++** stellt das 3D-Backend (Charaktere,
+Modelle, Terrain, Rendering, Physik) und die RGSS-Laufzeit bereit.
+
 ---
 
 # Teil A — Engine „genau wie RPG Maker XP" in Ruby (RGSS)
 
-Ziel: Ein XP-Nutzer soll seine gewohnten RGSS-Skripte (`$game_*`, `$data_*`,
-`RPG::*`, `Bitmap`/`Sprite`/`Window`, `Scene_*`, `Audio`/`Graphics`/`Input`)
-schreiben können und sie laufen — sinngemäß in 3D, wo XP 2D-Kacheln benutzt.
-Bewusste 3D-Abweichungen stehen am Ende (Abschnitt A10).
+**Zielarchitektur (verbindlich):** Das Ingame-System läuft **ausschließlich über
+Scriptcode im Script-Editor (F11)** — und zwar über die **RGSS-Defaultscripts**
+(`XP-Defaultscript/`, 000–089) mit **wenigen Umschreibungen für 3D**. Es gibt
+**keinen vorinstallierten Eigencode**, der die Spiellogik ersetzt: Die
+`Game_*`-, `Interpreter`-, `Scene_*`-, `Window_*`-, `Spriteset_*`-Klassen sind
+die editierbaren Defaultscripts — genau wie in RPG Maker XP.
+
+**C++ liefert das 3D-Backend und die RGSS-Laufzeit:** Charaktere, Modelle,
+Terrain, Kamera, Physik, Rendering, Wetter, Partikel, Audio, Input sowie die
+RGSS-Primitive (`Graphics`/`Input`/`Audio`, `Bitmap`/`Sprite`/`Window`/
+`Viewport`, `Font`/`Color`/`Tone`/`Rect`/`Table`). Die Ruby-Scripts rufen diese
+C++-API auf; die **gesamte Spiellogik bleibt im Script-Editor änderbar**.
+
+## A0. Zielarchitektur: Defaultscripts als System, C++ als 3D-Backend
+
+| Schicht | Zuständigkeit | Heute | Ziel |
+|---|---|---|---|
+| **C++ (nativ)** | 3D: Charaktere/Modelle, Terrain, Kamera, Physik, Rendering, Wetter, Partikel; RGSS-Laufzeit: Graphics/Input/Audio, Bitmap/Sprite/Window/Viewport, Font/Color/Tone/Rect/Table | Renderer + Ruby-VM vorhanden; RGSS-Primitive teils Ruby-Rümpfe | RGSS-Primitive als echte C++-Bindung; 3D-Charakter-/Modell-API für Scripts |
+| **Ruby-Scripts (F11)** | das gesamte Spielsystem: `Game_*` / `Interpreter` / `Scene_*` / `Window_*` / `Spriteset_*` / `Sprite_*` — die XP-Defaultscripts, für 3D umgeschrieben | Spiel läuft über vorinstallierte Engine-Module (`game/engine/*.rb`); Defaults nur im Namensraum `XP` analysiert | Defaultscripts sind die echte Spiellogik; Engine-Module werden zur dünnen 3D-Anbindung oder ersetzt |
+| **Daten** | Karten/Events/Datenbank als JSON (statt Marshal), von den Scripts gelesen | ✅ JSON | `RPG::*`-Adapter liest JSON; Scripts nutzen `$data_*` wie XP |
+
+**Konsequenz:** Die heutigen Engine-Module (`battle.rb`, `party.rb`,
+`interpreter.rb`, `scene_*.rb`, `event.rb`, `npc.rb`, …) sind ein
+**Übergangsgerüst**. Ziel ist, dass die gleichnamigen XP-Defaultscripts
+(`Game_Party`, `Game_Battler`, `Interpreter 1–7`, `Scene_Battle`, `Scene_Map`,
+…) die Logik tragen — angepasst nur dort, wo 3D statt 2D-Kacheln nötig ist.
+Was heute Ruby-Eigencode ist, wandert entweder in die **Defaultscripts**
+(Spiellogik) oder in das **C++-Backend** (3D-/RGSS-Primitive). Ein XP-Nutzer
+soll seine gewohnten RGSS-Skripte schreiben/ändern können und sie laufen.
+
+**Die „paar Umschreibungen für 3D":**
+- `Sprite_Character`/`Spriteset_Map` (Ruby) rufen eine **C++-3D-Charakter-API**
+  (Modell/Billboard, Animation, Position) statt 2D-Bitmap-Blit.
+- `Tilemap`/`Plane` → Adapter auf **3D-Terrain** bzw. Hintergrundebene (C++).
+- `Game_Map`/`Game_Player`/`Game_Character` → 3D-Position/Passierbarkeit über
+  die C++-Terrain-/Physik-API statt Kachelraster.
+- `Scene_Battle` → 3D-Kampfumgebung (C++) + RGSS-Fenster; `Graphics.freeze/
+  transition` als echte C++-Überblendung.
+- `089 - Main` startet das Spiel als frame-sicherer Fiber im Engine-Takt.
+
+Die Abschnitte A1–A9 beschreiben, **was die Defaultscripts vom C++-Backend und
+von den Daten brauchen**, um bis auf diese 3D-Umschreibungen unverändert zu
+laufen. Bewusste 3D-Abweichungen stehen in A10.
 
 ## A1. Datenmodell `$data_*` und `RPG::*` — Priorität: Hoch
 
@@ -145,10 +189,12 @@ Die 90 XP-Befehle sind vorhanden und wirken. Verbleibende Feinheiten:
 **Dateien:** `game/engine/event_runtime.rb`, `game/engine/interpreter.rb`
 (`QUELLEN`), `game/engine/rpg/event_commands/`, `docs/befehle.json`.
 
-## A8. XP-Defaultscripts lauffähig machen (S1–S8) — Priorität: Hoch
+## A8. XP-Defaultscripts als echtes Spielsystem (S1–S8 + Boot-Umstellung) — Priorität: Hoch (zentral)
 
-Die 90 XP-Defaultscripts (`XP-Defaultscript/`) sind als Manifest analysiert.
-**Als Spielablauf läuft noch keine XP-Datei.** Stufen aus dem Stufenplan:
+Dies ist der **Kern von A0**: Die 90 XP-Defaultscripts (`XP-Defaultscript/`)
+werden nicht nur analysiert, sondern **tragen das Spiel**. Heute sind sie als
+Manifest erfasst und laufen isoliert im Namensraum `XP`; der eigentliche Spiel-
+ablauf nutzt noch die vorinstallierten Engine-Module. Stufen aus dem Stufenplan:
 
 | Stufe | Inhalt | Stand |
 |---|---|---|
@@ -161,13 +207,24 @@ Die 90 XP-Defaultscripts (`XP-Defaultscript/`) sind als Manifest analysiert.
 | S7 | `Window_*`-Klassen (015–031) auf Rune3D-Fenster (→ A3) | ❌ offen |
 | S8 | `Tilemap`/`Plane` als 3D-Adapter (→ A10) | ❌ offen |
 
-**Volle RGSS-Kompatibilität wird erst behauptet, wenn S1–S8 getestet sind.**
-Eigene, funktional gleichwertige Grundgerüste in XP-Reihenfolge/Architektur
-(statt wörtlicher Kopie der Originalquellen). `089 - Main` bleibt im Editor
-gesperrt, läuft aber als frame-sicherer Fiber-Einstieg.
+**Zusätzlich zur S1–S8-Tabelle — die Boot-Umstellung (der eigentliche Wechsel):**
+
+| Schritt | Inhalt | Stand |
+|---|---|---|
+| B-1 | Defaultscripts 005–022 (`Game_Screen`…`Game_Player`) laden und an die C++-3D-/GameState-API koppeln statt der Engine-Module | ❌ offen |
+| B-2 | `Interpreter 1–7` (063–069) als echte Befehlsausführung; `interpreter.rb`/`event_runtime.rb` werden zur dünnen Brücke oder ersetzt | ❌ offen |
+| B-3 | `Scene_*` (070–088) stellen den Spielablauf; `scene_*.rb`/`game/main.rb` weichen den Defaultscripts | ❌ offen |
+| B-4 | `089 - Main` startet das Spiel als frame-sicherer Fiber im Engine-Takt (✅ Ansatz), ruft `$scene = Scene_Title.new` wie XP | ⚠️ teilweise |
+| B-5 | Engine-Module, die dann nur noch 3D-Anbindung sind, klar als Backend markieren; doppelte Spiellogik entfernen | ❌ offen |
+
+**Volle RGSS-Kompatibilität wird erst behauptet, wenn S1–S8 + Boot-Umstellung
+getestet sind** — d. h. ein Spiel läuft tatsächlich über die Defaultscripts im
+Script-Editor, nicht über vorinstallierten Eigencode. Die Defaultscripts sind
+die Basis (im Repo unter `XP-Defaultscript/`) und werden nur für 3D umgeschrieben.
 
 **Dateien:** `game/engine/xp_manifest.rb`, `game/engine/scripts.rb`,
-`game/engine/graphics.rb`, `tools/xp_contract_test.rb`, `tools/xp_scripts_test.rb`.
+`game/engine/graphics.rb`, `game/engine/boot.rb`, `game/main.rb`,
+`tools/xp_contract_test.rb`, `tools/xp_scripts_test.rb`.
 
 ## A9. Speichern/Laden & Dateischutz — Priorität: Mittel
 
@@ -356,17 +413,24 @@ Bedienung wird XP-ähnlicher, nicht 2D nachgebaut.
 
 # Prioritäten-Vorschlag (Reihenfolge)
 
-**Zuerst (Hoch, großer Hebel):**
-1. A1 `$data_*` vervollständigen + `RPG::*`-Adapter (S3) — Fundament für alles.
-2. A3 RGSS-Grafik echt (Bitmap/Sprite/Window, S4/S7) + Color/Tone/Rect/Font.
-3. A5 Szenen (Equip/Item/Status/Shop/Name/End/Debug) + A6 Kampf (Guard, KI,
-   Elemente, Animationen) — sichtbares Spielgefühl.
-4. B1/B2/B9 Editor-Layout, Werkzeuge, DPI/Undo/Einstellungen — tägliche DX.
-5. B4/B5 grafische Befehls-/Datenbank-Bedienung (Unions, Scrollen, Dropdowns).
+**Zuerst (Hoch, großer Hebel) — Zielarchitektur A0 verwirklichen:**
+1. A1 `$data_*` vervollständigen + `RPG::*`-Adapter (S3) — Fundament für die
+   Defaultscripts.
+2. A3 RGSS-Grafik als echte C++-Bindung (Bitmap/Sprite/Window, S4/S7) +
+   Color/Tone/Rect/Font — damit die Default-`Window_*`/`Sprite_*` laufen.
+3. A8 Boot-Umstellung: Defaultscripts als echtes Spielsystem (B-1…B-5),
+   beginnend mit `Game_*` (005–022) und `Interpreter 1–7`; Engine-Module
+   werden zur 3D-Anbindung. **Das ist der zentrale Wechsel weg vom
+   vorinstallierten Eigencode.**
+4. A5/A6 als Default-`Scene_*`/`Game_Battler`/`Scene_Battle` (Equip/Item/Status/
+   Shop/Name/End/Debug, Guard, KI, Elemente, Animationen) — sichtbares Spielgefühl.
+5. B1/B2/B9 Editor-Layout, Werkzeuge, DPI/Undo/Einstellungen — tägliche DX;
+   B4/B5 grafische Befehls-/Datenbank-Bedienung.
 
 **Danach (Mittel):** A2 `$game_*`-Feinheiten, A4 Graphics.freeze/Input.dir8,
-A7 Befehls-Restlücken, A8 restliche XP-Stufen, B3 Kartenbaum, B6 Syntaxfarben,
-B7 Tileset/Asset-Browser, B8 Playtest-/Diagnose-Ausbau, A9 Dateischutz.
+A7 Befehls-Restlücken, restliche XP-Stufen (S5/S8), B3 Kartenbaum, B6
+Syntaxfarben, B7 Tileset/Asset-Browser, B8 Playtest-/Diagnose-Ausbau, A9
+Dateischutz.
 
 **Bewusst zurückgestellt:** echte 2D-Tilemap/Plane (A10 — 3D-Adapter genügt),
 Marshal-Savegames (JSON bleibt), Hardware-GPU-/DPI-Live-Tests (bleiben manuell).
@@ -380,5 +444,7 @@ Marshal-Savegames (JSON bleibt), Hardware-GPU-/DPI-Live-Tests (bleiben manuell).
   alte Karten/Befehle/Spielstände dürfen nicht brechen.
 - **Tests je Schritt:** kopflose Ruby-/C++-Tests + Windows-Crosskompilierung;
   CI-Grün ersetzt keinen interaktiven Windows-/DPI-/Hardware-GPU-Test.
-- **XP-Originalquellen** nicht wörtlich kopieren; eigene, funktional
-  gleichwertige Gerüste in dokumentierter XP-Architektur.
+- **RGSS-Defaultscripts als Basis:** Die Spiellogik kommt aus den Defaultscripts
+  (`XP-Defaultscript/`) und wird nur für 3D umgeschrieben — **kein paralleler
+  vorinstallierter Eigencode**, der sie ersetzt. C++ liefert das 3D-/RGSS-
+  Backend; alles Ingame-System bleibt im Script-Editor (F11) änderbar.
