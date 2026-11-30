@@ -586,9 +586,10 @@ die gewählte Form steht in `editor_settings.json`. Tests: `tools/json_test.cpp`
   - Befehlsliste: ✅ **Kopieren/Einfügen von Befehlen** (Rechtsklick, tiefe
     Kopie inkl. Zweigen; `event_command_insert_copy` in `event_form.h`, kopflos
     geprüft) und ganzen Events (siehe Kontextmenü). ✅ **Suchen/Filter**
-    (Suchfeld über der Liste, Teilstring ohne Groß/Klein), ✅ **Mehrfachauswahl**
-    (Strg/Umschalt+Klick, „Alle auswählen"/Strg+A) mit Mehrfach-Löschen und
-    Block-Verschieben, ✅ **Umsortieren per Drag** (Listbox-Subclass). Portable
+    (Suchfeld über der Liste, Teilstring ohne Groß/Klein; Filter wird bei
+    Ereignis-/Seitenwechsel zurückgesetzt), ✅ **Mehrfachauswahl**
+    (Strg/Umschalt+Klick, „Alle auswählen" und echtes **Strg+A** in der Liste)
+    mit Mehrfach-Löschen und Block-Verschieben, ✅ **Umsortieren per Drag** (Listbox-Subclass). Portable
     Kerne in `event_command_list.h` (`event_command_filter_rows`,
     `event_command_remove_selected`, `event_command_move_selected`), kopflos
     geprüft in `tools/json_test.cpp`.

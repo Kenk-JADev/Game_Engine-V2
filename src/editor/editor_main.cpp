@@ -10517,6 +10517,34 @@ void ev_select_cmd_block(const EventCommandPath& path, size_t begin, size_t coun
     }
 }
 
+// B4: Alle Befehle der aktuellen Zweig-Ebene auswählen (Kontextmenü + Strg+A).
+void ev_select_all_cmds() {
+    if (!g_ev.list_cmds) return;
+    EventCommandPath path;
+    if (g_ev.sel_cmd >= 0 && static_cast<size_t>(g_ev.sel_cmd) < g_ev.refs.size())
+        path = g_ev.refs[static_cast<size_t>(g_ev.sel_cmd)].path;
+    const LRESULT rows = SendMessageW(g_ev.list_cmds, LB_GETCOUNT, 0, 0);
+    for (LRESULT row = 0; row < rows; ++row) {
+        const LRESULT data = SendMessageW(g_ev.list_cmds, LB_GETITEMDATA, static_cast<WPARAM>(row), 0);
+        if (data == LB_ERR || data < 0 || static_cast<size_t>(data) >= g_ev.refs.size()) continue;
+        const EventCmdRef& r = g_ev.refs[static_cast<size_t>(data)];
+        if (!r.header && r.index >= 0 && ev_same_path(r.path, path))
+            SendMessageW(g_ev.list_cmds, LB_SETSEL, 1, static_cast<LPARAM>(row));
+    }
+}
+
+// B4: Beim Wechsel von Ereignis oder Seite den Befehlsfilter zurücksetzen, damit
+// die neue Liste nicht versehentlich leer wirkt. Das Suchfeld wird im Sync-Modus
+// geleert, damit sein EN_CHANGE nicht mitten im Wechsel neu aufbaut.
+void ev_reset_cmd_search() {
+    g_ev.cmd_search.clear();
+    if (!g_ev.ed_cmd_search) return;
+    const bool was = g_ev.syncing;
+    g_ev.syncing = true;
+    SetWindowTextW(g_ev.ed_cmd_search, L"");
+    g_ev.syncing = was;
+}
+
 void ev_move_command(int delta) {
     if (!resolve_event_edits()) return;
     if (g_ev.sel_cmd < 0 || static_cast<size_t>(g_ev.sel_cmd) >= g_ev.refs.size()) return;
@@ -10606,6 +10634,13 @@ void ev_cmds_drop(HWND h, int x, int y) {
 // unterdrückt); zieht die Maus über die Schwelle, wird beim Loslassen umsortiert.
 LRESULT CALLBACK ev_cmds_subclass(HWND h, UINT msg, WPARAM wp, LPARAM lp, UINT_PTR, DWORD_PTR) {
     switch (msg) {
+        case WM_KEYDOWN:
+            // B4: Strg+A wählt alle Befehle der Ebene (wie das Kontextmenü).
+            if (wp == 'A' && (GetKeyState(VK_CONTROL) & 0x8000)) { ev_select_all_cmds(); return 0; }
+            break;
+        case WM_CHAR:
+            if (wp == 1) return 0;   // Strg+A erzeugt 0x01 — nicht als Suchbuchstaben schlucken
+            break;
         case WM_LBUTTONDOWN: {
             g_ev.cmd_drag_potential = false;
             g_ev.cmd_dragging = false;
@@ -10703,9 +10738,11 @@ bool ev_reconcile_selection(int which) {
     }
     if (which == 0) {
         g_ev.sel_event = next; g_ev.sel_page = 0; g_ev.sel_cmd = -1;
+        ev_reset_cmd_search();   // B4: Filter nicht in das neue Ereignis mitnehmen
         ev_refresh();
     } else if (which == 1) {
         g_ev.sel_page = next; g_ev.sel_cmd = -1;
+        ev_reset_cmd_search();   // B4: Filter nicht in die neue Seite mitnehmen
         ev_refresh();
     } else {
         // Eine bestätigte Änderung kann Kopfzeilen einfügen/entfernen; die
@@ -10923,21 +10960,8 @@ LRESULT CALLBACK event_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
             if (id == IDEV_CTX_DEL) { ev_delete_command(); return 0; }
             if (id == IDEV_CTX_COPY) { ev_copy_command(); return 0; }
             if (id == IDEV_CTX_PASTE) { ev_paste_command(); return 0; }
-            // B4: Alle Befehle der aktuellen Zweig-Ebene auswählen (Strg+A).
-            if (id == IDEV_CTX_SELECTALL) {
-                EventCommandPath path;
-                if (g_ev.sel_cmd >= 0 && static_cast<size_t>(g_ev.sel_cmd) < g_ev.refs.size())
-                    path = g_ev.refs[static_cast<size_t>(g_ev.sel_cmd)].path;
-                const LRESULT rows = SendMessageW(g_ev.list_cmds, LB_GETCOUNT, 0, 0);
-                for (LRESULT row = 0; row < rows; ++row) {
-                    const LRESULT data = SendMessageW(g_ev.list_cmds, LB_GETITEMDATA, static_cast<WPARAM>(row), 0);
-                    if (data == LB_ERR || data < 0 || static_cast<size_t>(data) >= g_ev.refs.size()) continue;
-                    const EventCmdRef& r = g_ev.refs[static_cast<size_t>(data)];
-                    if (!r.header && r.index >= 0 && ev_same_path(r.path, path))
-                        SendMessageW(g_ev.list_cmds, LB_SETSEL, 1, static_cast<LPARAM>(row));
-                }
-                return 0;
-            }
+            // B4: Alle Befehle der aktuellen Zweig-Ebene auswählen (Kontextmenü).
+            if (id == IDEV_CTX_SELECTALL) { ev_select_all_cmds(); return 0; }
             if (id == IDEV_CTX_INS) {
                 EventCommandForm f;
                 f.type = static_cast<int>(SendMessageW(g_ev.cb_ce_type, CB_GETCURSEL, 0, 0));
