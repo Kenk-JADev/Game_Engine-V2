@@ -618,6 +618,7 @@ void edit_cut_marker();    // B2: Bearbeiten-Menü (Definition bei den Marker-Ak
 void edit_copy_marker();
 void edit_paste_marker();
 void edit_delete_marker();
+void edit_menu_update();
 void restore_map_snapshot(const std::string& text);
 void update_title();
 void update_error_indicator();
