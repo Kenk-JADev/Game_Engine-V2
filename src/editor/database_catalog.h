@@ -403,6 +403,23 @@ inline JsonValue database_default_entry(int index, const JsonValue* array) {
     return entry;
 }
 
+// B5: Kopieren — baut eine Kopie des Eintrags `sel` mit neuer freier ID. Der
+// Name erhält den Zusatz " (Kopie)", alle übrigen Felder bleiben erhalten.
+// Liefert false (und lässt `out` unberührt), wenn array keine Liste ist, der
+// Index ungültig ist oder der Eintrag kein Objekt ist. Portabel, kopflos geprüft.
+inline bool database_duplicate_entry(int index, const JsonValue* array, int sel, JsonValue& out) {
+    if (!array || !array->is_arr() || sel < 0 || sel >= static_cast<int>(array->arr.size())) return false;
+    JsonValue copy = array->arr[static_cast<size_t>(sel)];
+    if (!copy.is_obj()) return false;
+    const DatabaseArea& area = database_area(index);
+    const std::string id = database_free_id(index, array);
+    copy.set("id", area.numeric_id ? JsonValue::make_integer(id) : JsonValue::make_str(id));
+    const JsonValue* name = copy.find("name");
+    if (name && name->is_str()) copy.set("name", JsonValue::make_str(name->str + " (Kopie)"));
+    out = std::move(copy);
+    return true;
+}
+
 // B5: „Change Maximum" (XP-Verhalten) — setzt eine Liste auf genau `new_count`
 // Einträge. Neue Plätze erhalten die Vorgaben des Registers (database_default_entry,
 // freie ID wird fortlaufend vergeben); überzählige Einträge fallen am Ende weg.

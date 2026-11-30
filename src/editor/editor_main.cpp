@@ -11901,6 +11901,9 @@ enum {
     IDDB_CLOSE    = 8054,
     IDDB_STATUS   = 8055,
     IDDB_MAX      = 8056,   // B5: „Change Maximum" (Listenlänge setzen)
+    IDDB_CTX_NEW  = 8057,   // B5: Kontextmenü der Eintrags-Liste (Neu)
+    IDDB_CTX_DEL  = 8058,   // B5: Kontextmenü (Löschen)
+    IDDB_CTX_COPY = 8059,   // B5: Kontextmenü (Kopieren/Duplizieren)
     IDDB_L1       = 8060,   // Labels (IDDB_L1 + Zeile)
     IDDB_INFO     = 8080,   // Registerkopf (Name, Anzahl, Engine-Stand)
     IDDB_HINT     = 8081,   // Hinweis zum Register
@@ -12342,6 +12345,29 @@ void db_delete() {
     if (!g_db.hint_active) db_status("Eintrag gelöscht - Speichern nicht vergessen");
 }
 
+// B5: Kopieren — dupliziert den gewählten Eintrag mit neuer freier ID (XP-artig).
+void db_copy() {
+    if (db_is_object_area()) return;   // System ist ein einzelner Datensatz
+    if (!db_apply()) return;
+    JsonValue* arr = db_array(db_tab_key(g_db.tab));
+    JsonValue copy;
+    if (!database_duplicate_entry(g_db.tab, arr, g_db.sel, copy)) return;
+    arr->arr.push_back(std::move(copy));
+    g_db.sel = static_cast<int>(arr->arr.size()) - 1;
+    g_db.dirty = true;
+    db_refresh();
+    if (!g_db.hint_active) db_status("Eintrag kopiert - Speichern nicht vergessen");
+}
+
+// B5: Doppelklick auf einen Eintrag stellt den Fokus ins erste bearbeitbare Feld.
+void db_focus_first_field() {
+    for (int i = 0; i < DB_MAX_ROWS; ++i) {
+        HWND c = db_field_ctl(i);
+        if (c && IsWindowVisible(c) && IsWindowEnabled(c)) { SetFocus(c); return; }
+    }
+    if (g_db.big && IsWindowVisible(g_db.big) && IsWindowEnabled(g_db.big)) SetFocus(g_db.big);
+}
+
 // B5: „Change Maximum" — setzt die Liste auf eine feste Anzahl (XP-Verhalten).
 // Wachsen legt Vorgaben-Einträge an, Schrumpfen entfernt die letzten (mit Rückfrage).
 void db_change_maximum() {
@@ -12496,6 +12522,11 @@ LRESULT CALLBACK database_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
                 db_refresh();
                 return 0;
             }
+            // B5: Doppelklick auf einen Eintrag -> Fokus ins erste Formularfeld.
+            if (code == LBN_DBLCLK && id == IDDB_LIST) {
+                db_focus_first_field();
+                return 0;
+            }
             if ((code == EN_CHANGE || code == CBN_SELCHANGE || code == CBN_EDITCHANGE) &&
                 (id == IDDB_GOLD || id == IDDB_BIG ||
                  (id >= IDDB_F1 && id < IDDB_F1 + DB_MAX_ROWS))) {
@@ -12505,6 +12536,9 @@ LRESULT CALLBACK database_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
             if (code != BN_CLICKED) return 0;
             if (id == IDDB_NEW)    { db_add(); return 0; }
             if (id == IDDB_DEL)    { db_delete(); return 0; }
+            if (id == IDDB_CTX_NEW)  { db_add(); return 0; }
+            if (id == IDDB_CTX_DEL)  { db_delete(); return 0; }
+            if (id == IDDB_CTX_COPY) { db_copy(); return 0; }
             if (id == IDDB_MAX)    { db_change_maximum(); return 0; }
             if (id == IDDB_SAVE)   { db_save(); return 0; }
             if (id == IDDB_RELOAD) {
@@ -12520,6 +12554,34 @@ LRESULT CALLBACK database_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
             }
             if (id == IDDB_CLOSE)  { database_request_close(); return 0; }
             return 0;
+        }
+        case WM_CONTEXTMENU: {
+            // B5: Rechtsklick auf die Eintrags-Liste => Neu/Kopieren/Löschen.
+            if (g.data_prompt_active || (g.props_dlg && g.dlg_mode != 1)) return 0;
+            if (reinterpret_cast<HWND>(wp) == g_db.list && g_db.list && !db_is_object_area()) {
+                POINT pt{ GET_X_LPARAM(lp), GET_Y_LPARAM(lp) };
+                POINT cp = pt; ScreenToClient(g_db.list, &cp);
+                const LRESULT hit = SendMessageW(g_db.list, LB_ITEMFROMPOINT, 0, MAKELPARAM(cp.x, cp.y));
+                if (HIWORD(hit) == 0) {
+                    const LRESULT item = SendMessageW(g_db.list, LB_GETITEMDATA, static_cast<WPARAM>(LOWORD(hit)), 0);
+                    // Erst das offene Formular übernehmen, dann den getroffenen
+                    // Eintrag wählen — Kopieren/Löschen wirken auf die Auswahl.
+                    if (db_apply()) {
+                        g_db.sel = item == LB_ERR ? -1 : static_cast<int>(item);
+                        db_refresh();
+                    }
+                }
+                const bool has_sel = g_db.sel >= 0;
+                HMENU menu = CreatePopupMenu();
+                AppendMenuW(menu, MF_STRING, IDDB_CTX_NEW, L"Neu");
+                AppendMenuW(menu, MF_STRING | (has_sel ? 0 : MF_GRAYED), IDDB_CTX_COPY, L"Kopieren");
+                AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+                AppendMenuW(menu, MF_STRING | (has_sel ? 0 : MF_GRAYED), IDDB_CTX_DEL, L"Löschen");
+                TrackPopupMenu(menu, TPM_RIGHTBUTTON, pt.x, pt.y, 0, h, nullptr);
+                DestroyMenu(menu);
+                return 0;
+            }
+            break;
         }
         case WM_CLOSE:
             database_request_close();

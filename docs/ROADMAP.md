@@ -638,7 +638,11 @@ die gewählte Form steht in `editor_settings.json`. Tests: `tools/json_test.cpp`
   - Spielwirkung der sechs Register (classes/weapons/armors/animations/tilesets/
     system) — eng mit Teil A verzahnt; Hinweiszeile „noch ohne Wirkung" entfällt
     dann je Register.
-  - Doppelklick bearbeitet, Pfeile sortieren, Rechtsklick Neu/Löschen/Kopieren.
+  - ✅ **Doppelklick** auf einen Eintrag stellt den Fokus ins erste bearbeitbare
+    Formularfeld; **Rechtsklick** öffnet ein Kontextmenü Neu/Kopieren/Löschen
+    (Kopieren dupliziert mit neuer freier ID, portabel `database_duplicate_entry`,
+    kopflos geprüft). Pfeile navigieren die Liste nativ (LBS_NOTIFY). ⚠️ Umsortieren
+    per Pfeiltasten (Reihenfolge der ID-Liste) ist bewusst zurückgestellt.
 
 **Dateien:** `database_catalog.h`, `database_layout.h`, `database_form.h`,
 `event_numbered_registry.h`, `editor_main.cpp` (`open_database_dialog`).

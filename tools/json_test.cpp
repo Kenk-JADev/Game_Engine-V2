@@ -1540,6 +1540,35 @@ void database_resize_tests() {
     check("Auswahlfelder bieten Dropdown-Werte", choice_ready && choice_fields >= 6);
 }
 
+void database_duplicate_tests() {
+    using namespace rune::editor;
+    std::printf("== Editor: F9 Kopieren (Eintrag duplizieren) ==\n");
+    const int actors = database_area_index("actors");
+    JsonValue arr = json_parse(R"([{"id":"held_1","name":"A","hp":100},{"id":"held_2","name":"B"}])");
+    JsonValue copy;
+    check("Kopieren: gültiger Eintrag", database_duplicate_entry(actors, &arr, 0, copy));
+    check("Kopieren: neue freie ID", copy.find("id") && copy.find("id")->str == "held_3");
+    check("Kopieren: Name mit Zusatz", copy.find("name") && copy.find("name")->str == "A (Kopie)");
+    check("Kopieren: Zusatzfelder bleiben", copy.find("hp") && copy.find("hp")->integer_text() == "100");
+    check("Kopieren: Quelle unverändert", arr.arr[0].find("name")->str == "A" && arr.arr.size() == 2);
+    // Numerische IDs (Common Events) bleiben numerisch.
+    const int ce = database_area_index("common_events");
+    JsonValue numbered = json_parse(R"([{"id":1,"name":"Eins"},{"id":2,"name":"Zwei"}])");
+    JsonValue ncopy;
+    check("Kopieren: numerische ID frei", database_duplicate_entry(ce, &numbered, 1, ncopy) &&
+          ncopy.find("id") && ncopy.find("id")->is_num() && ncopy.find("id")->integer_text() == "3");
+    // Ungültige Fälle lassen out unberührt und liefern false.
+    JsonValue untouched = JsonValue::make_str("x");
+    check("Kopieren: Index zu groß", !database_duplicate_entry(actors, &arr, 9, untouched));
+    check("Kopieren: negativer Index", !database_duplicate_entry(actors, &arr, -1, untouched));
+    check("Kopieren: keine Liste", !database_duplicate_entry(actors, nullptr, 0, untouched));
+    JsonValue not_arr = JsonValue::make_obj();
+    check("Kopieren: Objekt statt Liste", !database_duplicate_entry(actors, &not_arr, 0, untouched));
+    check("Kopieren: out bleibt bei Fehler", untouched.is_str() && untouched.str == "x");
+    JsonValue scalar = json_parse(R"([42])");
+    check("Kopieren: Nicht-Objekt-Eintrag", !database_duplicate_entry(actors, &scalar, 0, untouched));
+}
+
 void database_layout_tests() {
     using namespace rune::editor;
     std::printf("== Editor: F9-Geometrie (Etappe 41) ==\n");
@@ -4684,6 +4713,7 @@ int main(int argc, char** argv) {
     database_catalog_tests(wurzel);
     database_area_form_tests();
     database_resize_tests();
+    database_duplicate_tests();
     database_layout_tests();
     map_document_tests(wurzel);
     object_props_tests(wurzel);
