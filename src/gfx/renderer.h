@@ -16,6 +16,7 @@
 #include "world/texture_limits.h"
 #include "world/sky_settings.h"
 #include "gfx/post_settings.h"
+#include "gfx/texture_filter.h"
 
 #include <chrono>
 
@@ -89,6 +90,11 @@ public:
     }
     const world::SkyLook& sky_look() const { return m_look; }
 
+    // C1: Himmel drehen (Euler-Winkel in Radiant). [0,0,0] = aus.
+    void set_sky_rotation(float rx, float ry, float rz) {
+        m_sky_rot[0] = rx; m_sky_rot[1] = ry; m_sky_rot[2] = rz;
+    }
+
     // Ersetzt das Gelände-Mesh (wird beim Start und bei jedem F5 neu gebaut).
     bool set_terrain(const std::vector<MeshVertex>& verts, const std::vector<uint32_t>& indices);
     void clear_terrain();
@@ -110,6 +116,11 @@ public:
     void set_post(const PostSettings& s) { m_post = post_sanitized(s); }
     const PostSettings& post() const { return m_post; }
 
+    // C4: Textur-Filterung + Mip-Level. Standard Point = bisheriges Bild.
+    // Setzt den Sampler neu auf (billig); Mips werden pro Textur erzeugt.
+    void set_texture_filter(const TextureFilterSettings& s);
+    const TextureFilterSettings& texture_filter() const { return m_tex_filter; }
+
     int  draw_count() const { return static_cast<int>(m_cmds.size()); }
 
     ID3D11Device* device() const { return m_device; }
@@ -125,6 +136,7 @@ private:
     bool create_cube();
     bool create_targets(int width, int height);
     void release_targets();
+    void rebuild_texture_sampler();   // C4: m_samp aus m_tex_filter neu bauen
     void apply_pipeline();
     // Teil C: Post-Processing-Ziele/Shader und der Kompositions-Pass.
     bool create_post(int width, int height);
@@ -153,6 +165,7 @@ private:
     ID3D11Buffer*            m_vb = nullptr;
     ID3D11Buffer*            m_ib = nullptr;
     ID3D11SamplerState*      m_samp = nullptr;
+    TextureFilterSettings    m_tex_filter{};   // C4: Standard Point (Retro)
 
     // Himmel: eigener Mini-Shader (Fullscreen-Dreieck ohne Vertexbuffer).
     ID3D11VertexShader*      m_sky_vs = nullptr;
@@ -190,6 +203,7 @@ private:
     // Etappe 35: Himmel/Licht/Wolken; Standard = bisheriges Aussehen
     // (weißes Licht, keine Wolken, keine Tönung).
     world::SkyLook           m_look{};
+    float                    m_sky_rot[3] = {0.0f, 0.0f, 0.0f};   // C1: Himmel-Rotation
     math::Mat4               m_view_proj{};
     std::chrono::steady_clock::time_point m_sky_start = std::chrono::steady_clock::now();
     float sky_time_seconds() const {

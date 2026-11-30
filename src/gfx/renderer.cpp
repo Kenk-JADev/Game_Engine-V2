@@ -224,6 +224,7 @@ cbuffer SkyCB : register(b0)
     float4   gSkyCloudRgb;
     float4   gSkyTone;
     float4   gSkyFog;     // rgb = Nebelfarbe, w = an (0/1) - Etappe 36
+    float4   gSkyRot;     // xyz = Euler (Radiant), w = an - Himmel-Rotation (C1)
 };
 
 struct SkyVSOut
@@ -241,11 +242,25 @@ SkyVSOut SkyVS(uint id : SV_VertexID)
     return o;
 }
 
+// C1: Blickstrahl um Euler-Winkel drehen (Reihenfolge wie C++
+// rotation_roll_pitch_yaw, Zeilenvektor-Konvention). Standard: Winkel 0.
+float3 sky_rotate(float3 d, float3 e)
+{
+    float cx = cos(e.x), sx = sin(e.x);
+    d = float3(d.x, d.y * cx - d.z * sx, d.y * sx + d.z * cx);
+    float cy = cos(e.y), sy = sin(e.y);
+    d = float3(d.x * cy + d.z * sy, d.y, -d.x * sy + d.z * cy);
+    float cz = cos(e.z), sz = sin(e.z);
+    d = float3(d.x * cz - d.y * sz, d.x * sz + d.y * cz, d.z);
+    return d;
+}
+
 float4 SkyPS(SkyVSOut i) : SV_TARGET
 {
     float2 ndc = float2(i.uv.x * 2.0f - 1.0f, 1.0f - i.uv.y * 2.0f);
     float4 wp = mul(gInvViewProj, float4(ndc, 1.0f, 1.0f));
     float3 dir = normalize(wp.xyz / wp.w - gSkyCam.xyz);
+    if (gSkyRot.w > 0.5f) dir = sky_rotate(dir, gSkyRot.xyz);   // C1
     float up = dir.y;
 
     // Verlauf: am Horizont hell/dunstig, zum Zenit kräftig; unter dem
@@ -426,6 +441,7 @@ struct SkyCB {
     float cloud_rgb[4];
     float tone[4];
     float fog[4];              // Etappe 36: Nebel am Horizont
+    float rot[4];              // C1: Himmel-Rotation (Radiant), w = an
 };
 
 // Teil C: Post-Processing-Constant-Buffer (Reihenfolge = HLSL-PostCB).
@@ -671,19 +687,9 @@ bool Renderer::create_shaders() {
         return false;
     }
 
-    D3D11_SAMPLER_DESC sd{};
-    // Pixel-Schärfe (Etappe 14b): Point-Filterung mit harten Mip-Wechseln —
-    // Texel bleiben auch aus der Ferne krisselig sichtbar (Retro-Look),
-    // statt linear zu verschwimmen.
-    sd.Filter = D3D11_FILTER_MIN_MAG_MIP_POINT;
-    sd.AddressU = D3D11_TEXTURE_ADDRESS_WRAP;
-    sd.AddressV = D3D11_TEXTURE_ADDRESS_WRAP;
-    sd.AddressW = D3D11_TEXTURE_ADDRESS_WRAP;
-    sd.MaxAnisotropy = 1;
-    sd.ComparisonFunc = D3D11_COMPARISON_NEVER;
-    sd.MinLOD = 0.0f;
-    sd.MaxLOD = D3D11_FLOAT32_MAX;
-    if (FAILED(m_device->CreateSamplerState(&sd, &m_samp))) {
+    // C4: Textur-Sampler aus den Filter-Einstellungen (Standard Point).
+    rebuild_texture_sampler();
+    if (!m_samp) {
         log_error("Sampler konnte nicht erstellt werden");
         return false;
     }
@@ -1168,6 +1174,45 @@ void Renderer::begin_frame(const Mat4& view_proj, const Vec3& eye) {
     m_ui.clear();
 }
 
+// C4: baut den Textur-Sampler aus m_tex_filter. Wird beim Start und bei
+// jeder Änderung aufgerufen. Standard mode 0 = Point (bisheriger Retro-Look).
+void Renderer::rebuild_texture_sampler() {
+    if (!m_device) return;
+    const TextureFilterSettings f = texture_filter_sanitized(m_tex_filter);
+    D3D11_SAMPLER_DESC sd{};
+    switch (f.mode) {
+        case 1:  sd.Filter = D3D11_FILTER_MIN_MAG_LINEAR_MIP_POINT; break;  // Bilinear
+        case 2:  sd.Filter = D3D11_FILTER_MIN_MAG_MIP_LINEAR;       break;  // Trilinear
+        case 3:  sd.Filter = D3D11_FILTER_ANISOTROPIC;              break;  // Anisotrop
+        default: sd.Filter = D3D11_FILTER_MIN_MAG_MIP_POINT;        break;  // Point
+    }
+    sd.AddressU = D3D11_TEXTURE_ADDRESS_WRAP;
+    sd.AddressV = D3D11_TEXTURE_ADDRESS_WRAP;
+    sd.AddressW = D3D11_TEXTURE_ADDRESS_WRAP;
+    sd.MaxAnisotropy = static_cast<UINT>(f.mode == 3 ? f.anisotropy : 1);
+    sd.ComparisonFunc = D3D11_COMPARISON_NEVER;
+    sd.MinLOD = 0.0f;
+    sd.MaxLOD = D3D11_FLOAT32_MAX;
+    sd.MipLODBias = f.lod_bias;
+    ID3D11SamplerState* neu = nullptr;
+    if (FAILED(m_device->CreateSamplerState(&sd, &neu)) || !neu) {
+        if (neu) neu->Release();
+        log_warn_safely("Textur-Sampler konnte nicht neu gebaut werden");
+        return;   // alten Sampler behalten
+    }
+    if (m_samp) m_samp->Release();
+    m_samp = neu;
+    // Sofort binden, falls die Pipeline schon steht (Laufzeit-Umschaltung).
+    if (m_context) m_context->PSSetSamplers(0, 1, &m_samp);
+}
+
+void Renderer::set_texture_filter(const TextureFilterSettings& s) {
+    const TextureFilterSettings clean = texture_filter_sanitized(s);
+    if (clean == m_tex_filter && m_samp) return;
+    m_tex_filter = clean;
+    rebuild_texture_sampler();
+}
+
 int Renderer::add_texture(const std::string& name, int w, int h, const uint8_t* rgba) {
     return add_texture_impl(name, w, h, rgba, false);
 }
@@ -1201,33 +1246,38 @@ int Renderer::add_texture_impl(const std::string& name, int w, int h, const uint
         return -1;
     }
 
+    // C4: volle Mip-Kette (GenerateMips), damit lineare/anisotrope Filterung
+    // sauber arbeitet. Der Standard-Point-Sampler liest nur Mip 0 -> das Bild
+    // bleibt unverändert; die Kette wird erst bei Filterwechsel genutzt.
     D3D11_TEXTURE2D_DESC td{};
     td.Width = static_cast<UINT>(w);
     td.Height = static_cast<UINT>(h);
-    td.MipLevels = 1;
+    td.MipLevels = 0;   // komplette Kette bis 1x1
     td.ArraySize = 1;
     td.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
     td.SampleDesc.Count = 1;
-    td.Usage = D3D11_USAGE_IMMUTABLE;
-    td.BindFlags = D3D11_BIND_SHADER_RESOURCE;
-    D3D11_SUBRESOURCE_DATA sd{};
-    sd.pSysMem = rgba;
-    sd.SysMemPitch = static_cast<UINT>(w) * 4;
+    td.Usage = D3D11_USAGE_DEFAULT;
+    td.BindFlags = D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_RENDER_TARGET;
+    td.MiscFlags = D3D11_RESOURCE_MISC_GENERATE_MIPS;
 
     ID3D11Texture2D* tex = nullptr;
-    if (FAILED(m_device->CreateTexture2D(&td, &sd, &tex)) || !tex) {
+    if (FAILED(m_device->CreateTexture2D(&td, nullptr, &tex)) || !tex) {
         if (tex) tex->Release();
         try { log_error("Textur '" + name + "' konnte nicht erstellt werden"); } catch (...) {}
         return -1;
     }
     ID3D11ShaderResourceView* srv = nullptr;
     const HRESULT hr = m_device->CreateShaderResourceView(tex, nullptr, &srv);
-    tex->Release();
     if (FAILED(hr) || !srv) {
         if (srv) srv->Release();
+        tex->Release();
         try { log_error("Textur-View '" + name + "' konnte nicht erstellt werden"); } catch (...) {}
         return -1;
     }
+    // Oberste Mip-Ebene hochladen, dann die übrigen Ebenen generieren.
+    m_context->UpdateSubresource(tex, 0, nullptr, rgba, static_cast<UINT>(w) * 4, 0);
+    m_context->GenerateMips(srv);
+    tex->Release();
 
     const bool reuse = !replace_slot && !m_tex_free.empty();
     const int index = replace_slot ? existing : reuse ? m_tex_free.back() : static_cast<int>(m_tex_srvs.size());
@@ -1665,6 +1715,8 @@ void Renderer::end_frame() {
             cb.fog[1] = ((m_fog_rgb >> 8) & 0xFF) / 255.0f;
             cb.fog[2] = (m_fog_rgb & 0xFF) / 255.0f;
             cb.fog[3] = m_fog_on ? 1.0f : 0.0f;
+            cb.rot[0] = m_sky_rot[0]; cb.rot[1] = m_sky_rot[1]; cb.rot[2] = m_sky_rot[2];
+            cb.rot[3] = (m_sky_rot[0] != 0.0f || m_sky_rot[1] != 0.0f || m_sky_rot[2] != 0.0f) ? 1.0f : 0.0f;
             std::memcpy(mapped.pData, &cb, sizeof(cb));
             m_context->Unmap(m_sky_cb, 0);
         }

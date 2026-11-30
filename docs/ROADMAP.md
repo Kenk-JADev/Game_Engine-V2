@@ -706,10 +706,10 @@ der D3D-Teil wird über den Windows-CI-Job verifiziert.
 
 | # | Feature | Stand | Ansatz |
 |---|---------|-------|--------|
-| C1 | Skybox mit Rotation | ⚠️ offen | Himmel-Shader: Rotation der Blickrichtung/Sonnenebene |
+| C1 | Skybox mit Rotation | ✅ umgesetzt | Himmel-Shader rotiert Blickstrahl (Euler); Rune::Gfx.sky_rotation = [pitch,yaw,roll] |
 | C2 | Anti-Aliasing (SMAA) | ⚠️ offen | Post-Pass SMAA 1x (Kanten-/Blend-Gewichte) |
 | C3 | Ambient Occlusion (umschaltbar) | ⚠️ offen | SSAO aus Tiefe, Toggle |
-| C4 | Texture Filtering mit Levels | ⚠️ offen | Sampler: point/bilinear/trilinear/anisotrop + Mip-Level |
+| C4 | Texture Filtering mit Levels | ✅ umgesetzt | Sampler point/bilinear/trilinear/anisotrop + GenerateMips; Rune::Gfx.texture_filter |
 | C5 | Models und Scenery | ⚠️ offen | Mesh-/Prefab-Pipeline über push_box hinaus |
 | C6 | Reflections (z. B. Wasser) | ⚠️ offen | planare Reflexion / Spiegel-Target |
 | C7 | Bloom | ✅ umgesetzt | Bright-Pass + Gauß-Blur (halbe Auflösung) + additive Komposition |

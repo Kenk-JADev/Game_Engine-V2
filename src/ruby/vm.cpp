@@ -468,6 +468,56 @@ VALUE rune_gfx_post_set(VALUE, VALUE v) {
     return v;
 }
 
+// C4: Textur-Filterung. Rune::Gfx.texture_filter = {mode:, anisotropy:, lod_bias:}.
+// mode 0=Point (Standard), 1=Bilinear, 2=Trilinear, 3=Anisotrop. nil -> Point.
+VALUE rune_gfx_texture_filter_set(VALUE, VALUE v) {
+    if (!app().renderer) return v;
+    if (NIL_P(v)) { app().renderer->set_texture_filter(gfx::TextureFilterSettings{}); return Qnil; }
+    gfx::TextureFilterSettings s = app().renderer->texture_filter();
+    if (RB_TYPE_P(v, T_HASH)) {
+        VALUE m = vm_hash_get(v, "mode");
+        double d;
+        if (!NIL_P(m) && vm_number(m, d)) s.mode = static_cast<int>(d);
+        VALUE a = vm_hash_get(v, "anisotropy");
+        if (!NIL_P(a) && vm_number(a, d)) s.anisotropy = static_cast<int>(d);
+        VALUE b = vm_hash_get(v, "lod_bias");
+        if (!NIL_P(b) && vm_number(b, d)) s.lod_bias = static_cast<float>(d);
+    } else {
+        double d;
+        if (!vm_number(v, d)) rb_raise(rb_eArgError, "texture_filter braucht Hash oder Mode-Zahl");
+        s.mode = static_cast<int>(d);
+    }
+    app().renderer->set_texture_filter(s);
+    return v;
+}
+
+VALUE rune_gfx_texture_filter(VALUE) {
+    VALUE h = rb_hash_new();
+    if (!app().renderer) return h;
+    const gfx::TextureFilterSettings& s = app().renderer->texture_filter();
+    rb_hash_aset(h, ID2SYM(rb_intern("mode")), INT2NUM(s.mode));
+    rb_hash_aset(h, ID2SYM(rb_intern("anisotropy")), INT2NUM(s.anisotropy));
+    rb_hash_aset(h, ID2SYM(rb_intern("lod_bias")), DBL2NUM(s.lod_bias));
+    return h;
+}
+
+// C1: Himmel-Rotation. Rune::Gfx.sky_rotation = [pitch, yaw, roll] (Radiant).
+VALUE rune_gfx_sky_rotation_set(VALUE, VALUE v) {
+    if (!app().renderer) return v;
+    if (NIL_P(v)) { app().renderer->set_sky_rotation(0, 0, 0); return Qnil; }
+    if (!RB_TYPE_P(v, T_ARRAY) || RARRAY_LEN(v) != 3)
+        rb_raise(rb_eArgError, "Rune::Gfx.sky_rotation braucht [pitch, yaw, roll]");
+    float a[3];
+    for (long i = 0; i < 3; ++i) {
+        double d;
+        if (!vm_number(rb_ary_entry(v, i), d))
+            rb_raise(rb_eArgError, "sky_rotation: Zahl erwartet");
+        a[i] = static_cast<float>(d);
+    }
+    app().renderer->set_sky_rotation(a[0], a[1], a[2]);
+    return v;
+}
+
 VALUE rune_gfx_post(VALUE) {
     VALUE h = rb_hash_new();
     if (!app().renderer) return h;
@@ -1171,6 +1221,9 @@ void register_bindings() {
     rb_define_module_function(mGfx, "fog", RUBY_METHOD_FUNC(rune_gfx_fog), 3);
     rb_define_module_function(mGfx, "post", RUBY_METHOD_FUNC(rune_gfx_post), 0);
     rb_define_module_function(mGfx, "post=", RUBY_METHOD_FUNC(rune_gfx_post_set), 1);
+    rb_define_module_function(mGfx, "sky_rotation=", RUBY_METHOD_FUNC(rune_gfx_sky_rotation_set), 1);
+    rb_define_module_function(mGfx, "texture_filter", RUBY_METHOD_FUNC(rune_gfx_texture_filter), 0);
+    rb_define_module_function(mGfx, "texture_filter=", RUBY_METHOD_FUNC(rune_gfx_texture_filter_set), 1);
     rb_define_module_function(mGfx, "sun", RUBY_METHOD_FUNC(rune_gfx_sun), 4);
     rb_define_module_function(mGfx, "sky_look", RUBY_METHOD_FUNC(rune_gfx_sky_look), -1);
     rb_define_module_function(mGfx, "shadows=", RUBY_METHOD_FUNC(rune_gfx_shadows_set), 1);

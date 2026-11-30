@@ -28,6 +28,7 @@
 #include "editor/event_clipboard.h"
 #include "editor/event_page_preview.h"
 #include "gfx/post_settings.h"
+#include "gfx/texture_filter.h"
 #include "editor/event_layout.h"
 #include "editor/event_view_win.h"
 #include "editor/listbox_win.h"
@@ -3279,6 +3280,34 @@ void post_settings_tests() {
           kept.contrast == 1.2f && kept.saturation == 0.8f);
 }
 
+// == C4: Textur-Filterung + Mip-Level ==
+void texture_filter_tests() {
+    using namespace rune::gfx;
+    TextureFilterSettings s;
+    check("Filter-Standard ist Point", s.mode == 0 && s.anisotropy == 8 && s.lod_bias == 0.0f);
+    check("Point/Bilinear brauchen keine Mips", !tex_filter_needs_mips(0) && !tex_filter_needs_mips(1));
+    check("Trilinear/Anisotrop brauchen Mips", tex_filter_needs_mips(2) && tex_filter_needs_mips(3));
+    // Unbekannter Mode -> Point.
+    TextureFilterSettings wild; wild.mode = 9; wild.anisotropy = 99; wild.lod_bias = 50.0f;
+    const TextureFilterSettings clean = texture_filter_sanitized(wild);
+    check("unbekannter Filter-Mode -> Point", clean.mode == 0);
+    check("Anisotropie geklemmt (1..16)", clean.anisotropy == 16);
+    check("LOD-Bias geklemmt (-3..3)", clean.lod_bias == 3.0f);
+    TextureFilterSettings low; low.mode = -4; low.anisotropy = 0; low.lod_bias = -9.0f;
+    const TextureFilterSettings cl = texture_filter_sanitized(low);
+    check("negativer Mode -> Point", cl.mode == 0);
+    check("Anisotropie unten geklemmt", cl.anisotropy == 1);
+    check("LOD-Bias unten geklemmt", cl.lod_bias == -3.0f);
+    // NaN -> Standard.
+    TextureFilterSettings nan; nan.lod_bias = NAN;
+    check("NaN-LOD -> Standard", texture_filter_sanitized(nan).lod_bias == 0.0f);
+    // Gültige Werte bleiben.
+    TextureFilterSettings ok; ok.mode = 3; ok.anisotropy = 4; ok.lod_bias = -0.5f;
+    const TextureFilterSettings kept = texture_filter_sanitized(ok);
+    check("gültige Filter-Werte bleiben", kept.mode == 3 && kept.anisotropy == 4 && kept.lod_bias == -0.5f);
+    check("Filter-Gleichheit", kept == texture_filter_sanitized(ok));
+}
+
 // == B4: Befehls-Zwischenablage (Kopieren/Einfügen in der Befehlsliste) ==
 void event_command_copy_tests() {
     using namespace rune::editor;
@@ -4399,6 +4428,7 @@ int main(int argc, char** argv) {
     icon_alpha_tests();
     brush_tools_tests();
     post_settings_tests();
+    texture_filter_tests();
     event_command_copy_tests();
     event_page_preview_tests();
     event_clipboard_tests();
