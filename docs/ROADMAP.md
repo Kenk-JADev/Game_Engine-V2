@@ -517,8 +517,11 @@ schreibt schon). Tests: `tools/editor_settings_test.cpp` (69 Prüfungen).
     Knöpfe für Boden- und Höhenpinsel; ⚠️ Füllen/Auswahl fehlen noch.
   - ✅ **Ebenen-/Modusgruppe** einrastend mit Icons (Ereignisebene = blauer
     Würfel), synchron mit Menü/Palette; aktive Ebene immer sichtbar.
-  - **Bearbeiten-Gruppe**: ✅ Undo/Redo in der Toolbar, ✅ Menü „Zeichnen";
-    ⚠️ Ausschneiden/Kopieren/Einfügen und ein Menü „Bearbeiten" fehlen.
+  - **Bearbeiten-Gruppe**: ✅ Undo/Redo in der Toolbar, ✅ Menü „Zeichnen",
+    ✅ Menü „Bearbeiten" (Rückgängig/Wiederholen, Ausschneiden/Kopieren/Einfügen/
+    Löschen auf den gewählten Karten-Marker, Strg+X/C/V/Entf); Einträge werden
+    passend zu Auswahl und Zwischenablage aktiviert. ⚠️ Füllen/Auswahl als
+    Zeichenwerkzeuge fehlen noch.
   - ✅ Tooltips mit Tastenkürzel an jedem Knopf; keine ausgegrauten
     Pseudo-Einträge.
 

@@ -137,6 +137,12 @@ enum {
     ID_MENU_INSPECTOR     = 127, // B1: rechte Spalte ein-/ausblenden
     ID_MENU_SIDE_WIDER    = 128, // B1: Seitenleisten breiter/schmaler (gemerkt)
     ID_MENU_SIDE_NARROWER = 129,
+    ID_MENU_EDIT_UNDO     = 130, // B2: Menü „Bearbeiten"
+    ID_MENU_EDIT_REDO     = 131,
+    ID_MENU_EDIT_CUT      = 132,
+    ID_MENU_EDIT_COPY     = 133,
+    ID_MENU_EDIT_PASTE    = 134,
+    ID_MENU_EDIT_DELETE   = 135,
     ID_MENU_MAP_BASE  = 200,   // dynamische Karten-Einträge danach
 
     IDC_PREFAB_LIST   = 3001,
@@ -361,6 +367,7 @@ struct Editor {
     HMENU menu = nullptr;
     HMENU menu_map = nullptr;      // Karten-Untermenü (dynamisch)
     HMENU menu_draw = nullptr;     // B2: Zeichnen-Menü (Stift/Rechteck/Ellipse)
+    HMENU menu_edit = nullptr;     // B2: Bearbeiten-Menü (Undo/Cut/Copy/Paste)
     HWND   props_dlg = nullptr;    // offener Dialog (moduslos)
     int    dlg_mode = 0;           // 1 = Eigenschaften, 2 = Neue Karte
 
@@ -607,6 +614,10 @@ void push_undo();
 void push_undo_text(std::string text);
 void undo_action();
 void redo_action();
+void edit_cut_marker();    // B2: Bearbeiten-Menü (Definition bei den Marker-Aktionen)
+void edit_copy_marker();
+void edit_paste_marker();
+void edit_delete_marker();
 void restore_map_snapshot(const std::string& text);
 void update_title();
 void update_error_indicator();
@@ -6329,6 +6340,22 @@ void handle_shortcuts() {
         z_was = z_now;
         y_was = y_now;
     }
+    // B2: Strg+X/C/V (Ausschneiden/Kopieren/Einfügen) und Entf für Marker.
+    // Im Editfeld gehören die Kürzel dem Text-Control; Entf löscht nur dann
+    // einen Marker, wenn kein Objekt gewählt ist (Objekt-Entf steht unten).
+    {
+        const bool ctrl = (GetAsyncKeyState(VK_CONTROL) & 0x8000) != 0;
+        static bool x_was = false, c_was = false, v_was = false, del_was = false;
+        const bool x_now = ctrl && (GetAsyncKeyState('X') & 0x8000) != 0;
+        const bool c_now = ctrl && (GetAsyncKeyState('C') & 0x8000) != 0;
+        const bool v_now = ctrl && (GetAsyncKeyState('V') & 0x8000) != 0;
+        const bool del_now = (GetAsyncKeyState(VK_DELETE) & 0x8000) != 0;
+        if (!object_editing && x_now && !x_was) edit_cut_marker();
+        if (!object_editing && c_now && !c_was) edit_copy_marker();
+        if (!object_editing && v_now && !v_was) edit_paste_marker();
+        if (!object_editing && g.sel_obj < 0 && del_now && !del_was) edit_delete_marker();
+        x_was = x_now; c_was = c_now; v_was = v_now; del_was = del_now;
+    }
 
     // Etappe 18e: Pinselgrösse im Mal-Modus mit +/- (auch Zehnertastatur).
     // Etappe 18l: auch im Höhen-Modus (Pinsel ist dort der Berg-Radius).
@@ -6823,6 +6850,11 @@ LRESULT CALLBACK main_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
             SetFocus(g.view);
             return 0;
 
+        // B2: Bearbeiten-Einträge passend zur Auswahl/Ablage aktivieren.
+        case WM_INITMENUPOPUP:
+            if (reinterpret_cast<HMENU>(wp) == g.menu_edit) { edit_menu_update(); return 0; }
+            break;
+
         case WM_COMMAND: {
             if (g.props_dlg) return 0;   // kein Menü-Kommando hinter Dialog
             const int id = LOWORD(wp);
@@ -6837,6 +6869,13 @@ LRESULT CALLBACK main_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
                 case ID_MENU_EXIT:
                     PostMessageW(h, WM_CLOSE, 0, 0);
                     return 0;
+                // B2: Bearbeiten-Menü.
+                case ID_MENU_EDIT_UNDO:   undo_action(); return 0;
+                case ID_MENU_EDIT_REDO:   redo_action(); return 0;
+                case ID_MENU_EDIT_CUT:    edit_cut_marker(); return 0;
+                case ID_MENU_EDIT_COPY:   edit_copy_marker(); return 0;
+                case ID_MENU_EDIT_PASTE:  edit_paste_marker(); return 0;
+                case ID_MENU_EDIT_DELETE: edit_delete_marker(); return 0;
                 case ID_MENU_LAYER_TERRAIN:
                 case ID_MENU_LAYER_OBJECTS:
                 case ID_MENU_LAYER_EVENTS: {
@@ -11248,6 +11287,60 @@ void context_delete_marker(MapMarkerKind kind, std::size_t index) {
                                            : L"Event gelöscht (Strg+Z nimmt es zurück)");
 }
 
+// B2: Bearbeiten-Menü — wirkt auf den aktuell gewählten Karten-Marker (Event/
+// NPC). Ausschneiden/Kopieren/Löschen brauchen eine gültige Auswahl, Einfügen
+// eine gefüllte Ablage; die Menüeinträge werden entsprechend aktiviert.
+bool edit_selected_marker(MapMarker& out) {
+    if (g.marker_selection.kind == MapMarkerKind::None || g.marker_selection.map_epoch != g.map_epoch) return false;
+    if (!map_marker_same(g.marker_selection, g.map_root, g.marker_selection.kind, g.marker_selection.index, g.map_epoch)) return false;
+    return map_marker_read(g.map_root, g.marker_selection.kind, g.marker_selection.index, out);
+}
+
+void edit_copy_marker() {
+    MapMarker m;
+    if (!edit_selected_marker(m)) { status_mode(L"Kopieren: kein Event/NPC gewählt"); return; }
+    const JsonValue* item = map_marker_item(g.map_root, g.marker_selection.kind, g.marker_selection.index);
+    if (item && event_clipboard_copy(g.event_clipboard, *item))
+        status_mode(L"Event/NPC kopiert — Einfügen über Bearbeiten oder Rechtsklick");
+}
+
+void edit_cut_marker() {
+    MapMarker m;
+    if (!edit_selected_marker(m)) { status_mode(L"Ausschneiden: kein Event/NPC gewählt"); return; }
+    const JsonValue* item = map_marker_item(g.map_root, g.marker_selection.kind, g.marker_selection.index);
+    if (!item || !event_clipboard_copy(g.event_clipboard, *item)) return;
+    context_delete_marker(g.marker_selection.kind, g.marker_selection.index);
+}
+
+void edit_paste_marker() {
+    if (!g.event_clipboard.has_value()) { status_mode(L"Einfügen: Zwischenablage leer"); return; }
+    math::Vec3 hit = g.hover_valid ? g.hover_pos : math::Vec3{0, 0, 0};
+    MapMarker m;
+    if (!g.hover_valid && edit_selected_marker(m))
+        hit = math::Vec3{static_cast<float>(m.x), 0, static_cast<float>(m.z)};
+    context_paste_event_at(hit);
+}
+
+void edit_delete_marker() {
+    MapMarker m;
+    if (!edit_selected_marker(m)) { status_mode(L"Löschen: kein Event/NPC gewählt"); return; }
+    context_delete_marker(g.marker_selection.kind, g.marker_selection.index);
+}
+
+// B2: Aktivierung der Bearbeiten-Einträge beim Öffnen des Menüs.
+void edit_menu_update() {
+    if (!g.menu_edit) return;
+    MapMarker m;
+    const bool has_sel = edit_selected_marker(m);
+    const bool has_clip = g.event_clipboard.has_value();
+    EnableMenuItem(g.menu_edit, ID_MENU_EDIT_UNDO, MF_BYCOMMAND | (g.undo_stack.empty() ? MF_GRAYED : MF_ENABLED));
+    EnableMenuItem(g.menu_edit, ID_MENU_EDIT_REDO, MF_BYCOMMAND | (g.redo_stack.empty() ? MF_GRAYED : MF_ENABLED));
+    EnableMenuItem(g.menu_edit, ID_MENU_EDIT_CUT, MF_BYCOMMAND | (has_sel ? MF_ENABLED : MF_GRAYED));
+    EnableMenuItem(g.menu_edit, ID_MENU_EDIT_COPY, MF_BYCOMMAND | (has_sel ? MF_ENABLED : MF_GRAYED));
+    EnableMenuItem(g.menu_edit, ID_MENU_EDIT_PASTE, MF_BYCOMMAND | (has_clip ? MF_ENABLED : MF_GRAYED));
+    EnableMenuItem(g.menu_edit, ID_MENU_EDIT_DELETE, MF_BYCOMMAND | (has_sel ? MF_ENABLED : MF_GRAYED));
+}
+
 void show_marker_context(HWND h, POINT screen, const MapMarker* marker, bool ground, const math::Vec3& hit) {
     if (!g.ctx_event || g.data_prompt_active || g.props_dlg) return;
     MapMarkerSelection sel;
@@ -12996,7 +13089,19 @@ int main(int argc, char** argv) {
     CheckMenuRadioItem(scale_menu, ID_MENU_SCALE_NEAR, ID_MENU_SCALE_FAR, ID_MENU_SCALE_MID, MF_BYCOMMAND);
     HMENU help_menu = CreatePopupMenu();
     AppendMenuW(help_menu, MF_STRING, ID_MENU_HELP, L"Bedienung...\tF1");
+    // B2: Menü „Bearbeiten" (Undo/Redo + Cut/Copy/Paste/Delete auf Karten-Marker).
+    HMENU edit_menu = CreatePopupMenu();
+    g.menu_edit = edit_menu;
+    AppendMenuW(edit_menu, MF_STRING, ID_MENU_EDIT_UNDO, L"&Rückgängig\tStrg+Z");
+    AppendMenuW(edit_menu, MF_STRING, ID_MENU_EDIT_REDO, L"&Wiederholen\tStrg+Y");
+    AppendMenuW(edit_menu, MF_SEPARATOR, 0, nullptr);
+    AppendMenuW(edit_menu, MF_STRING, ID_MENU_EDIT_CUT, L"&Ausschneiden\tStrg+X");
+    AppendMenuW(edit_menu, MF_STRING, ID_MENU_EDIT_COPY, L"&Kopieren\tStrg+C");
+    AppendMenuW(edit_menu, MF_STRING, ID_MENU_EDIT_PASTE, L"&Einfügen\tStrg+V");
+    AppendMenuW(edit_menu, MF_SEPARATOR, 0, nullptr);
+    AppendMenuW(edit_menu, MF_STRING, ID_MENU_EDIT_DELETE, L"&Löschen\tEntf");
     AppendMenuW(g.menu, MF_POPUP, reinterpret_cast<UINT_PTR>(file_menu), L"&Datei");
+    AppendMenuW(g.menu, MF_POPUP, reinterpret_cast<UINT_PTR>(edit_menu), L"&Bearbeiten");
     AppendMenuW(g.menu, MF_POPUP, reinterpret_cast<UINT_PTR>(map_menu), L"&Karte");
     AppendMenuW(g.menu, MF_POPUP, reinterpret_cast<UINT_PTR>(layer_menu), L"&Modus");
     AppendMenuW(g.menu, MF_POPUP, reinterpret_cast<UINT_PTR>(draw_menu), L"&Zeichnen");
