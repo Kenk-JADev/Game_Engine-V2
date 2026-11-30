@@ -1531,6 +1531,61 @@ void database_layout_tests() {
     check("Feldanzahl wird auf den möglichen Bereich begrenzt",
           database_layout(-3, false).used == 0 &&
           database_layout(99, false).used == DATABASE_FORM_FIELDS);
+
+    // B5: F9 scrollt. Auf kleinen Schirmen und bei 150-200 % DPI ist der
+    // Ausschnitt kleiner als die Inhaltsfläche - die unteren Knöpfe müssen
+    // durch Scrollen erreichbar bleiben, statt abgeschnitten zu sein.
+    std::printf("== Editor: F9-Scrollausschnitt (B5) ==\n");
+    const int inhalt_h = DATABASE_CLIENT_HEIGHT;
+    const int inhalt_w = DATABASE_CLIENT_WIDTH;
+    {
+        // 200 % DPI auf 1366x768: nur gut die Hälfte der Höhe bleibt übrig.
+        const int ausschnitt_h = 380, ausschnitt_w = 500;
+        check("kleiner Ausschnitt hat echten Scrollweg nach unten",
+              event_scroll_max(inhalt_h, ausschnitt_h) == inhalt_h - ausschnitt_h);
+        check("kleiner Ausschnitt hat echten Scrollweg nach rechts",
+              event_scroll_max(inhalt_w, ausschnitt_w) == inhalt_w - ausschnitt_w);
+
+        const DatabaseRect& speichern = full.button_save;
+        const int pos = event_scroll_reveal(inhalt_h, ausschnitt_h, 0,
+                                            speichern.y, speichern.bottom(), 8);
+        check("Speichern-Knopf lässt sich in den Ausschnitt holen",
+              pos >= 0 && speichern.y - pos >= 0 &&
+              speichern.bottom() - pos <= ausschnitt_h);
+        const DatabaseRect& schliessen = full.button_close;
+        const int pos2 = event_scroll_reveal(inhalt_h, ausschnitt_h, 0,
+                                             schliessen.y, schliessen.bottom(), 8);
+        check("Schliessen-Knopf lässt sich in den Ausschnitt holen",
+              schliessen.y - pos2 >= 0 && schliessen.bottom() - pos2 <= ausschnitt_h);
+        const DatabaseRect& laden = full.button_reload;
+        const int pos3 = event_scroll_reveal(inhalt_h, ausschnitt_h, pos,
+                                             laden.y, laden.bottom(), 8);
+        check("Nachbar-Knopf bleibt sichtbar, ohne zurückzuspringen", pos3 == pos);
+
+        const int unten = event_scroll_move(inhalt_h, ausschnitt_h, 0, 1000000);
+        check("Scrollen endet am Inhaltsende, nicht darüber hinaus",
+              unten == event_scroll_max(inhalt_h, ausschnitt_h));
+        check("negatives Scrollen bleibt bei 0",
+              event_scroll_move(inhalt_h, ausschnitt_h, 50, -1000000) == 0);
+        const int rechts = event_scroll_reveal(inhalt_w, ausschnitt_w, 0,
+                                               full.gold.x, full.gold.right(), 8);
+        check("Gold-Feld rechts lässt sich waagerecht erreichen",
+              full.gold.x - rechts >= 0 && full.gold.right() - rechts <= ausschnitt_w);
+    }
+    {
+        // Großer Schirm: kein Scrollweg, die Leisten bleiben deaktiviert.
+        const int ausschnitt_h = 900, ausschnitt_w = 1200;
+        check("großer Ausschnitt braucht kein Scrollen",
+              event_scroll_max(inhalt_h, ausschnitt_h) == 0 &&
+              event_scroll_max(inhalt_w, ausschnitt_w) == 0);
+        check("Fokus-Nachführung verschiebt nichts, wenn alles sichtbar ist",
+              event_scroll_reveal(inhalt_h, ausschnitt_h, 0,
+                                  full.button_save.y, full.button_save.bottom(), 8) == 0);
+    }
+    check("Inhaltsfläche deckt alle Knöpfe ab",
+          full.button_save.bottom() <= inhalt_h && full.button_reload.bottom() <= inhalt_h &&
+          full.button_close.bottom() <= inhalt_h && full.status.bottom() <= inhalt_h &&
+          full.gold.right() <= inhalt_w && full.tabs.right() <= inhalt_w);
 }
 
 void object_props_tests(const std::string& wurzel) {
@@ -3457,6 +3512,35 @@ void event_view_windows_tests() {
     event_view_size(window, width, height);
     check("Resize begrenzt beide Scrollpositionen neu", view.x <= event_scroll_max(event_view_content_width(view), width) &&
           view.y <= event_scroll_max(event_view_content_height(view), height));
+    // B5: Ein Dialog mit eigener Inhaltsfläche (F9 Datenbank) nutzt dasselbe
+    // Framework. Die Scrollleisten müssen der eingetragenen Fläche folgen,
+    // nicht den F6-Standardmaßen.
+    view.content_width = DATABASE_CLIENT_WIDTH;
+    view.content_height = DATABASE_CLIENT_HEIGHT;
+    event_view_update(view, window, true);
+    event_view_size(window, width, height);
+    check("eigene Inhaltsgröße bestimmt die Scrollweite",
+          event_view_content_width(view) == event_layout_scale(DATABASE_CLIENT_WIDTH, view.dpi) &&
+          event_view_content_height(view) == event_layout_scale(DATABASE_CLIENT_HEIGHT, view.dpi));
+    SendMessageW(window, WM_HSCROLL, SB_BOTTOM, 0);
+    SendMessageW(window, WM_VSCROLL, SB_BOTTOM, 0);
+    check("F9-Fläche scrollt bis zu ihren eigenen Rändern",
+          view.x == event_scroll_max(event_view_content_width(view), width) &&
+          view.y == event_scroll_max(event_view_content_height(view), height));
+    {
+        // Der untere Speichern-Knopf der Datenbank muss erreichbar sein.
+        const DatabaseLayout db = database_layout(DATABASE_FORM_FIELDS, false);
+        const int margin = event_layout_scale(8, view.dpi);
+        const int top = event_layout_scale(db.button_save.y, view.dpi);
+        const int bottom = event_layout_scale(db.button_save.bottom(), view.dpi);
+        event_view_scroll_to(view, window, view.x,
+            event_scroll_reveal(event_view_content_height(view), height, view.y, top, bottom, margin));
+        check("F9-Speichern-Knopf liegt nach dem Scrollen im Ausschnitt",
+              top - view.y >= 0 && bottom - view.y <= height);
+    }
+    view.content_width = EVENT_LAYOUT_WIDTH;
+    view.content_height = EVENT_LAYOUT_HEIGHT;
+    event_view_update(view, window, true);
     // Ein Verlassen des Monitors durch Fensterziehen muss auch ohne DPI-Wechsel
     // auf der dann aktuellen Arbeitsfläche landen.
     SetWindowPos(window, nullptr, work.right + 100, work.top, 0, 0,

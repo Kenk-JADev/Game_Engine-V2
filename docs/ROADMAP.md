@@ -572,12 +572,13 @@ die gewählte Form steht in `editor_settings.json`. Tests: `tools/json_test.cpp`
 
 ## B5. Datenbank (F9) — Priorität: Hoch
 
-- **Heute:** 13 Register in XP-Reihenfolge, Liste links/ Formular rechts;
-  **keine Scrollleisten**, nicht veränderbar → auf kleinen Schirmen/150–200 %
-  DPI werden untere Knöpfe abgeschnitten. Sechs Register ohne Spielwirkung.
+- **Heute:** 13 Register in XP-Reihenfolge, Liste links/ Formular rechts.
+  F9 ist jetzt **scrollbar und am Rand veränderbar** (Rand-Resize, Rad/Shift-Rad,
+  DPI-Wechsel, Fokus-Nachführung, Tabulator) — untere Knöpfe bleiben auf kleinen
+  Schirmen und bei 150–200 % DPI erreichbar. Sechs Register ohne Spielwirkung.
 - **Ausbau:**
-  - **Scrollbare, resizable Dialoge** (Muster `event_layout.h`: Rand-Resize,
-    Scrollbereich, Rad/Shift-Rad, Fokus-Nachführung) für F9 (und F2/F7/F11).
+  - ✅ **Scrollbarer, resizable F9-Dialog** über dasselbe Framework wie F6
+    (`event_view_win.h`); ⚠️ F2/F7/F11 stehen noch aus.
   - **Registerkarte Schalter/Variablen**: zentrale Liste aller 999 Nummern zum
     Umbenennen (`NumberedRegistry` ist vorhanden).
   - **Auswahlfelder als Dropdowns** (statt Textfeld mit Werteliste) für
@@ -590,6 +591,18 @@ die gewählte Form steht in `editor_settings.json`. Tests: `tools/json_test.cpp`
 
 **Dateien:** `database_catalog.h`, `database_layout.h`, `database_form.h`,
 `event_numbered_registry.h`, `editor_main.cpp` (`open_database_dialog`).
+
+**B5-Teilschritt (scrollbares F9):** Das F6-Framework trägt jetzt eine freie
+Inhaltsgröße (`EventViewState::content_width/content_height`, Standard bleiben
+die F6-Maße). Die Datenbank trägt ihre feste Fläche von 964×744 logischen
+Pixeln ein; alle Kinder werden über `event_view_add` registriert, damit
+Scrollen, Rand-Resize und DPI-Wechsel sie aus ihren 96-DPI-Positionen neu
+setzen. `event_view_message` behandelt Fenster-Scrollleisten, Mausrad
+(Shift = waagerecht), Mindestgröße, Monitorwechsel und DPI; die Hauptschleife
+gibt F9 Tabulator-Navigation und führt den Fokus im Ausschnitt nach. Die
+Startgröße rechnet die Scrollleistenbreite mit ein — sonst fehlen unten rechts
+genau die Knöpfe, die man erreichen will. Tests: `tools/json_test.cpp`
+(portabel: Scrollweg, erreichbare Knöpfe; Windows: eigene Inhaltsgröße).
 
 ## B6. Script-Editor (F11) — Priorität: Mittel
 
@@ -640,7 +653,7 @@ die gewählte Form steht in `editor_settings.json`. Tests: `tools/json_test.cpp`
 
 - **DPI & Skalierung:** alle Dialoge nach `main_layout_scale`/`ui_px`, keine
   abgeschnittenen Controls bei 100/125/150/200 %; gemeinsame Dialograhmen
-  (Mindestgröße, Scrollen, Fokus-Nachführung) für F2/F7/F9/F11.
+  (Mindestgröße, Scrollen, Fokus-Nachführung) — ✅ F6 und F9, ⚠️ F2/F7/F11 offen.
 - **Undo/Redo durchgängig:** über Splats/Höhe/NPCs/Events/Befehle/Datenbank
   (heute Karte 50 Schritte); sichtbarer Verlauf, Strg+Z/Y überall.
 - **Benutzereinstellungen:** ✅ Layout, zuletzt geöffnetes Projekt (Verlauf mit

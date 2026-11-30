@@ -11175,6 +11175,8 @@ struct DatabaseDlgState {
     bool hint_active = false;
     bool disk_present = false;
     std::string disk_text;   // Originalbytes für Konfliktprüfung beim Speichern
+    // B5: Scroll-/Resize-Ausschnitt wie beim F6-Fenster (event_view_win.h).
+    rune::editor::EventViewState view;
 };
 
 static DatabaseDlgState g_db;
@@ -11262,10 +11264,24 @@ bool db_load() {
 }
 
 // Ein Steuerelement an seine 96-DPI-Position setzen (Layout ist portabel).
+// B5: Die Position wird im Ausschnitt gemerkt; db_form_layout wendet sie am
+// Ende gesammelt an (ein Rutsch statt vieler einzelner SetWindowPos-Aufrufe).
 void db_place(HWND control, const DatabaseRect& rect) {
     if (!control) return;
-    SetWindowPos(control, nullptr, ui_px(rect.x), ui_px(rect.y), ui_px(rect.w), ui_px(rect.h),
-                 SWP_NOZORDER | SWP_NOACTIVATE);
+    for (EventViewControl& eintrag : g_db.view.controls) {
+        if (eintrag.window != control) continue;
+        eintrag.x = rect.x;
+        eintrag.y = rect.y;
+        eintrag.width = rect.w;
+        eintrag.height = rect.h;
+        return;
+    }
+}
+
+// Alle Kinder an ihre gemerkte Position bringen und die Scrollleisten stellen.
+void db_layout_apply() {
+    if (!g_db.win) return;
+    event_view_update(g_db.view, g_db.win, true);
 }
 
 void db_show(HWND control, bool visible) {
@@ -11331,6 +11347,7 @@ void db_form_layout() {
     EnableWindow(g_db.list, object_area ? FALSE : TRUE);
     EnableWindow(GetDlgItem(g_db.win, IDDB_NEW), object_area ? FALSE : TRUE);
     EnableWindow(GetDlgItem(g_db.win, IDDB_DEL), object_area ? FALSE : TRUE);
+    db_layout_apply();   // B5: neue Positionen setzen und Scrollleisten stellen
 }
 
 // Kopfzeile: Registername, Anzahl Einträge, Speicherstand.
@@ -11585,12 +11602,9 @@ bool database_request_close() {
 
 HWND db_control(const wchar_t* cls, const wchar_t* text, DWORD style,
                 int x, int y, int w, int h, int id) {
-    HWND c = CreateWindowExW(0, cls, text, WS_CHILD | WS_VISIBLE | style,
-                             ui_px(x), ui_px(y), ui_px(w), ui_px(h), g_db.win,
-                             reinterpret_cast<HMENU>(static_cast<INT_PTR>(id)),
-                             GetModuleHandleW(nullptr), nullptr);
-    SendMessageW(c, WM_SETFONT, reinterpret_cast<WPARAM>(ui_dialog_font()), TRUE);
-    return c;
+    // B5: event_view_add legt das Kind an UND merkt seine 96-DPI-Position,
+    // damit Scrollen, Rand-Resize und DPI-Wechsel alle Kinder mitnehmen.
+    return event_view_add(g_db.view, g_db.win, cls, text, style, x, y, w, h, id);
 }
 
 LRESULT CALLBACK database_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
@@ -11612,6 +11626,9 @@ LRESULT CALLBACK database_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
             return 0;
         }
     }
+    // B5: Scrollleisten, Mausrad (Shift = waagerecht), Rand-Resize, DPI-Wechsel
+    // und Mindestgröße macht dasselbe Framework wie beim F6-Fenster.
+    if (event_view_message(g_db.view, h, msg, wp, lp)) return 0;
     switch (msg) {
         case WM_NOTIFY: {
             const NMHDR* nm = reinterpret_cast<const NMHDR*>(lp);
@@ -11704,8 +11721,14 @@ LRESULT CALLBACK database_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
                 g_db.hint_active = false;
                 g_db.disk_present = false;
                 g_db.disk_text.clear();
+                g_db.view.ready = false;
+                g_db.view.controls.clear();
             }
             return 0;
+        case WM_NCDESTROY:
+            // Erst jetzt nutzt kein Kind die eigene Schrift mehr (wie F6).
+            event_view_dispose(g_db.view);
+            break;
     }
     return DefWindowProcW(h, msg, wp, lp);
 }
@@ -11738,16 +11761,30 @@ void open_database_dialog() {
         work = { mi.rcWork.left, mi.rcWork.top, mi.rcWork.right, mi.rcWork.bottom };
     else
         work = owner;
+    // B5: Rand-Resize und Fenster-Scrollleisten. Die Leisten kosten Platz,
+    // den AdjustWindowRectEx nicht mitrechnet - sonst fehlen unten rechts
+    // genau die Knöpfe, die man erreichen will.
+    const DWORD db_style = WS_POPUP | WS_CAPTION | WS_SYSMENU | WS_THICKFRAME |
+                           WS_MAXIMIZEBOX | WS_VSCROLL | WS_HSCROLL;
+    const unsigned dpi = ui_dpi();
+    const int scroll_w = GetSystemMetricsForDpi(SM_CXVSCROLL, dpi);
+    const int scroll_h = GetSystemMetricsForDpi(SM_CYHSCROLL, dpi);
     const EventLayoutRect fit = event_layout_center(work, owner,
-        ui_px(DATABASE_WINDOW_WIDTH), ui_px(DATABASE_WINDOW_HEIGHT));
+        ui_px(DATABASE_WINDOW_WIDTH) + scroll_w, ui_px(DATABASE_WINDOW_HEIGHT) + scroll_h);
 
     g_db.win = CreateWindowExW(WS_EX_DLGMODALFRAME, L"RuneEditorDbDlg",
                                L"Datenbank - Rune3D (13 Register wie RPG Maker XP)",
-                               WS_POPUP | WS_CAPTION | WS_SYSMENU,
+                               db_style,
                                fit.left, fit.top, fit.right - fit.left, fit.bottom - fit.top,
                                g.main, nullptr, GetModuleHandleW(nullptr), nullptr);
 
     if (!g_db.win) return;
+    // Der Ausschnitt kennt die feste Inhaltsfläche (96-DPI) und trägt alle
+    // Kinder; damit funktionieren Scrollen, Rad, Resize und DPI-Wechsel.
+    event_view_init(g_db.view, dpi, ui_dialog_font());
+    g_db.view.content_width = DATABASE_CLIENT_WIDTH;
+    g_db.view.content_height = DATABASE_CLIENT_HEIGHT;
+    g_db.view.ready = true;
     if (!db_load()) { DestroyWindow(g_db.win); return; }
 
     const DatabaseLayout layout = database_layout(DB_MAX_ROWS, false);
@@ -12738,6 +12775,12 @@ int main(int argc, char** argv) {
                 event_view_reveal_new_focus(g_ev.view, g_ev.win);
                 continue;
             }
+            // B5/B9: Auch F9 bekommt Tabulator-Navigation und führt den Fokus
+            // im Scrollausschnitt nach - sonst liegt das nächste Feld im Verborgenen.
+            if (g_db.win && !g.data_prompt_active && IsDialogMessageW(g_db.win, &msg)) {
+                event_view_reveal_new_focus(g_db.view, g_db.win);
+                continue;
+            }
             if (g_sc.win && (msg.hwnd == g_sc.win || IsChild(g_sc.win, msg.hwnd))) {
                 if (!g.data_prompt_active && msg.message == WM_KEYDOWN && msg.wParam == 'S' &&
                     (GetKeyState(VK_CONTROL) & 0x8000)) {
@@ -12769,6 +12812,7 @@ int main(int argc, char** argv) {
                 main_panel_reveal(g.inspector, GetFocus());
             }
             if (event_editor_open()) event_view_reveal_new_focus(g_ev.view, g_ev.win);
+            if (database_editor_open()) event_view_reveal_new_focus(g_db.view, g_db.win);
         }
         if (!running) break;
 

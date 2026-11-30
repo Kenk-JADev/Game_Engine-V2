@@ -28,6 +28,10 @@ struct EventViewState {
     HFONT fallback_font = nullptr;        // gehört weiterhin dem Editor
     HWND last_focus = nullptr;
     bool ready = false, busy = false;
+    // B5: Inhaltsgröße in 96-DPI-Einheiten. F6 nutzt die Standardmaße, andere
+    // Dialoge (F9 Datenbank) tragen ihre eigene Fläche ein.
+    int content_width = EVENT_LAYOUT_WIDTH;
+    int content_height = EVENT_LAYOUT_HEIGHT;
     std::vector<EventViewControl> controls;
 };
 
@@ -125,11 +129,11 @@ inline void event_view_size(HWND window, int& width, int& height) {
 }
 
 inline int event_view_content_width(const EventViewState& view) {
-    return event_layout_scale(EVENT_LAYOUT_WIDTH, view.dpi);
+    return event_layout_scale(view.content_width, view.dpi);
 }
 
 inline int event_view_content_height(const EventViewState& view) {
-    return event_layout_scale(EVENT_LAYOUT_HEIGHT, view.dpi);
+    return event_layout_scale(view.content_height, view.dpi);
 }
 
 inline void event_view_place(EventViewState& view, HWND window, bool resize) {
