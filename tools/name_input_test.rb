@@ -168,8 +168,10 @@ check('Abbruch lässt den alten Namen stehen') do
 end
 check('Abbruch gesperrt: Fenster bleibt offen und meldet') do
   NameInput.start('arik', cancel: false)
-  NameInput.abbruch == false && NameInput.active? && NameInput.meldung.include?('gesperrt')
+  ergebnis = NameInput.abbruch == false && NameInput.active? &&
+             NameInput.meldung.include?('gesperrt')
   NameInput.close
+  ergebnis
 end
 
 puts '== Spielstand =='

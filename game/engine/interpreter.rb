@@ -455,12 +455,32 @@ class Interpreter
       when 'party_member'   # Etappe 20d (XP 129): {"cmd":"party_member","name":"arik","mode":"add"}
         mitglied(cmd)
       when 'name_input'   # Etappe 20e (XP 303): Held umbenennen
-        @name_wait = NameInput.start(cmd['actor'] || cmd['name'],
-                                     max: cmd['max'] || NameInput::STANDARD_MAX,
-                                     cancel: cmd['cancel'] != false)
+        max = cmd['max'] || NameInput::STANDARD_MAX
+        abbruch = cmd['cancel'] != false
+        # A5: Steht Scene_Name, gehört ihr der Frame (Zeichenraster mit
+        # Umlauten). Sie öffnet/schließt NameInput selbst, das Warten bleibt.
+        if defined?(Scene_Name)
+          szene = Scene_Name.new(cmd['actor'] || cmd['name'],
+                                 max: max, cancel: abbruch)
+          @name_wait = NameInput.active?
+          # Unbekannter Held: keine Szene setzen, sonst steht ein leeres
+          # Fenster über der Welt und niemand kann es schließen.
+          @name_wait ? ($scene = szene) : szene.welt_fortsetzen
+        else
+          @name_wait = NameInput.start(cmd['actor'] || cmd['name'],
+                                       max: max, cancel: abbruch)
+        end
         return if @name_wait
       when 'shop'   # Etappe 20e (XP 302): Laden öffnen, blockiert bis Shop.close
-        @shop_wait = Shop.start(cmd['goods'])
+        # A5: Scene_Shop statt Fenster, wenn die Szene geladen ist.
+        if defined?(Scene_Shop)
+          szene = Scene_Shop.new(cmd['goods'])
+          @shop_wait = Shop.active?
+          # Leere/ungültige Warenliste: Laden bleibt zu, Welt läuft weiter.
+          @shop_wait ? ($scene = szene) : szene.welt_fortsetzen
+        else
+          @shop_wait = Shop.start(cmd['goods'])
+        end
         return if @shop_wait
       when 'heal'   # {"cmd":"heal"} = voll, {"cmd":"heal","amount":30}
         Party.heal_all(cmd.key?('amount') ? cmd['amount'].to_i : 0)

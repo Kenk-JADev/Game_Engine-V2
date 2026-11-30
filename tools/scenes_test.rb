@@ -37,6 +37,13 @@ module Rune
   module Gfx
     def self.box(*_a); end
   end
+  module App
+    @quit = false
+    class << self
+      attr_accessor :quit
+    end
+    def self.quit = (@quit = true)
+  end
 end
 
 module UI
@@ -55,7 +62,14 @@ module UI
 end
 
 module Game
+  @gestartet = false
+  @titel = false
+  class << self
+    attr_accessor :gestartet, :titel
+  end
   def self.gy(*_a) = 0.0
+  def self.start_game = (@gestartet = true)
+  def self.enter_title! = (@titel = true)
 end
 module Issues
   def self.report(*_a); end
@@ -76,8 +90,8 @@ module Database
         'skills' => %w[heilung] }
     ],
     'items' => [
-      { 'id' => 'heal', 'name' => 'Heiltrank', 'kind' => 'heal', 'power' => 40, 'start' => 3 },
-      { 'id' => 'mana', 'name' => 'Manatrank', 'kind' => 'mana', 'power' => 15, 'start' => 1 },
+      { 'id' => 'heal', 'name' => 'Heiltrank', 'kind' => 'heal', 'power' => 40, 'price' => 25, 'start' => 3 },
+      { 'id' => 'mana', 'name' => 'Manatrank', 'kind' => 'mana', 'power' => 15, 'price' => 30, 'start' => 1 },
       { 'id' => 'quest', 'name' => 'Brief', 'kind' => 'quest', 'start' => 1 }
     ],
     'weapons' => [
@@ -126,6 +140,13 @@ require 'scene_skill'
 require 'scene_status'
 require 'scene_equip'
 require 'scene_menu'
+require 'state'
+require 'shop'
+require 'name_input'
+require 'scene_shop'
+require 'scene_name'
+require 'scene_end'
+require 'scene_debug'
 
 $scene = nil
 $fail = 0
@@ -145,6 +166,13 @@ def reset
   UI.texte.clear
   $scene = nil
   Scene_Menu.menu_index = 0
+  GameState.reset!({ 'switches' => { 'tor' => false, 'licht' => true },
+                     'variables' => { 'punkte' => 5, 'zeit' => 0 } })
+  Shop.close if defined?(Shop) && Shop.active?
+  NameInput.close if defined?(NameInput) && NameInput.active?
+  Rune::App.quit = false
+  Game.gestartet = false
+  Game.titel = false
 end
 
 def druck(szene, *tasten)
@@ -435,6 +463,271 @@ check('draw zeigt Gold und Party') do
   reset
   Scene_Menu.new.draw
   UI.texte.any? { |t| t.include?('Gold') } && UI.texte.any? { |t| t.include?('Anna') }
+end
+
+puts '== Scene_Shop =='
+WAREN = [{ 'item' => 'heal', 'price' => 50 }, { 'item' => 'mana', 'price' => 30 }].freeze
+check('Laden öffnet mit gültigen Waren') do
+  reset
+  s = Scene_Shop.new(WAREN)
+  s.offen? && s.modus == :kaufen && s.listen_texte.size == 2
+end
+check('Listentext nennt Preis und Gold') do
+  reset
+  s = Scene_Shop.new(WAREN)
+  s.listen_texte.first.include?('50') && s.listen_texte.first.include?('Heiltrank')
+end
+check('Kaufen zieht Gold ab und legt ins Inventar') do
+  reset
+  gold0 = Party.gold
+  menge0 = Party.item_count('heal')
+  s = Scene_Shop.new(WAREN)
+  druck(s, :enter)
+  Party.gold == gold0 - 50 && Party.item_count('heal') == menge0 + 1
+end
+check('zu wenig Gold lehnt ab') do
+  reset
+  Party.add_gold(-Party.gold)
+  s = Scene_Shop.new(WAREN)
+  druck(s, :enter)
+  s.meldung.to_s.include?('Gold') && Party.item_count('heal') == 3
+end
+check('Links/Rechts wechselt auf Verkaufen') do
+  reset
+  s = Scene_Shop.new(WAREN)
+  druck(s, :right)
+  s.modus == :verkaufen
+end
+check('Verkaufen bringt Gold und nimmt das Item') do
+  reset
+  s = Scene_Shop.new(WAREN)
+  druck(s, :right)
+  gold0 = Party.gold
+  menge0 = Party.item_count('heal')
+  druck(s, :enter)
+  Party.gold > gold0 && Party.item_count('heal') == menge0 - 1
+end
+check('Esc geht von Verkaufen zurück zu Kaufen') do
+  reset
+  s = Scene_Shop.new(WAREN)
+  druck(s, :right)
+  druck(s, :escape)
+  s.modus == :kaufen
+end
+check('Esc im Kaufreiter schließt den Laden') do
+  reset
+  s = Scene_Shop.new(WAREN)
+  $scene = s
+  druck(s, :escape)
+  !$scene.equal?(s) && !Shop.active?
+end
+check('leere Warenliste öffnet keinen Laden') do
+  reset
+  !Scene_Shop.new([]).offen?
+end
+check('ungültige Ware öffnet keinen Laden') do
+  reset
+  !Scene_Shop.new([{ 'item' => 'gibtsnicht', 'price' => 5 }]).offen?
+end
+
+puts '== Scene_Name (Umlaute über Zeichenraster) =='
+check('Raster enthält Umlaute') do
+  reset
+  Scene_Name::RASTER.join.include?('Ä') && Scene_Name::RASTER.join.include?('ß')
+end
+check('NameInput läuft im Unicode-Modus') do
+  reset
+  Scene_Name.new('a')
+  NameInput.unicode?
+end
+check('Umlaut wird angenommen') do
+  reset
+  s = Scene_Name.new('a')
+  NameInput.leeren
+  s.einfuegen('Ä') && s.einfuegen('ö') && NameInput.text == 'Äö'
+end
+check('ASCII-Modus lehnt Umlaute weiter ab (Standard)') do
+  reset
+  NameInput.start('a')
+  NameInput.leeren
+  NameInput.buchstabe('ü') == false
+end
+check('Enter hängt das gewählte Zeichen an') do
+  reset
+  s = Scene_Name.new('a')
+  NameInput.leeren
+  druck(s, :enter)          # Raster[0][0] = 'A'
+  NameInput.text == 'A'
+end
+check('Cursor bewegt sich im Raster') do
+  reset
+  s = Scene_Name.new('a')
+  druck(s, :right)
+  rechts = s.spalte == 1
+  druck(s, :down)
+  rechts && s.zeile == 1 && s.spalte == 1
+end
+check('Löschen nimmt ein Zeichen zurück') do
+  reset
+  s = Scene_Name.new('a')
+  NameInput.leeren
+  s.einfuegen('X')
+  druck(s, :backspace)
+  NameInput.text.empty?
+end
+check('Fertig schreibt den Namen') do
+  reset
+  s = Scene_Name.new('a')
+  NameInput.leeren
+  s.einfuegen('Ä')
+  s.einfuegen('r')
+  s.uebernehmen
+  Party.find('a').name == 'Är' && s.fertig?
+end
+check('leerer Name wird abgelehnt') do
+  reset
+  s = Scene_Name.new('a')
+  NameInput.leeren
+  s.uebernehmen
+  !s.fertig? && !s.meldung.empty?
+end
+check('Abbruch lässt den alten Namen stehen') do
+  reset
+  alt = Party.find('a').name
+  s = Scene_Name.new('a')
+  NameInput.leeren
+  s.einfuegen('Z')
+  s.abbrechen
+  Party.find('a').name == alt && s.abgebrochen?
+end
+check('unbekannter Held öffnet kein Fenster') do
+  reset
+  !Scene_Name.new('gibtsnicht').offen?
+end
+check('Längengrenze wird eingehalten') do
+  reset
+  s = Scene_Name.new('a', max: 2)
+  NameInput.leeren
+  s.einfuegen('A') && s.einfuegen('B') && s.einfuegen('C') == false
+end
+
+puts '== Scene_End =='
+check('drei Wege wie am Titel') do
+  reset
+  Scene_End.new.listen_texte == ['Neues Spiel', 'Fortsetzen', 'Beenden']
+end
+check('Neues Spiel startet das Spiel') do
+  reset
+  s = Scene_End.new
+  s.instance_variable_set(:@start, Time.now.to_f - 1)
+  druck(s, :enter)
+  Game.gestartet
+end
+check('Beenden ruft App.quit') do
+  reset
+  s = Scene_End.new
+  s.instance_variable_set(:@start, Time.now.to_f - 1)
+  druck(s, :down)
+  druck(s, :down)
+  druck(s, :enter)
+  Rune::App.quit
+end
+check('Fortsetzen geht zum Titel') do
+  reset
+  s = Scene_End.new
+  s.instance_variable_set(:@start, Time.now.to_f - 1)
+  druck(s, :down)
+  druck(s, :enter)
+  Game.titel
+end
+check('kurze Wartezeit blockiert Eingaben') do
+  reset
+  s = Scene_End.new
+  druck(s, :enter)
+  !Game.gestartet
+end
+check('Abspanntext wird gezeichnet') do
+  reset
+  Scene_End.new(text: "Danke fuers Spielen\nEnde").draw
+  UI.texte.any? { |t| t.include?('Danke') }
+end
+
+puts '== Scene_Debug =='
+check('Register werden angeboten') do
+  reset
+  Scene_Debug.new.listen_texte.size == 5
+end
+check('Schalter lassen sich umlegen') do
+  reset
+  s = Scene_Debug.new
+  druck(s, :enter)          # Register Schalter
+  namen = s.schalter_namen
+  idx = namen.index('tor')
+  idx.times { druck(s, :down) }
+  druck(s, :enter)
+  GameState.switch('tor')
+end
+check('Variablen lassen sich verändern') do
+  reset
+  s = Scene_Debug.new
+  druck(s, :down)           # Register Variablen
+  druck(s, :enter)
+  idx = s.variablen_namen.index('punkte')
+  idx.times { druck(s, :down) }
+  druck(s, :right)
+  GameState.variable('punkte') == 15
+end
+check('Links senkt die Variable') do
+  reset
+  s = Scene_Debug.new
+  druck(s, :down)
+  druck(s, :enter)
+  idx = s.variablen_namen.index('punkte')
+  idx.times { druck(s, :down) }
+  druck(s, :left)
+  GameState.variable('punkte') == -5
+end
+check('Items lassen sich hinzufügen und wegnehmen') do
+  reset
+  s = Scene_Debug.new
+  druck(s, :down)
+  druck(s, :down)           # Register Items
+  druck(s, :enter)
+  menge0 = Party.item_count('heal')
+  druck(s, :enter)
+  hinzu = Party.item_count('heal') == menge0 + 1
+  druck(s, :left)
+  hinzu && Party.item_count('heal') == menge0
+end
+check('Gold lässt sich ändern') do
+  reset
+  s = Scene_Debug.new
+  3.times { druck(s, :down) }   # Register Gold
+  druck(s, :enter)
+  gold0 = Party.gold
+  druck(s, :right)
+  Party.gold == gold0 + 10
+end
+check('Party-Register heilt alle') do
+  reset
+  Party.find('a').hp = 10
+  s = Scene_Debug.new
+  4.times { druck(s, :down) }
+  druck(s, :enter)
+  druck(s, :enter)
+  Party.find('a').hp == Party.find('a').max_hp
+end
+check('Esc steigt zum Register zurück') do
+  reset
+  s = Scene_Debug.new
+  druck(s, :enter)
+  druck(s, :escape)
+  s.ebene == :register
+end
+check('Scene_Menu bietet Debug und Beenden') do
+  reset
+  etiketten = Scene_Menu.befehle.map { |b| b['label'] }
+  etiketten.include?('Debug') && etiketten.include?('Beenden')
 end
 
 puts($fail.zero? ? 'SCENES-TEST OK (0 Fehler)' : "SCENES-TEST FEHLGESCHLAGEN (#{$fail} Fehler)")

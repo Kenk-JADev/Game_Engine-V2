@@ -72,6 +72,10 @@ module Backend
     'scene_status'      => :uebergang, # A5: Scene_Status -> XP 056-058
     'scene_equip'       => :uebergang, # A5: Scene_Equip -> XP 052-055
     'scene_menu'        => :uebergang, # A5: Scene_Menu -> XP 040-044
+    'scene_shop'        => :uebergang, # A5: Scene_Shop -> XP 063-066
+    'scene_name'        => :uebergang, # A5: Scene_Name -> XP 059-062
+    'scene_end'         => :uebergang, # A5: Scene_End -> XP 088
+    'scene_debug'       => :uebergang, # A5: Scene_Debug - Rune3D-Entwicklungshilfe
     'common_events'     => :uebergang, # gemeinsame Events -> XP Game_CommonEvent (021)
     'effects'           => :uebergang, # Effekt-Befehle -> XP-Interpreter
     'event'             => :uebergang, # Event -> XP Game_Event (017)

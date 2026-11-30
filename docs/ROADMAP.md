@@ -183,19 +183,20 @@ Tilemap→3D-Terrain (A10).
 
 ## A5. Szenen & Menü — Priorität: Hoch
 
-XP hat 16 Szenen; Rune3D hat Title/File/Map/Gameover und ein Esc-Menü. Damit
-eigene Skripte und ein vollständiges Spielgefühl entstehen, fehlen:
+XP hat 16 Szenen. Rune3D hat Title/File/Map/Gameover und seit diesem Schritt
+auch Item/Skill/Equip/Status/Menu/Shop/Name/End/Debug als eigene Klassen.
+Offen bleibt der vollständige Kampf (`Scene_Battle`, siehe A6):
 
-| Szene | Stand heute | Ausbau |
-|---|---|---|
+| Szene | Stand heute | Lücke | Ausbau |
+|---|---|---|---|
 | `Scene_Item` | ✅ eigenständige Szene | — | `Scene_Item < Scene_Selectable`: Gegenstandsliste → Zielwahl, Wirkung über `Party.use_item`; Esc steigt eine Ebene zurück |
 | `Scene_Skill` | ✅ Fertigkeiten im Menü nutzbar | — | Held → Fertigkeit → Ziel; XP-`occasion` (0 nie/1 immer/2 Menü/3 Kampf) entscheidet, Heilung/Buff wirken über Party |
 | `Scene_Equip` | ✅ Ausrüstung anlegen/wechseln | — | Held → Slot → Stück über `Party.change_equipment`; dasselbe Stück noch einmal wählen legt ab |
 | `Scene_Status` | ✅ Detailwerte + EXP-Balken | Gesichter als Bilddateien (face_key wird gezeichnet, wenn vorhanden) | ATK/DEF/SPI/AGI mit Ausrüstung, Treffer/Ausweichen aus `Combat`, EXP-Balken, Zustände, Links/Rechts blättert |
-| `Scene_Shop` | ⚠️ als `UI.shop`-Fenster | eigene Szene, per Skript erweiterbar |
-| `Scene_Name` | ⚠️ als `UI.name_input` | eigene Szene; Umlaute/Unicode in der Namenseingabe |
-| `Scene_End` | ❌ | Beenden-Dialog (New Game/Continue/Shutdown wie Titel) |
-| `Scene_Debug` | ❌ | Debug-Szene (Schalter/Variablen/Items testen) — großer DX-Gewinn |
+| `Scene_Shop` | ✅ eigenständige Szene | — | Reiter Kaufen/Verkaufen über `Shop` (Preise/Gold/Bestand bleiben dort); Event-Befehl `shop` öffnet die Szene, `UI.shop` bleibt Fallback |
+| `Scene_Name` | ✅ Zeichenraster mit Umlauten | — | XP-Zeichenraster (Ä/Ö/Ü/ß, Akzente, Ziffern) plus Löschen/Fertig/Abbruch; `NameInput` bekommt `unicode:` als Opt-in, der ASCII-Standard bleibt unverändert |
+| `Scene_End` | ✅ Beenden-Dialog | — | Neues Spiel/Fortsetzen/Beenden wie am Titel, kurze Eingabesperre gegen Durchschlagen, Esc geht zum Titel |
+| `Scene_Debug` | ✅ Schalter/Variablen/Items/Gold/Party | — | Register → Werte direkt verändern, alles über `GameState`/`Party`; im Schnellmenü nur im Debugmodus (F2) |
 | `Scene_Battle` | ⚠️ Grundgerüst | siehe A6 |
 | Menü-Gedächtnis | ✅ `@@menu_index` | — | `Scene_Menu.menu_index` merkt den Cursor; Schnellmenü (Esc) und `Scene_Menu` teilen sich den Speicher |
 
@@ -213,6 +214,19 @@ Esc die Szene erreicht) und zeichnet sie über das eingefrorene Bild. Das
 Schnellmenü behält seine Unterfenster und bekommt den Punkt **Ausrüstung**,
 der `Scene_Equip` öffnet; `@@menu_index` wird mit `Scene_Menu` geteilt.
 Tests: `tools/scenes_test.rb`.
+
+**A5-Teilschritt (Laden, Name, Ende, Debug):** `Scene_Shop` und `Scene_Name`
+ersetzen die modalen Fenster, sobald sie geladen sind — `Game.shop_modal?`
+und `Game.name_modal?` sorgen dafür, dass Fenster und Szene nie dieselben
+Tasten sehen. Der Interpreter öffnet bei `shop`/`name_input` die Szene und
+blockiert weiter wie bisher (`Shop.active?`/`NameInput.active?`), damit
+Event-Programme unverändert weiterlaufen. `Scene_Name` wählt Zeichen aus
+einer Tabelle wie XP; dafür kann `NameInput` auf Wunsch Unicode
+(`[[:alpha:][:digit:] ]`) statt ASCII prüfen. `Scene_End` bietet dieselben
+drei Wege wie der Titel, `Scene_Debug` verändert Schalter, Variablen, Items,
+Gold und Party über die echten Module — kein zweiter Wahrheitszustand.
+Tests: `tools/scenes_test.rb` (Szenen) und `tools/menu_test.rb`
+(Gate, Vorrang vor den Fenstern, Event-Befehle).
 
 ## A6. Kampf — Priorität: Hoch
 
@@ -384,8 +398,9 @@ nach ihrer Rolle markiert (Zielarchitektur A0): `Backend::ROLLEN` klassifiziert
 jedes Modul als `:backend` (3D-/RGSS-Anbindung bzw. Zustands-/Datendienst, den
 die XP-Scripts nutzen — bleibt dauerhaft, perspektivisch C++-Bindung) oder
 `:uebergang` (Spiellogik, die das gleichnamige XP-Defaultscript trägt — bleibt
-als Boot-/Engine-Fallback und wird mit A5/A6 abgelöst). Stand: **35 Backend- /
-16 Übergangsgerüst-Module**. Tote Doppellogik wurde entfernt: `launcher.rb`
+als Boot-/Engine-Fallback und wird mit A5/A6 abgelöst). Stand: **37 Backend- /
+26 Übergangsgerüst-Module** (63 klassifizierte Module, `backend.rb` selbst
+zählt nicht mit). Tote Doppellogik wurde entfernt: `launcher.rb`
 (290 Zeilen, alter Projekt-Launcher, seit AB durch `Scene_Title` ersetzt, nirgends
 require't) ist gelöscht — die Repo-Hygiene meldet dadurch keine ungenutzten
 Module mehr. Die RGSS-Schicht (`rgss.rb`) ist als Backend markiert: die live an

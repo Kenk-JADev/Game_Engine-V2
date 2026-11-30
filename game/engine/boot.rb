@@ -82,6 +82,10 @@ require 'scene_skill'   # A5: Scene_Skill - Fertigkeiten im Menü (Heilung)
 require 'scene_status'  # A5: Scene_Status - Detailwerte/EXP-Balken/Gesicht
 require 'scene_equip'   # A5: Scene_Equip - Ausrüstung anlegen/wechseln
 require 'scene_menu'    # A5: Scene_Menu - Hauptmenü mit @@menu_index
+require 'scene_shop'    # A5: Scene_Shop - Laden als Szene (Rechenarbeit in shop.rb)
+require 'scene_name'    # A5: Scene_Name - Zeichenraster mit Umlauten
+require 'scene_end'     # A5: Scene_End - Abspann/Ende-Dialog
+require 'scene_debug'   # A5: Scene_Debug - Schalter/Variablen/Items testen
 
 Rune::Log.info("Bootstrap fertig, lade game/main.rb")
 load File.join(Rune::ROOT, 'game', 'main.rb')

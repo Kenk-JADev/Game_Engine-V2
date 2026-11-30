@@ -450,6 +450,114 @@ druecke(:escape, nil, :escape)
 check('Menü geschlossen') { !menu_offen? }
 check('Simulation läuft wieder') { !Rune::Simulation.paused }
 
+puts '== A5: Szenen-Gate und modaler Vorrang =='
+require 'scene_selectable'
+require 'scene_item'
+require 'scene_skill'
+require 'scene_status'
+require 'scene_equip'
+require 'scene_menu'
+require 'scene_shop'
+require 'scene_name'
+require 'scene_end'
+require 'scene_debug'
+
+# Die echte Graphics.scene_update ruft $scene.main (ein Frame). Die Attrappe
+# braucht dafür denselben Callback, sonst bekäme die Szene keine Eingaben.
+Graphics.callback = -> { $scene&.main }
+
+# Diese Prüfungen fahren den Root-Fiber-Weg: Game.update ruft
+# Graphics.scene_update -> $scene.main. Der Main-Fiber-Weg (089 - Main) ist
+# in scripts_test abgedeckt; hier zählt das Gate in main.rb.
+def szene_frame(dt = 0.016)
+  Scripts.stop_main if Scripts.respond_to?(:stop_main) && Scripts.main_active?
+  Rune::Input.capture = false if Rune::Input.pressed?(:escape)
+  Game.update(dt)
+ensure
+  Rune::Input.end_frame
+end
+
+def szene_druecke(*keys)
+  keys.each do |key|
+    Rune::Input.keys = key ? [key] : []
+    szene_frame
+    next unless key
+
+    Rune::Input.keys = []
+    szene_frame
+  end
+end
+
+check('Menü-Szene hält die Welt an, ohne das Schnellmenü zu öffnen') do
+  prepare
+  $scene = Scene_Menu.new
+  szene_frame
+  Game.menu_szene? && Rune::Simulation.paused && !menu_offen?
+end
+check('Esc in der Szene öffnet nicht das Schnellmenü') do
+  szene_druecke(:escape)
+  !menu_offen? && !$scene.is_a?(Scene_Menu)
+end
+check('Ausrüstung ist im Schnellmenü erreichbar') do
+  Game.menu_items.any? { |e| e['act'] == [:equip] }
+end
+check('Laden-Fenster bleibt der Fallback ohne Szene') do
+  prepare
+  Shop.start([{ 'item' => 'heiltrank', 'price' => 20 }])
+  $scene = nil
+  Game.shop_modal?
+end
+check('Scene_Shop bekommt den Vorrang vor dem Fenster') do
+  $scene = Scene_Shop.new([{ 'item' => 'heiltrank', 'price' => 20 }])
+  !Game.shop_modal? && Game.menu_szene?
+end
+check('Esc schließt die Laden-Szene und gibt die Welt frei') do
+  $scene = Scene_Shop.new([{ 'item' => 'heiltrank', 'price' => 20 }])
+  szene_druecke(:escape)
+  !Shop.active? && !$scene.is_a?(Scene_Shop)
+end
+check('Namenseingabe-Fenster bleibt der Fallback ohne Szene') do
+  prepare
+  NameInput.start(Party.actors.first.id)
+  $scene = nil
+  Game.name_modal?
+end
+check('Scene_Name bekommt den Vorrang vor dem Fenster') do
+  $scene = Scene_Name.new(Party.actors.first.id)
+  !Game.name_modal? && NameInput.unicode?
+end
+check('Event-Befehl shop öffnet Scene_Shop und blockiert') do
+  prepare
+  interp = Interpreter.new
+  interp.start([{ 'cmd' => 'shop', 'goods' => [{ 'item' => 'heiltrank', 'price' => 20 }] }])
+  interp.update(0.016)
+  ok = $scene.is_a?(Scene_Shop) && interp.running?
+  Shop.close
+  $scene = nil
+  ok
+end
+check('Laden ohne gültige Ware lässt die Welt laufen') do
+  prepare
+  interp = Interpreter.new
+  interp.start([{ 'cmd' => 'shop', 'goods' => [] }])
+  interp.update(0.016)
+  ok = !Shop.active? && !$scene.is_a?(Scene_Shop) && !interp.running?
+  $scene = nil
+  ok
+end
+check('Event-Befehl name_input öffnet Scene_Name und blockiert') do
+  prepare
+  interp = Interpreter.new
+  interp.start([{ 'cmd' => 'name_input', 'actor' => Party.actors.first.id, 'max' => 8 }])
+  interp.update(0.016)
+  ok = $scene.is_a?(Scene_Name) && interp.running?
+  NameInput.close
+  $scene = nil
+  ok
+end
+Graphics.callback = nil
+prepare
+
 puts
 if $fail.zero?
   puts 'MENÜ-TEST OK (0 Fehler)'

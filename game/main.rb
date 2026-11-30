@@ -611,6 +611,21 @@ end
     defined?(Scene_Selectable) && $scene.is_a?(Scene_Selectable)
   end
 
+  # A5: Die alten modalen Fenster (UI.shop/UI.name_input) bleiben der Fallback.
+  # Steht die zugehörige Szene, gehört ihr der Frame - sonst würden beide
+  # dieselben Tasten sehen und der Laden doppelt gezeichnet.
+  def self.shop_modal?
+    return false unless defined?(Shop) && Shop.active?
+
+    !(defined?(Scene_Shop) && $scene.is_a?(Scene_Shop))
+  end
+
+  def self.name_modal?
+    return false unless defined?(NameInput) && NameInput.active?
+
+    !(defined?(Scene_Name) && $scene.is_a?(Scene_Name))
+  end
+
   def self.menu_items
     items = [{ 'label' => 'Gegenstand', 'act' => [:item] },
              { 'label' => 'Fertigkeit', 'act' => [:skill] },
@@ -639,6 +654,9 @@ end
     end
     items << { 'label' => 'Zurück zum Spiel', 'act' => [:resume] }
     items << { 'label' => 'Zum Titelbildschirm', 'act' => [:title] }
+    # A5: Debug-Szene nur im Debugmodus, Ende-Dialog immer.
+    items << { 'label' => 'Debug', 'act' => [:debug] } if @debug && defined?(Scene_Debug)
+    items << { 'label' => 'Beenden', 'act' => [:end] } if defined?(Scene_End)
     items
   end
 
@@ -883,6 +901,12 @@ end
       # A5: eigenständige Szene statt Unterfenster - Skripte dürfen sie ersetzen.
       close_menu
       $scene = Scene_Equip.new if defined?(Scene_Equip)
+    when :debug
+      close_menu
+      $scene = Scene_Debug.new if defined?(Scene_Debug)
+    when :end
+      close_menu
+      $scene = Scene_End.new if defined?(Scene_End)
     when :resume then close_menu
     when :save
       if save_game(it['act'][1])
@@ -1265,7 +1289,7 @@ end
     # Interpreter stehen, bis das Fenster schließt (Esc geht erst zurück zu den
     # Waren, dann aus dem Laden). Vor der Esc-Menüprüfung, damit Esc den Laden
     # schließt statt das Menü zu öffnen.
-    if defined?(Shop) && Shop.active?
+    if shop_modal?
       Rune::Simulation.paused = true
       Shop.close if UI.shop(Shop)
       Rune::Simulation.paused = false
@@ -1273,7 +1297,7 @@ end
     end
 
     # Etappe 20e (XP 303): Namenseingabe ist modal wie der Laden.
-    if defined?(NameInput) && NameInput.active?
+    if name_modal?
       Rune::Simulation.paused = true
       NameInput.close if UI.name_input(NameInput)
       Rune::Simulation.paused = false
@@ -1720,8 +1744,8 @@ end
     end
     UI.nummer_eingabe(@interpreter.num_input) if @interpreter.busy_number?
     # Etappe 20e: Laden-Fenster zeichnen (Eingaben macht update).
-    UI.shop(Shop, input: false) if defined?(Shop) && Shop.active?
-    UI.name_input(NameInput, input: false) if defined?(NameInput) && NameInput.active?
+    UI.shop(Shop, input: false) if shop_modal?
+    UI.name_input(NameInput, input: false) if name_modal?
     # Etappe 20f: Ton/Blitz über Welt und UI (vor der Bildschirmblende).
     ScreenFx.draw if defined?(ScreenFx)
     Battle.draw if defined?(Battle) && (Battle.active? || @interpreter.busy_battle?)
