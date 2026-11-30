@@ -695,9 +695,19 @@ genau die Knöpfe, die man erreichen will. Tests: `tools/json_test.cpp`
     Einfärben erzeugt Undo-Schritte, und ein Undo darf nie eine Farbe statt der
     eigenen Eingabe zurücknehmen. Skripte über 256 KiB bleiben ungefärbt.
     Offen: Regex-Literale, Heredocs und `%w[]` werden nicht eigens erkannt.
-  - Zeilennummern-Spalte (✅), aktuelle Zeile/Spalte, Fehlerzeile markieren.
-  - **Suchen/Ersetzen über alle Skripte**, Sprung zur Fehlerzeile aus dem
-    Backtrace-Fenster.
+  - Zeilennummern-Spalte (✅), aktuelle Zeile/Spalte (✅), Fehlerzeile markieren.
+  - **Suche über alle Skripte** (✅): Knopf „Alle Scripts“ neben „Weiter“ öffnet
+    eine Trefferliste (`script_search.h` + `script_search_win.h`). Doppelklick
+    oder „Springen“ wählt das Script und markiert die Fundstelle; Esc schließt.
+    Groß-/Kleinschreibung wird wie bei F3 ignoriert (ASCII — Umlaute werden
+    bewusst nicht gefaltet, damit F3 und die globale Suche dieselben Treffer
+    liefern). Die Byte-Position wird in die CRLF-Anzeige des Edit-Felds
+    umgesetzt, Zeile/Spalte zählen UTF-16-Einheiten wie die Cursor-Anzeige.
+    Vor dem Sprung werden offene Änderungen übernommen und die Fundstelle neu
+    bestimmt, falls der Code inzwischen verschoben wurde. Geschützte Scripts
+    werden mit durchsucht, aber nicht angesprungen. Mehr als 2000 Treffer werden
+    nur gezählt. Offen: **Ersetzen** über alle Skripte.
+  - Sprung zur Fehlerzeile aus dem Backtrace-Fenster.
   - Skript-Reihenfolge per Drag, Neu/Löschen/Kopieren/Einfügen, Autoload-Flag.
   - Optional: einfache Autovervollständigung der RGSS-API (`$game_*`, Klassen).
 

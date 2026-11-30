@@ -70,6 +70,7 @@
 #include "editor/tileset_layout.h"   // B5: Inhaltsfläche des Tileset-Dialogs (F7)
 #include "editor/script_layout.h"    // B5: Reflow-Layout des Script-Editors (F11)
 #include "editor/script_syntax.h"    // B6: RGSS-Tokenizer und Palette
+#include "editor/script_search.h"    // B6: Suche über alle Scripts
 #include "editor/map_dialog_layout.h" // B5: Inhaltsflächen F2 / Neue Karte
 #include "editor/event_rules.h"
 #include "editor/listbox_win.h"
@@ -11556,6 +11557,8 @@ void show_marker_context(HWND h, POINT screen, const MapMarker* marker, bool gro
 
 // RGSS-/Ruby-Projektscripts, Zeilennummern und sichere Dateitransaktionen.
 #include "editor/script_dialog_win.h"
+// B6: Trefferliste der globalen Suche — braucht g_sc und sc_jump_to_hit.
+#include "editor/script_search_win.h"
 
 // ============================================================================
 //  Etappe 17f: Materialbase + Import-Dialog (moduslos)
@@ -13896,6 +13899,15 @@ int main(int argc, char** argv) {
                     continue;
                 }
                 if (IsDialogMessageW(g_sc.win, &msg)) continue;
+            }
+            // B6: Trefferfenster der globalen Suche — Tabulator und Enter
+            // (Springen) sollen wie in einem Dialog wirken.
+            if (g_srch.win && (msg.hwnd == g_srch.win || IsChild(g_srch.win, msg.hwnd))) {
+                if (!g.data_prompt_active && msg.message == WM_KEYDOWN && msg.wParam == VK_ESCAPE) {
+                    DestroyWindow(g_srch.win);
+                    continue;
+                }
+                if (IsDialogMessageW(g_srch.win, &msg)) continue;
             }
             const HWND old_focus = GetFocus();
             const bool main_child = msg.hwnd == g.main || IsChild(g.main, msg.hwnd);

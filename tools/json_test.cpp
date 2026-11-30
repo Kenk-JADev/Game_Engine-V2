@@ -25,6 +25,7 @@
 #include "editor/script_layout.h"
 #include "editor/map_dialog_layout.h"
 #include "editor/script_syntax.h"
+#include "editor/script_search.h"
 #include "editor/database_layout.h"
 #include "editor/encounter_check.h"
 #include "editor/encounter_form.h"
@@ -1777,6 +1778,127 @@ void script_syntax_tests() {
     check("leere Umsetzung bleibt leer", script_tokens_utf16(u"", script_tokenize("")).empty());
 }
 
+void script_search_tests() {
+    using namespace rune::editor;
+    std::printf("== Editor: F11 Suche über alle Scripts ==\n");
+
+    // Zeile/Spalte und die Umsetzung in die CRLF-Anzeige des Edit-Felds.
+    const std::string code = "def a\n  puts 1\nend\n";
+    ScriptSearchResult r = script_search_all(JsonValue(), "");
+    check("leerer Suchbegriff sucht nicht", r.hits.empty() && r.total == 0);
+    ScriptSearchResult one;
+    script_search_code(code, "puts", 0, one);
+    check("Treffer gefunden", one.hits.size() == 1 && one.total == 1);
+    check("Byte-Offset stimmt", one.hits[0].offset == 8);
+    check("Zeile und Spalte stimmen", one.hits[0].line == 2 && one.hits[0].column == 3);
+    check("Ausschnitt ist die Trefferzeile", one.hits[0].snippet == "puts 1");
+    check("Sprungposition in der Anzeige", script_display_offset(code, 8) == 9);
+
+    // Umlaute: 2 Bytes, aber eine Einheit — Spalte und Sprung dürfen nicht driften.
+    const std::string umlaut = "# ä\nx = 42";
+    ScriptSearchResult u;
+    script_search_code(umlaut, "42", 0, u);
+    check("Umlaut verschiebt die Spalte nicht", u.hits[0].line == 2 && u.hits[0].column == 5);
+    check("Umlaut verschiebt den Sprung nicht", script_display_offset(umlaut, 9) == 9);
+    // Ein Emoji zählt zwei UTF-16-Einheiten, genau wie im Edit-Feld.
+    ScriptSearchResult e;
+    script_search_code("\U0001F600x", "x", 0, e);
+    check("Emoji zählt zwei Spalten", e.hits[0].column == 3);
+    check("Emoji zählt zwei Einheiten beim Sprung", script_display_offset("\U0001F600x", 4) == 2);
+
+    // CRLF im gespeicherten Code bleibt CRLF (kein zusätzliches CR).
+    const std::string crlf = "a\r\nbb";
+    ScriptSearchResult c;
+    script_search_code(crlf, "bb", 0, c);
+    check("CRLF-Zeile gezählt", c.hits[0].line == 2 && c.hits[0].column == 1);
+    check("CRLF wird nicht doppelt umgebrochen", script_display_offset(crlf, 3) == 3);
+    check("CR gehört nicht zum Ausschnitt", script_search_position(crlf, 0).line_end == 1);
+
+    // Groß-/Kleinschreibung: dieselbe Regel wie F3 (ASCII, ignoriert).
+    ScriptSearchResult ci;
+    script_search_code("Def DEF def", "def", 0, ci);
+    check("Suche ignoriert Groß/klein wie F3", ci.total == 3);
+    ScriptSearchResult cs;
+    script_search_code("Def DEF def", "def", 0, cs, SCRIPT_SEARCH_MAX_HITS, true);
+    check("auf Wunsch case-sensitiv", cs.total == 1 && cs.hits[0].offset == 8);
+    ScriptSearchResult um;
+    script_search_code("Änderung änderung", "änderung", 0, um);
+    check("Umlaute werden bewusst nicht gefaltet", um.total == 1);
+
+    // Nicht überlappend — gleiche Regel wie beim Ersetzen.
+    ScriptSearchResult ov;
+    script_search_code("aaaaa", "aaa", 0, ov);
+    check("Treffer überlappen nicht", ov.total == 1);
+    ScriptSearchResult none;
+    script_search_code("abc", "abcd", 0, none);
+    check("zu langer Suchbegriff findet nichts", none.total == 0);
+
+    // Grenze: zählen ja, speichern nein.
+    ScriptSearchResult capped;
+    script_search_code("x x x x x", "x", 0, capped, 2);
+    check("Trefferliste begrenzt", capped.hits.size() == 2);
+    check("Gesamtzahl bleibt vollständig", capped.total == 5 && capped.truncated);
+
+    // Ausschnitt: Rand weg, lange Zeilen gekürzt, nie mitten im Zeichen.
+    ScriptSearchResult trim;
+    script_search_code("\t  def foo  \t", "def", 0, trim);
+    check("Ausschnitt ohne Rand-Leerzeichen", trim.hits[0].snippet == "def foo");
+    const std::string long_line = std::string(200, 'x') + "NEEDLE" + std::string(200, 'y');
+    ScriptSearchResult cut;
+    script_search_code(long_line, "needle", 0, cut);
+    check("lange Zeile gekürzt", cut.hits[0].snippet.size() < long_line.size());
+    check("Treffer bleibt im Ausschnitt sichtbar", cut.hits[0].snippet.find("NEEDLE") != std::string::npos);
+    const std::string broken = std::string(100, 'a') + "ä" + std::string(79, 'b') + "TARGET";
+    ScriptSearchResult align;
+    script_search_code(broken, "target", 0, align);
+    check("Ausschnitt schneidet kein Umlaut-Byte an", editor_valid_utf8(align.hits[0].snippet));
+    check("Ausschnitt beginnt am Zeichenanfang", align.hits[0].snippet.substr(0, 4) == "…b");
+
+    // Über das ganze Dokument, in beiden Wurzelformen.
+    const JsonValue doc = json_parse(R"({"scripts":[
+        {"name":"Alpha","code":"def a\n  puts 1\nend\n"},
+        {"name":"Beta","code":"# puts\nputs 2"},
+        {"name":"Gamma","code":"nichts"},
+        42
+    ]})");
+    ScriptSearchResult all = script_search_all(doc, "puts");
+    check("alle Scripts durchsucht", all.scripts == 4);
+    check("Treffer über Scriptgrenzen hinweg", all.total == 3 && all.hits.size() == 3);
+    check("Scriptindex stimmt", all.hits[0].script == 0 && all.hits[1].script == 1 && all.hits[2].script == 1);
+    check("zweiter Treffer in Zeile 2", all.hits[2].line == 2);
+    check("ungültiger Eintrag wirft nicht", all.hits[0].line == 2);
+    const JsonValue bare = json_parse(R"([{"name":"Alpha","code":"puts"}])");
+    check(" nackte Liste funktioniert", script_search_all(bare, "puts").total == 1);
+    check("fehlende Scriptliste liefert nichts", script_search_all(JsonValue::make_obj(), "puts").total == 0);
+    check("Suche verändert das Dokument nicht",
+          doc.find("scripts")->arr[0].find("code")->str == "def a\n  puts 1\nend\n");
+
+    check("Trefferzeile beschriftet", script_search_label(all.hits[0], "Alpha") ==
+          "001 Alpha  ·  Zeile 2  ·  puts 1");
+    check("namenloser Treffer beschriftet", script_search_label(all.hits[0], "").find("[namenlos]") != std::string::npos);
+    check("Position am Anfang", script_search_position(code, 0).line == 1 &&
+          script_search_position(code, 0).column == 1);
+    check("Position hinter dem Ende klemmt", script_search_position(code, 9999).line == 4);
+
+    // Trefferposition nach zwischenzeitlicher Bearbeitung: nicht daneben springen.
+    ScriptSearchHit stale;
+    stale.script = 0; stale.offset = 8; stale.length = 4;
+    check("unveränderter Treffer bleibt", script_search_relocate(code, stale, "puts") && stale.offset == 8);
+    ScriptSearchHit moved;
+    moved.script = 0; moved.offset = 8; moved.length = 4;
+    const std::string edited = "# neu\ndef a\n  puts 1\nend\n";
+    check("verschobener Treffer wird neu gefunden", script_search_relocate(edited, moved, "puts") &&
+          moved.offset == 14 && moved.line == 3);
+    ScriptSearchHit gone;
+    gone.script = 0; gone.offset = 8; gone.length = 4;
+    check("verschwundener Treffer meldet Fehlschlag", !script_search_relocate("nichts mehr", gone, "puts"));
+    ScriptSearchHit earlier;
+    earlier.script = 0; earlier.offset = 900; earlier.length = 4;
+    check("Treffer vor der alten Stelle wird genommen", script_search_relocate(code, earlier, "puts") &&
+          earlier.offset == 8);
+    check("leerer Suchbegriff springt nicht", !script_search_relocate(code, earlier, ""));
+}
+
 void map_dialog_layout_tests() {
     using namespace rune::editor;
     std::printf("== Editor: F2 / Neue Karte — Inhaltsflächen ==\n");
@@ -1804,7 +1926,7 @@ void script_layout_tests() {
         const ScriptRect every[] = {
             L.list_label, L.list, L.neu, L.del, L.close,
             L.name_label, L.name, L.autoload, L.code_label, L.gutter, L.code,
-            L.find_label, L.find, L.find_next,
+            L.find_label, L.find, L.find_next, L.find_all,
             L.replace_label, L.replace, L.replace_one, L.replace_all,
             L.status, L.cursor, L.apply, L.check, L.save, L.reload
         };
@@ -1842,6 +1964,47 @@ void script_layout_tests() {
     const ScriptLayout tiny = script_layout_compute(1, 1, 96, 40);
     check("winzige Fläche: keine Größe unter 1", tiny.code.w >= 1 && tiny.code.h >= 1 &&
           tiny.list.w >= 1 && tiny.apply.w >= 1);
+
+    // B6: „Weiter“ und „Alle Scripts“ teilen die Suchzeile, ohne zu überlappen.
+    check("Suchfeld lässt Platz für beide Knöpfe", L.find.right() <= L.find_next.x);
+    check("Weiter und Alle Scripts überlappen nicht", L.find_next.right() <= L.find_all.x);
+    bool find_row_ok = true;
+    for (unsigned dpi : { 96u, 120u, 144u, 192u }) {
+        const int mw = main_layout_scale(SCRIPT_MIN_WIDTH - 16, dpi);
+        const int mh = main_layout_scale(SCRIPT_MIN_HEIGHT - 39, dpi);
+        const ScriptLayout m = script_layout_compute(mw, mh, dpi, main_layout_scale(40, dpi));
+        if (m.find.right() > m.find_next.x || m.find_next.right() > m.find_all.x) find_row_ok = false;
+    }
+    check("Suchzeile bei 100..200 % überlappungsfrei", find_row_ok);
+
+    // B6: Trefferfenster — nichts abgeschnitten, Liste wächst, Knöpfe getrennt.
+    const auto search_fit = [](const ScriptSearchLayout& S, int w, int h) {
+        return script_rect_fits(S.summary, w, h) && script_rect_fits(S.list, w, h) &&
+               script_rect_fits(S.jump, w, h) && script_rect_fits(S.close, w, h);
+    };
+    bool search_min = true, search_design = true, search_order = true;
+    for (unsigned dpi : { 96u, 120u, 144u, 192u }) {
+        const int mw = main_layout_scale(SCRIPT_SEARCH_MIN_WIDTH - 16, dpi);
+        const int mh = main_layout_scale(SCRIPT_SEARCH_MIN_HEIGHT - 39, dpi);
+        const ScriptSearchLayout m = script_search_layout_compute(mw, mh, dpi);
+        if (!search_fit(m, mw, mh)) search_min = false;
+        if (m.summary.bottom() > m.list.y || m.list.bottom() > m.jump.y ||
+            m.jump.right() > m.close.x) search_order = false;
+        const int dw = main_layout_scale(900 - 16, dpi);
+        const int dh = main_layout_scale(600 - 39, dpi);
+        if (!search_fit(script_search_layout_compute(dw, dh, dpi), dw, dh)) search_design = false;
+    }
+    check("Trefferfenster Mindestgröße: nichts abgeschnitten", search_min);
+    check("Trefferfenster Entwurfsgröße: nichts abgeschnitten", search_design);
+    check("Trefferfenster: Kopf, Liste, Knöpfe gestapelt", search_order);
+    const ScriptSearchLayout small = script_search_layout_compute(544, 281, 96);
+    const ScriptSearchLayout big = script_search_layout_compute(884, 561, 96);
+    check("Trefferliste wächst mit dem Fenster", big.list.h > small.list.h && big.list.w > small.list.w);
+    const ScriptSearchLayout narrow = script_search_layout_compute(1, 1, 96);
+    // Bei 1x1 px ist Überlappung unvermeidlich; zugesagt ist nur, dass keine
+    // Größe negativ wird. Getrennte Knöpfe gelten ab der Mindestgröße (oben).
+    check("Trefferfenster winzig: keine Größe unter 1", narrow.list.w >= 1 && narrow.list.h >= 1 &&
+          narrow.jump.w >= 1 && narrow.close.w >= 1);
 }
 
 void database_layout_tests() {
@@ -4993,6 +5156,7 @@ int main(int argc, char** argv) {
     tileset_layout_tests();
     script_layout_tests();
     script_syntax_tests();
+    script_search_tests();
     map_dialog_layout_tests();
     database_layout_tests();
     map_document_tests(wurzel);

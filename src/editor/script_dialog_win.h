@@ -12,8 +12,12 @@ enum {
     IDSC_NAME_LABEL = 6022, IDSC_CODE_LABEL = 6023,
     IDSC_FIND = 6024, IDSC_FIND_NEXT = 6025, IDSC_FIND_LABEL = 6026,
     IDSC_REPLACE = 6027, IDSC_REPLACE_ONE = 6028, IDSC_REPLACE_ALL = 6029,
-    IDSC_REPLACE_LABEL = 6030   // Etappe 36: Suchen/Ersetzen wie XP
+    IDSC_REPLACE_LABEL = 6030,  // Etappe 36: Suchen/Ersetzen wie XP
+    IDSC_FIND_ALL = 6031        // B6: Suche über alle Scripts (Trefferliste)
 };
+
+// B6: steht in script_search_win.h (braucht g_sc und sc_jump_to_hit).
+void sc_open_search();
 constexpr UINT WM_SCRIPT_SELECT = WM_APP + 54;
 constexpr UINT WM_SCRIPT_CURSOR = WM_APP + 55;
 constexpr std::size_t SC_TEXT_LIMIT = 8u * 1024u * 1024u;
@@ -330,6 +334,43 @@ bool sc_reconcile_selection() {
 
 bool sc_flush_selection() {
     return !(g_sc.select_queued || g_sc.select_delayed) || sc_reconcile_selection();
+}
+
+// B6: Sprung aus der Trefferliste. Offene Änderungen werden zuerst übernommen
+// (wie beim Klick in die Scriptliste), damit nichts verloren geht. Die
+// Byte-Position des Treffers wird in die CRLF-Anzeige des Felds umgesetzt.
+bool sc_jump_to_hit(ScriptSearchHit hit, const std::string& needle) {
+    if (!g_sc.win || !g_sc.loaded || !sc_flush_selection()) return false;
+    const JsonValue* list = sc_list();
+    if (!list || hit.script >= list->arr.size()) return false;
+    const JsonValue& item = list->arr[hit.script];
+    if (!item.is_obj()) { sc_status("Dieser Eintrag ist kein Script — Sprung nicht möglich"); return false; }
+    if (!sc_apply()) return false;
+    if (static_cast<int>(hit.script) != g_sc.sel) {
+        listbox_select_data(g_sc.list, static_cast<LPARAM>(hit.script));
+        g_sc.sel = static_cast<int>(hit.script);
+        sc_refresh_list();
+        sc_refresh_fields();
+    }
+    if (!g_sc.before.code_editable) {
+        sc_status("Script ist geschützt — die Fundstelle kann nicht angezeigt werden");
+        return false;
+    }
+    const JsonValue* current = sc_item();
+    if (!current) return false;
+    const ScriptForm stored = script_form_read(*current);
+    if (needle.empty() || !script_search_relocate(stored.code, hit, needle)) {
+        sc_status("Der Treffer ist nach zwischenzeitlichen Änderungen verschwunden — neu suchen");
+        return false;
+    }
+    const std::size_t start = script_display_offset(stored.code, hit.offset);
+    const std::size_t stop = script_display_offset(stored.code, hit.offset + hit.length);
+    SendMessageW(g_sc.code, EM_SETSEL, static_cast<WPARAM>(start), static_cast<LPARAM>(stop));
+    SendMessageW(g_sc.code, EM_SCROLLCARET, 0, 0);
+    SetFocus(g_sc.code);
+    sc_cursor_update();
+    sc_status("Zeile " + std::to_string(hit.line) + "  ·  Spalte " + std::to_string(hit.column));
+    return true;
 }
 
 void sc_queue_selection() {
@@ -755,6 +796,7 @@ void sc_layout() {
     move(GetDlgItem(g_sc.win, IDSC_FIND_LABEL), L.find_label);
     move(GetDlgItem(g_sc.win, IDSC_FIND), L.find);
     move(GetDlgItem(g_sc.win, IDSC_FIND_NEXT), L.find_next);
+    move(GetDlgItem(g_sc.win, IDSC_FIND_ALL), L.find_all);
     move(GetDlgItem(g_sc.win, IDSC_REPLACE_LABEL), L.replace_label);
     move(GetDlgItem(g_sc.win, IDSC_REPLACE), L.replace);
     move(GetDlgItem(g_sc.win, IDSC_REPLACE_ONE), L.replace_one);
@@ -897,6 +939,7 @@ LRESULT CALLBACK script_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
             if (id == IDSC_NEW) sc_add();
             else if (id == IDSC_DEL) sc_delete();
             else if (id == IDSC_FIND_NEXT) sc_find_next();
+            else if (id == IDSC_FIND_ALL) sc_open_search();
             else if (id == IDSC_REPLACE_ONE) sc_replace(false);
             else if (id == IDSC_REPLACE_ALL) sc_replace(true);
             else if (id == IDSC_APPLY) { if (sc_flush_selection()) sc_apply(); }
@@ -980,7 +1023,8 @@ void open_script_editor() {
     sc_control(L"Static", L"Suchen", 0, IDSC_FIND_LABEL);
     HWND find_edit = sc_control(L"Edit", nullptr,
         WS_TABSTOP | WS_BORDER | ES_LEFT | ES_AUTOHSCROLL, IDSC_FIND);
-    sc_control(L"Button", L"Weiter (F3)", WS_TABSTOP | BS_PUSHBUTTON, IDSC_FIND_NEXT);
+    sc_control(L"Button", L"Weiter", WS_TABSTOP | BS_PUSHBUTTON, IDSC_FIND_NEXT);
+    sc_control(L"Button", L"Alle Scripts", WS_TABSTOP | BS_PUSHBUTTON, IDSC_FIND_ALL);
     sc_control(L"Static", L"Ersetzen", 0, IDSC_REPLACE_LABEL);
     HWND replace_edit = sc_control(L"Edit", nullptr,
         WS_TABSTOP | WS_BORDER | ES_LEFT | ES_AUTOHSCROLL, IDSC_REPLACE);

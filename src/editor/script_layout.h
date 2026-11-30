@@ -28,7 +28,7 @@ struct ScriptRect {
 struct ScriptLayout {
     ScriptRect list_label, list, neu, del, close;
     ScriptRect name_label, name, autoload, code_label, gutter, code;
-    ScriptRect find_label, find, find_next;
+    ScriptRect find_label, find, find_next, find_all;
     ScriptRect replace_label, replace, replace_one, replace_all;
     ScriptRect status, cursor;
     ScriptRect apply, check, save, reload;
@@ -77,8 +77,11 @@ inline ScriptLayout script_layout_compute(int client_width, int client_height,
 
     const int find_y = height - s(160), replace_y = height - s(130);
     L.find_label = script_rect(right_x, find_y + s(3), s(50), s(21));
-    L.find = script_rect(right_x + s(52), find_y, std::max(s(50), right_w - s(190)), s(25));
-    L.find_next = script_rect(right_x + right_w - s(130), find_y, s(130), s(25));
+    // B6: zweiter Knopf „Alle Scripts“ neben „Weiter“ — die Suchzeile teilt sich
+    // den Platz jetzt mit der globalen Suche (Trefferliste im eigenen Fenster).
+    L.find = script_rect(right_x + s(52), find_y, std::max(s(50), right_w - s(264)), s(25));
+    L.find_next = script_rect(right_x + right_w - s(206), find_y, s(100), s(25));
+    L.find_all = script_rect(right_x + right_w - s(100), find_y, s(100), s(25));
     L.replace_label = script_rect(right_x, replace_y + s(3), s(70), s(21));
     L.replace = script_rect(right_x + s(72), replace_y, std::max(s(50), right_w - s(270)), s(25));
     L.replace_one = script_rect(right_x + right_w - s(190), replace_y, s(90), s(25));
@@ -94,6 +97,35 @@ inline ScriptLayout script_layout_compute(int client_width, int client_height,
     L.check = script_rect(right_x + bw + s(6), button_y, bw, s(32));
     L.save = script_rect(right_x + 2 * (bw + s(6)), button_y, bw, s(32));
     L.reload = script_rect(right_x + 3 * (bw + s(6)), button_y, bw, s(32));
+    return L;
+}
+
+// ---------------------------------------------------------------------------
+//  B6: Trefferfenster der globalen Suche. Es scrollt nicht: die Liste wächst mit
+//  dem Fenster, Kopf- und Knopfzeile bleiben stehen.
+// ---------------------------------------------------------------------------
+constexpr int SCRIPT_SEARCH_MIN_WIDTH = 560;
+constexpr int SCRIPT_SEARCH_MIN_HEIGHT = 320;
+
+struct ScriptSearchLayout {
+    ScriptRect summary, list, jump, close;
+};
+
+inline ScriptSearchLayout script_search_layout_compute(int client_width, int client_height, unsigned dpi) {
+    ScriptSearchLayout L;
+    const auto s = [dpi](int n) { return main_layout_scale(n, dpi); };
+    const int width = std::max(1, client_width);
+    const int height = std::max(1, client_height);
+    const int margin = s(12);
+    const int inner = std::max(1, width - 2 * margin);
+    L.summary = script_rect(margin, s(10), inner, s(21));
+    L.list = script_rect(margin, s(36), inner, std::max(s(40), height - s(90)));
+    const int button_y = height - s(44);
+    // Bei sehr schmaler Fläche dürfen sich die Knöpfe nicht überlagern.
+    const int close_w = std::min(s(110), inner);
+    const int jump_w = std::max(1, std::min(s(160), inner - close_w - s(8)));
+    L.jump = script_rect(margin, button_y, jump_w, s(32));
+    L.close = script_rect(margin + inner - close_w, button_y, close_w, s(32));
     return L;
 }
 
