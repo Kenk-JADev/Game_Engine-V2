@@ -40,6 +40,7 @@ require 'image_loader'
 require 'pictures'
 require 'audio_files'   # Etappe 21: WAV-Dateien für Audio.bgm/se
 require 'map_audio'     # Etappe 21: Karten-BGM/BGS (braucht audio_files)
+require 'combat'     # A6: XP-Kampfmathematik (Elemente/Ränge/Treffer/Streuung)
 require 'battle'     # Etappe 19i: Kampf-Grundgerüst (XP Scene_Battle)
 require 'event'
 require 'npc'

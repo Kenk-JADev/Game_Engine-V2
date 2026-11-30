@@ -54,6 +54,8 @@
 #                  ruby -I game/engine tools/skills_test.rb
 # ============================================================================
 
+require 'combat'   # A6: XP-Kampfmathematik (Elemente/Ränge/Treffer/Streuung)
+
 module Battle
   # Ein Kämpfer (XP: Game_Battler - hier Helden wie Gegner in einer Klasse,
   # actor?/enemy? trennt sie).
@@ -206,10 +208,53 @@ module Battle
     def basis_spi = party_actor? ? @defi.spi.to_i : @spi
     def basis_agi = party_actor? ? @defi.agi.to_i : @agi
 
-    def atk = [basis_atk + state_bonus('atk'), 1].max
-    def def = [basis_def + state_bonus('def'), 1].max
-    def spi = [basis_spi + state_bonus('spi'), 0].max
-    def agi = [basis_agi + state_bonus('agi'), 1].max
+    # A6: Ausrüstung wirkt auf die Kampfwerte (XP: weapon/armor-Boni). Ohne
+    # Ausrüstung sind alle Boni 0 - das JSON-Modell bleibt unverändert.
+    def equip_boni
+      return {} unless party_actor?
+
+      Combat.ausruestung_boni(defi_hash) { |art, id| Battle.equipment_def(art, id) }
+    end
+
+    def atk = [basis_atk + state_bonus('atk') + equip_boni.fetch('atk', 0), 1].max
+    def def = [basis_def + state_bonus('def') + equip_boni.fetch('def', 0), 1].max
+    def spi = [basis_spi + state_bonus('spi') + equip_boni.fetch('spi', 0), 0].max
+    def agi = [basis_agi + state_bonus('agi') + equip_boni.fetch('agi', 0), 1].max
+
+    # A6: Definitions-Hash - Party::Actor ist ein Struct, Gegner ein Hash.
+    def defi_hash
+      return @defi if @defi.is_a?(Hash)
+      return {} unless @defi.respond_to?(:to_h)
+
+      @defi.to_h.each_with_object({}) { |(k, v), h| h[k.to_s] = v }
+    end
+
+    # Aktive Zustände als Definitionen (für Raten/Folgewirkungen).
+    def zustands_defs
+      @states.filter_map { |s| Battle.state_def(s[:id]) }
+    end
+
+    # XP: Treffergenauigkeit (base_hit 100, Zustände senken über hit_rate).
+    def hit
+      Combat.mit_zustandsraten(defi_hash.fetch('hit', 100), zustands_defs, 'hit')
+    end
+
+    # XP: Ausweichen kommt aus Rüstung/Gegnerfeld, nicht aus Agilität.
+    def eva
+      basis = defi_hash['eva'].to_i + equip_boni.fetch('eva', 0)
+      Combat.mit_zustandsraten(basis, zustands_defs, 'eva')
+    end
+
+    # XP: cant_evade - im Schlaf/Paralyse weicht niemand aus.
+    def cant_evade?
+      zustands_defs.any? { |d| d['cant_evade'] } || restricted?
+    end
+
+    # XP: Rang des wichtigsten Zustands (rating 1..10) - bestimmt Anzeige
+    # und Animation. Höchster Rang gewinnt; ohne Zustände nil.
+    def main_state
+      zustands_defs.max_by { |d| d['rating'].to_i }
+    end
 
     def hp=(value)
       value = [[value.to_i, 0].max, max_hp].min
@@ -271,6 +316,50 @@ module Battle
 
   def self.state_def(id)
     states_def.find { |h| h.is_a?(Hash) && h['id'].to_s == id.to_s }
+  end
+
+  # A6: Ausrüstungs-Slot -> Datenbank-Sammlung. Party.equipment_def erwartet
+  # 'weapons'/'armors', die Belegung nutzt 'weapon'/'armor'/'accessory'.
+  def self.equipment_def(art, id)
+    return nil unless defined?(::Party)
+
+    sammlung = art.to_s == 'weapon' ? 'weapons' : 'armors'
+    ::Party.equipment_def(sammlung, id)
+  end
+
+  # A6: Auch ein roher Party::Actor darf Anwender/Ziel sein (z. B. wenn ein
+  # Script `wende_skill_an` direkt aufruft). Diese Helfer fragen die Kampfwerte
+  # nur ab, wenn der Kämpfer sie wirklich mitbringt.
+  def self.hit_von(kaempfer)
+    kaempfer.respond_to?(:hit) ? kaempfer.hit : 100
+  end
+
+  def self.eva_von(kaempfer)
+    kaempfer.respond_to?(:eva) ? kaempfer.eva : 0
+  end
+
+  def self.cant_evade_von(kaempfer)
+    kaempfer.respond_to?(:cant_evade?) ? kaempfer.cant_evade? : false
+  end
+
+  def self.defi_hash_von(kaempfer)
+    return kaempfer.defi_hash if kaempfer.respond_to?(:defi_hash)
+    return kaempfer if kaempfer.is_a?(Hash)
+    return {} unless kaempfer.respond_to?(:to_h)
+
+    kaempfer.to_h.each_with_object({}) { |(k, v), h| h[k.to_s] = v }
+  end
+
+  # A6: Element-Set eines Angriffs (Waffe) bzw. einer Fertigkeit.
+  def self.elemente_von(battler)
+    Combat.waffen_elemente(defi_hash_von(battler)) { |art, id| equipment_def(art, id) }
+  end
+
+  def self.skill_elemente(skill)
+    return [] unless skill.is_a?(Hash)
+
+    Array(skill['element_set'] || skill['element'] || skill['elements'])
+      .flatten.compact.map(&:to_s).reject(&:empty?)
   end
 
   # A6: Zustandsarten mit Handlungsbeschränkung (XP restriction). Schlaf und
@@ -1019,10 +1108,38 @@ module Battle
   def self.angriff(quelle, ziel, gegner: false)
     return unless ziel.alive?
 
+    # A6: Trefferprobe (XP: hit) - ein Fehlschlag kostet die Runde.
+    unless Combat.trifft?(hit_von(quelle), 100, [rand, rand])
+      log("#{quelle.name} verfehlt #{ziel.name}")
+      return
+    end
+    # A6: Ausweichen (XP: 4 * eva), nur körperlich und nicht bei Sperr-Zustand.
+    if !cant_evade_von(ziel) && Combat.ausweichen?(eva_von(ziel), wurf: rand)
+      log("#{ziel.name} weicht aus!")
+      return
+    end
+
     kritisch = rand < (quelle.agi / 64.0)
     schaden = ((quelle.atk - ziel.def / 2.0) * (rand * 0.3 + 0.85)).round
     schaden = (schaden * 3).round if kritisch && !gegner
     schaden = (schaden * 1.25).round if kritisch && gegner
+    schaden = 1 if schaden < 1
+    # A6: Element-Rang des Zieles (XP: elements_max_rate). E = immun (0),
+    # F = Absorption (heilt). Der Grundschaden bleibt davon unberührt.
+    satz = Combat.elements_rate(defi_hash_von(ziel), elemente_von(quelle))
+    if satz.negative?
+      betrag = (schaden * -satz / 100.0).round
+      ziel.heal(betrag)
+      log("#{ziel.name} absorbiert #{betrag} HP")
+      sync_actors!
+      return
+    end
+    if satz.zero?
+      log("#{ziel.name} ist immun gegen den Angriff")
+      sync_actors!
+      return
+    end
+    schaden = (schaden * satz / 100.0).round
     schaden = (schaden * 0.5).round if ziel.guarding?   # A6: Wache halbiert
     schaden = 1 if schaden < 1
 
@@ -1031,7 +1148,25 @@ module Battle
         "#{kritisch ? ' (kritisch!)' : ''}")
     Rune::Sound.play(gegner ? 'landung' : 'schritt', 0.55) if defined?(Rune::Sound)
     log("#{ziel.name} fällt!") if ziel.dead?
+    # A6: shock_release_prob - ein Treffer kann einen Zustand abschütteln.
+    schuettel_zustaende(ziel)
     sync_actors!
+  end
+
+  # A6: XP shock_release_prob (0..100) - Schaden kann Zustände lösen.
+  def self.schuettel_zustaende(battler)
+    return unless battler.respond_to?(:states) && battler.respond_to?(:remove_state)
+
+    battler.states.dup.each do |s|
+      defi = state_def(s[:id])
+      next unless defi
+
+      prob = defi['shock_release_prob'].to_i
+      next unless prob.positive? && rand * 100 < prob
+
+      battler.remove_state(s[:id])
+      log("#{battler.name}: #{defi['name'] || s[:id]} abgeschüttelt")
+    end
   end
 
   # Fertigkeit anwenden (20a): MP abbuchen, dann Schaden/Heilung/Zustand.
@@ -1046,40 +1181,106 @@ module Battle
     name = skill['name'] || skill['id']
     art = (skill['kind'] || 'damage').to_s
 
+    # A6: Erfolgsrate der Fertigkeit (XP: skill.hit) und Trefferprobe des
+    # Anwenders. Heilung/Buffs auf Verbündete treffen immer.
+    feindlich = skill_scope(skill) == 'enemy'
+    if feindlich && !Combat.trifft?(hit_von(quelle), skill['hit'] || 100, [rand, rand])
+      log("#{quelle.name} wirkt #{name}, doch es misslingt")
+      sync_actors!
+      return true
+    end
+
     case art
     when 'heal'
       heil = [(skill['power'] || 20).to_i + (quelle.spi / 2.0).round, 1].max
+      heil = Combat.streuung(heil, skill['variance'], rand) if skill['variance']
       vorher = ziel.hp
-      ziel.heal(heil)
+      ziel.heal([heil, 1].max)
       log("#{quelle.name} wirkt #{name} auf #{ziel.name} (+#{ziel.hp - vorher} HP)")
+      skill_zustaende(skill, ziel)
     when 'buff'
       zustand = skill['state'].to_s
       defi = state_def(zustand)
-      chanced = rand < (skill['state_rate'] || 1.0).to_f
-      if defi && chanced && ziel.add_state(zustand, skill['turns'])
+      if defi && zustand_wirkt?(skill, ziel, zustand) && ziel.add_state(zustand, skill['turns'])
         log("#{quelle.name} wirkt #{name} auf #{ziel.name}: #{defi['name'] || zustand}")
+        folg_zustaende(defi, ziel)
       else
         log("#{quelle.name} wirkt #{name}, aber nichts geschieht")
       end
+      skill_zustaende(skill, ziel)
     else
+      # A6: Ausweichen nur bei körperlichen Fertigkeiten (XP: physical_attack).
+      koerperlich = skill['physical'] || skill['physical_attack']
+      if koerperlich && !cant_evade_von(ziel) && Combat.ausweichen?(eva_von(ziel), wurf: rand)
+        log("#{ziel.name} weicht #{name} aus!")
+        sync_actors!
+        return true
+      end
       schaden = ((skill['power'] || 10).to_i + quelle.spi * 0.5 - ziel.def / 2.0) *
                 (rand * 0.3 + 0.85)
-      schaden *= 0.5 if ziel.guarding?   # A6: Wache halbiert auch Fertigkeitsschaden
+      # A6: XP-Streuung, wenn die Fertigkeit eine eigene variance vorgibt.
+      schaden = Combat.streuung(schaden, skill['variance'], rand) if skill['variance']
+      # A6: Element-Rang des Zieles (XP: elements_max_rate). E = immun,
+      # F = Absorption; der Grundschaden wird vorher auf mind. 1 geklemmt.
+      satz = Combat.elements_rate(defi_hash_von(ziel), skill_elemente(skill))
       schaden = [schaden.round, 1].max
-      ziel.damage(schaden)
-      log("#{quelle.name} wirkt #{name} auf #{ziel.name}: #{schaden} Schaden")
-      log("#{ziel.name} fällt!") if ziel.dead?
+      if satz.negative?
+        betrag = (schaden * -satz / 100.0).round
+        ziel.heal(betrag)
+        log("#{ziel.name} absorbiert #{name} (+#{betrag} HP)")
+      elsif satz.zero?
+        log("#{ziel.name} ist immun gegen #{name}")
+      else
+        schaden = (schaden * satz / 100.0).round
+        schaden = (schaden * 0.5).round if ziel.guarding?   # A6: Wache halbiert
+        schaden = [schaden, 1].max
+        ziel.damage(schaden)
+        log("#{quelle.name} wirkt #{name} auf #{ziel.name}: #{schaden} Schaden")
+        log("#{ziel.name} fällt!") if ziel.dead?
+        schuettel_zustaende(ziel)
+      end
       # Zustandschance (XP: state_effectivness / +x %)
       if (zustand = skill['state'].to_s) != '' && ziel.alive?
         defi = state_def(zustand)
-        if defi && rand < (skill['state_rate'] || 1.0).to_f && ziel.add_state(zustand, skill['turns'])
+        if defi && zustand_wirkt?(skill, ziel, zustand) && ziel.add_state(zustand, skill['turns'])
           log("#{ziel.name}: #{defi['name'] || zustand}!")
+          folg_zustaende(defi, ziel)
         end
       end
+      skill_zustaende(skill, ziel)
     end
     Rune::Sound.play('landung', 0.5) if defined?(Rune::Sound)
     sync_actors!
     true
+  end
+
+  # A6: Zustandschance - Fertigkeit (`state_rate`) mal Zustandsrang des
+  # Zieles (XP: state_ranks A..F). Immun (F) lässt den Zustand nie wirken.
+  def self.zustand_wirkt?(skill, ziel, zustand)
+    rang = Combat.state_rate(defi_hash_von(ziel), zustand)
+    return false if rang <= 0
+
+    chance = (skill['state_rate'] || 1.0).to_f * rang / 100.0
+    rand < chance
+  end
+
+  # A6: XP plus_state_set/minus_state_set eines Zustands.
+  def self.folg_zustaende(defi, ziel)
+    return unless ziel.respond_to?(:add_state) && ziel.respond_to?(:remove_state)
+
+    plus, minus = Combat.zustandsfolge(defi)
+    minus.each { |id| ziel.remove_state(id) }
+    plus.each { |id| ziel.add_state(id) }
+  end
+
+  # A6: XP plus_state_set/minus_state_set einer Fertigkeit/eines Items.
+  def self.skill_zustaende(skill, ziel)
+    return unless skill.is_a?(Hash)
+    return unless ziel.respond_to?(:add_state) && ziel.respond_to?(:remove_state)
+
+    plus, minus = Combat.zustandsfolge(skill)
+    minus.each { |id| ziel.remove_state(id) }
+    plus.each { |id| ziel.add_state(id) if state_def(id) }
   end
 
   # Rundenende: Gift schadet, Regeneration heilt, danach Dauer -1 und
@@ -1121,7 +1322,7 @@ module Battle
         defi = state_def(s[:id])
         # A6: XP-Heilchance (auto_release_prob, 0..100) - Zustand kann vor
         # Ablauf der Dauer von selbst abklingen.
-        if defi && (prob = defi['auto_release_prob'].to_i).positive? && rand(100) < prob
+        if defi && (prob = defi['auto_release_prob'].to_i).positive? && rand * 100 < prob
           log("#{b.name}: #{defi['name'] || s[:id]} klingt ab")
           next true
         end

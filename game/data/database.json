@@ -124,7 +124,11 @@
       "drop": "heiltrank",
       "drop_rate": 0.3,
       "color": 13209632,
-      "desc": "Kleiner grüner Plünderer vom Waldweg."
+      "desc": "Kleiner grüner Plünderer vom Waldweg.",
+      "element_ranks": {
+        "feuer": "B",
+        "eis": "C"
+      }
     },
     {
       "id": "wolf",
@@ -140,7 +144,11 @@
       "drop": "goldbeutel",
       "drop_rate": 0.15,
       "color": 8421504,
-      "desc": "Grauer Jäger mit schnellen Pfoten."
+      "desc": "Grauer Jäger mit schnellen Pfoten.",
+      "element_ranks": {
+        "feuer": "A",
+        "eis": "D"
+      }
     },
     {
       "id": "bandit",
@@ -156,7 +164,11 @@
       "drop": "manatrank",
       "drop_rate": 0.2,
       "color": 12632256,
-      "desc": "Wegelagerer mit rostigem Schwert."
+      "desc": "Wegelagerer mit rostigem Schwert.",
+      "element_ranks": {
+        "feuer": "C",
+        "eis": "C"
+      }
     },
     {
       "id": "kristallwache",
@@ -172,7 +184,11 @@
       "drop": "kristall",
       "drop_rate": 0.5,
       "color": 5734399,
-      "desc": "Wächter des Brunnens - Körper aus blauem Kristall."
+      "desc": "Wächter des Brunnens - Körper aus blauem Kristall.",
+      "element_ranks": {
+        "feuer": "E",
+        "eis": "A"
+      }
     }
   ],
   "troops": [
@@ -210,7 +226,8 @@
       "kind": "poison",
       "power": 6,
       "turns": 3,
-      "desc": "Verliert 6 HP pro Runde (3 Runden)."
+      "desc": "Verliert 6 HP pro Runde (3 Runden).",
+      "rating": 5
     },
     {
       "id": "brand",
@@ -218,7 +235,8 @@
       "kind": "poison",
       "power": 4,
       "turns": 2,
-      "desc": "Verliert 4 HP pro Runde (2 Runden)."
+      "desc": "Verliert 4 HP pro Runde (2 Runden).",
+      "rating": 5
     },
     {
       "id": "regen",
@@ -226,7 +244,8 @@
       "kind": "regen",
       "power": 10,
       "turns": 3,
-      "desc": "Heilt 10 HP pro Runde (3 Runden)."
+      "desc": "Heilt 10 HP pro Runde (3 Runden).",
+      "rating": 3
     },
     {
       "id": "schutz",
@@ -234,7 +253,8 @@
       "kind": "def_up",
       "power": 5,
       "turns": 3,
-      "desc": "+5 Verteidigung (3 Runden)."
+      "desc": "+5 Verteidigung (3 Runden).",
+      "rating": 3
     },
     {
       "id": "wut",
@@ -242,7 +262,11 @@
       "kind": "atk_up",
       "power": 6,
       "turns": 3,
-      "desc": "+6 Angriff (3 Runden)."
+      "desc": "+6 Angriff (3 Runden).",
+      "rating": 4,
+      "minus_state_set": [
+        "schlaf"
+      ]
     },
     {
       "id": "schlaf",
@@ -251,7 +275,10 @@
       "turns": 3,
       "auto_release_prob": 30,
       "desc": "Handlungsunfähig (3 Runden); kann vorzeitig erwachen.",
-      "kind": "sleep"
+      "kind": "sleep",
+      "rating": 8,
+      "cant_evade": true,
+      "shock_release_prob": 50
     },
     {
       "id": "stille",
@@ -259,7 +286,8 @@
       "restriction": 1,
       "turns": 3,
       "desc": "Keine Fertigkeiten wirken (3 Runden).",
-      "kind": "silence"
+      "kind": "silence",
+      "rating": 6
     },
     {
       "id": "paralyse",
@@ -267,7 +295,8 @@
       "restriction": 2,
       "turns": 2,
       "desc": "Handlungsunfähig (2 Runden).",
-      "kind": "paralyze"
+      "kind": "paralyze",
+      "rating": 7
     }
   ],
   "skills": [
@@ -314,7 +343,10 @@
       "state": "brand",
       "state_rate": 0.4,
       "turns": 2,
-      "desc": "Feuerschaden; 40 % Chance auf Brand."
+      "desc": "Feuerschaden; 40 % Chance auf Brand.",
+      "element_set": [
+        "feuer"
+      ]
     },
     {
       "id": "eisspeer",
@@ -323,7 +355,10 @@
       "scope": "enemy",
       "mp": 4,
       "power": 12,
-      "desc": "Günstiger Eiszauber mit 12 Grundschaden."
+      "desc": "Günstiger Eiszauber mit 12 Grundschaden.",
+      "element_set": [
+        "eis"
+      ]
     },
     {
       "id": "heilung",

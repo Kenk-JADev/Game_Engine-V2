@@ -61,6 +61,8 @@ module Backend
     'xp_interpreter'    => :backend, # XP::Interpreter-Lader (B-2)
     'xp_scenes'         => :backend, # XP::Scene_*-Lader + XPSceneBridge (B-3)
 
+    'combat'            => :backend, # A6: XP-Kampfmathematik (Ränge/Treffer/Streuung)
+
     # ---- Übergangsgerüst: Spiellogik, die das XP-Defaultscript trägt ----
     'battle'            => :uebergang, # Kampf-Simulation -> XP Scene_Battle (081-084)
     'common_events'     => :uebergang, # gemeinsame Events -> XP Game_CommonEvent (021)

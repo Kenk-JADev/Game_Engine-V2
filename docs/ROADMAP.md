@@ -207,9 +207,9 @@ eigene Skripte und ein vollständiges Spielgefühl entstehen, fehlen:
 | Merkmal | Stand heute | Lücke | Ausbau |
 |---|---|---|---|
 | Befehle je Held | ✅ Angriff/Fertigkeit/**Wache**/Item/Flucht | — | Wache halbiert Schaden bis zur nächsten eigenen Runde (`guarding?`, Reset am Rundenbeginn) |
-| Skills | ⚠️ MP/Power/Art/Ziel | Elemente, Erfolgsrate, Status-Plus/Minus vollständig | Element-Resistenzen, Trefferchance, Zustandschancen wie `$data_skills` |
-| Zustände | ✅ poison/regen/Boni + **Schlaf/Stille/Paralyse** | Rang (`rating`) wirkt noch nicht auf Schadensformel | `restriction` (Sperr-Regeln), Slip-Damage, Auto-Heilung (`auto_release_prob`) umgesetzt; `RESTRICTION_KINDS` speist Editor-Katalog |
-| Parameter | ⚠️ Basiswerte direkt | Str/Dex/Agi/Int → Atk/Def/Hit/Eva; Ausrüstung wirkt | Klassentabellen + Ausrüstungs-Boni (braucht A1 Klassen) |
+| Skills | ✅ MP/Power/Art/Ziel + **Elemente/Erfolgsrate/Status-Plus-Minus** | — | `element_set` × `element_ranks` (A..F, E immun/F Absorption), `hit`-Erfolgsrate, Trefferprobe, `variance`, `plus/minus_state_set` |
+| Zustände | ✅ poison/regen/Boni + Schlaf/Stille/Paralyse + **Rang/Folgewirkung** | — | `restriction`, Slip-Damage, `auto_release_prob`, `shock_release_prob`, `cant_evade`, `rating` (Hauptzustand), `state_ranks` (Immunität), `plus/minus_state_set` |
+| Parameter | ✅ Basiswerte + **Ausrüstung wirkt** + XP-Ableitung | Klassentabellen je Stufe (siehe Level-Up) | `Combat.parameter` leitet Str/Dex/Agi/Int → Atk/Pdef/Mdef/Hit/Eva ab; `ausruestung_boni` addiert Waffen-/Rüstungswerte auf das JSON-Modell |
 | Gegner-KI | ⚠️ greift zufällig an | Aktionstabelle mit Bedingungen (HP-%, Runde, Zustand) | `$data_enemies`-Aktionen mit Bedingungen und Zielen |
 | Animationen | ❌ | Animation1/Animation2 je Battler | Treffer-/Skill-Animationen (Billboard + Partikel) |
 | Battleback/BGM/ME | ⚠️ Befehle da | 3D-Kampfumgebung + Kampf-Musik koppeln | Karte als Kulisse, Kampf-BGM/End-ME aus System |
@@ -230,8 +230,23 @@ auch bei XP-`slip_damage` (10 % Max-HP, mind. 1) und `auto_release_prob`
 Editor-Katalog `database_state_kinds` und Demo-Datenbank nachgezogen. Tests:
 `battle_state_test` (Guard/Restriction/Slip), `battle_test`/`skills_test`/
 `encounter_test`/`sync_test` an die neue Befehlsreihenfolge bzw. den Katalog
-angepasst. Offen: `rating` in der Schadensformel, Elemente/Trefferchance,
-Gegner-Aktionstabelle, Animationen, Level-Up-Kurven.
+angepasst. Offen: Gegner-Aktionstabelle, Animationen, Level-Up-Kurven.
+
+**A6-Teilschritt (Kampfzahlen):** Neues Backend-Modul `game/engine/combat.rb`
+trägt die XP-Rechenregeln: `ELEMENT_RANKS` A..F = 200/150/100/50/0/−100 %
+(`elements_max_rate` nimmt den höchsten Satz), `STATE_RANKS` A..F =
+100/80/60/40/20/0 %, Trefferprobe (`skill.hit` Erfolgsrate, dann `battler.hit`),
+Ausweichen (`4 * eva`, nur körperlich, nicht bei `cant_evade`/Sperr-Zustand) und
+Streuung (`variance`, XP-Amplitude). `Battler#hit/#eva/#main_state` und
+`equip_boni` lesen Ausrüstung über `Party.equipment_def`; ohne Ausrüstung
+bleiben alle Boni 0, das JSON-Modell bleibt also unverändert. Zustände bekommen
+Folgewirkungen (`plus/minus_state_set`), Abschütteln bei Treffern
+(`shock_release_prob`) und Rang (`rating`). Datenbank: `feuerball`/`eisspeer`
+tragen `element_set`, Gegner `element_ranks`, Zustände `rating`; Schlaf ist
+nicht ausweichbar und wird bei Treffern abgeschüttelt, Wut weckt aus Schlaf.
+Tests: `combat_test` (58 Prüfungen) und `battle_a6_test` (Elemente, Immun/Absorption,
+Treffer/Ausweichen, Ausrüstung, Zustandsfolgen). Offen: Gegner-Aktionstabelle,
+Animationen, Level-Up-Kurven.
 
 ## A7. Event-Befehle — Restlücken — Priorität: Mittel
 
