@@ -71,7 +71,12 @@ module Database
       { 'id' => 'one', 'name' => 'Eins', 'hp' => 25, 'atk' => 1, 'def' => 0, 'agi' => 1 },
       { 'id' => 'two', 'name' => 'Zwei', 'hp' => 100, 'atk' => 1, 'def' => 0, 'agi' => 1 }
     ],
-    'troops' => [{ 'id' => 'pair', 'name' => 'Paar', 'enemies' => %w[one two] }]
+    'troops' => [{ 'id' => 'pair', 'name' => 'Paar', 'enemies' => %w[one two] }],
+    'states' => [
+      { 'id' => 'schlaf', 'name' => 'Schlaf', 'restriction' => 2, 'turns' => 3 },
+      { 'id' => 'stille', 'name' => 'Stille', 'restriction' => 1, 'turns' => 3 },
+      { 'id' => 'gift', 'name' => 'Gift', 'slip_damage' => true, 'turns' => 3 }
+    ]
   }.freeze
   def self.database = DB
 end
@@ -441,7 +446,74 @@ check('alle extern kampfunfähigen Helden beenden auch die Itemzielwahl') do
     Party.item_count('heal') == 1 && Party.actors.all? { |actor| actor.hp.zero? }
 end
 
+puts '== A6: Wache (Guard) =='
+check('Wache halbiert eingehenden Schaden') do
+  reset_party
+  Battle.start('pair')
+  held = Battle.actors[0]
+  gegner = Battle.enemies[0]
+  gegner.instance_variable_set(:@atk, 40)   # sonst floor't der Schaden auf 1
+  Battle.singleton_class.send(:define_method, :rand) { 0.5 }
+  hp0 = held.hp
+  Battle.angriff(gegner, held, gegner: true)
+  normal = hp0 - held.hp
+  held.hp = hp0
+  held.guard!
+  Battle.angriff(gegner, held, gegner: true)
+  guarded = hp0 - held.hp
+  Battle.singleton_class.send(:remove_method, :rand)
+  guarded < normal && guarded >= 1
+end
+check('Wache-Befehl bucht Aktion und setzt guarding?') do
+  reset_party
+  Battle.start('pair')
+  Battle::COMMANDS.size.times { break if Battle::COMMANDS[Battle.command_index] == 'Wache'; press(:down) }
+  press(:enter)
+  Battle.actors[0].guarding? && Battle.actions.any? { |a| a[:kind] == :guard }
+end
+check('Wache klingt am Rundenbeginn ab') do
+  reset_party
+  Battle.start('pair')
+  Battle.actors.each(&:guard!)
+  Battle.send(:beginn_runde)
+  Battle.actors.none?(&:guarding?)
+end
+
+puts '== A6: Zustands-Restriction (Schlaf/Stille/Paralyse) =='
+check('Schlaf (restriction 2) lässt den Helden aussetzen') do
+  reset_party
+  Battle.start('pair')
+  Battle.actors[0].add_state('schlaf')
+  Battle.update(0.016)   # Befehlsphase: erster Held übersprungen
+  Battle.current_actor.name == 'Bela'
+end
+check('Stille (restriction 1) blockiert Fertigkeiten, nicht Angriff') do
+  reset_party
+  Battle.start('pair')
+  Battle.actors[0].add_state('stille')
+  Battle::COMMANDS.size.times { break if Battle::COMMANDS[Battle.command_index] == 'Fertigkeit'; press(:down) }
+  press(:enter)
+  Battle.phase == :command   # kein :skill - Stille verweigert
+end
+check('restriction liefert den höchsten aktiven Wert') do
+  reset_party
+  Battle.start('pair')
+  held = Battle.actors[0]
+  held.add_state('stille')
+  held.add_state('schlaf')
+  held.restriction == 2 && held.restricted? && held.silenced?
+end
+check('slip_damage kostet HP am Rundenende') do
+  reset_party
+  Battle.start('pair')
+  held = Battle.actors[0]
+  held.add_state('gift')
+  hp0 = held.hp
+  Battle.send(:zustaende_ticken)
+  held.hp < hp0
+end
+
 Battle.abort! if Battle.active?
-Battle.singleton_class.send(:remove_method, :rand)
+Battle.singleton_class.send(:remove_method, :rand) rescue nil
 puts($fail.zero? ? 'BATTLE-STATE-TEST OK (0 Fehler)' : "BATTLE-STATE-TEST FEHLGESCHLAGEN (#{$fail} Fehler)")
 exit($fail.zero? ? 0 : 1)

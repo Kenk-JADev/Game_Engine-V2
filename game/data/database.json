@@ -243,6 +243,31 @@
       "power": 6,
       "turns": 3,
       "desc": "+6 Angriff (3 Runden)."
+    },
+    {
+      "id": "schlaf",
+      "name": "Schlaf",
+      "restriction": 2,
+      "turns": 3,
+      "auto_release_prob": 30,
+      "desc": "Handlungsunfähig (3 Runden); kann vorzeitig erwachen.",
+      "kind": "sleep"
+    },
+    {
+      "id": "stille",
+      "name": "Stille",
+      "restriction": 1,
+      "turns": 3,
+      "desc": "Keine Fertigkeiten wirken (3 Runden).",
+      "kind": "silence"
+    },
+    {
+      "id": "paralyse",
+      "name": "Paralyse",
+      "restriction": 2,
+      "turns": 2,
+      "desc": "Handlungsunfähig (2 Runden).",
+      "kind": "paralyze"
     }
   ],
   "skills": [

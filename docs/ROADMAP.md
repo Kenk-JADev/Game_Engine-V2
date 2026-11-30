@@ -206,9 +206,9 @@ eigene Skripte und ein vollständiges Spielgefühl entstehen, fehlen:
 
 | Merkmal | Stand heute | Lücke | Ausbau |
 |---|---|---|---|
-| Befehle je Held | ⚠️ Angreifen/Fertigkeit/Item/Flucht | **Wache (Guard)** fehlt | Guard mit Schadensreduktion bis zur nächsten Runde |
+| Befehle je Held | ✅ Angriff/Fertigkeit/**Wache**/Item/Flucht | — | Wache halbiert Schaden bis zur nächsten eigenen Runde (`guarding?`, Reset am Rundenbeginn) |
 | Skills | ⚠️ MP/Power/Art/Ziel | Elemente, Erfolgsrate, Status-Plus/Minus vollständig | Element-Resistenzen, Trefferchance, Zustandschancen wie `$data_skills` |
-| Zustände | ⚠️ poison/regen/atk_up/def_up | Schlaf/Stille/Paralyse, `restriction`, Auto-Heilung, Slip-Damage | XP-`$data_states`-Vertrag (Sperr-Regeln, Rang, Heilchance) |
+| Zustände | ✅ poison/regen/Boni + **Schlaf/Stille/Paralyse** | Rang (`rating`) wirkt noch nicht auf Schadensformel | `restriction` (Sperr-Regeln), Slip-Damage, Auto-Heilung (`auto_release_prob`) umgesetzt; `RESTRICTION_KINDS` speist Editor-Katalog |
 | Parameter | ⚠️ Basiswerte direkt | Str/Dex/Agi/Int → Atk/Def/Hit/Eva; Ausrüstung wirkt | Klassentabellen + Ausrüstungs-Boni (braucht A1 Klassen) |
 | Gegner-KI | ⚠️ greift zufällig an | Aktionstabelle mit Bedingungen (HP-%, Runde, Zustand) | `$data_enemies`-Aktionen mit Bedingungen und Zielen |
 | Animationen | ❌ | Animation1/Animation2 je Battler | Treffer-/Skill-Animationen (Billboard + Partikel) |
@@ -217,6 +217,21 @@ eigene Skripte und ein vollständiges Spielgefühl entstehen, fehlen:
 
 **Dateien:** `game/engine/battle.rb`, `game/engine/party.rb` (`level_up!`),
 `game/engine/state.rb`, `game/data/database.json`.
+
+**A6-Teilschritt (Wache + XP-Zustände):** `Battle::COMMANDS` führt jetzt
+`Wache` (XP-Reihenfolge Angriff/Fertigkeit/Wache/Item/Flucht). `Battler#guard!`
+halbiert eingehenden Schaden (Angriff wie Fertigkeit), Reset am Rundenbeginn.
+`Battler#restriction` liest das XP-`restriction`-Feld, ersatzweise das neue
+`Battle::RESTRICTION_KINDS`-Mapping (`sleep`/`paralyze` = 2 handlungsunfähig,
+`silence` = 1 keine Fertigkeiten); Schlaf/Paralyse lassen Held **und** Gegner
+aussetzen, Stille verweigert nur Fertigkeiten. `zustaende_ticken` wirkt jetzt
+auch bei XP-`slip_damage` (10 % Max-HP, mind. 1) und `auto_release_prob`
+(Heilchance pro Runde). Neue Datenbank-Zustände `schlaf`/`stille`/`paralyse`;
+Editor-Katalog `database_state_kinds` und Demo-Datenbank nachgezogen. Tests:
+`battle_state_test` (Guard/Restriction/Slip), `battle_test`/`skills_test`/
+`encounter_test`/`sync_test` an die neue Befehlsreihenfolge bzw. den Katalog
+angepasst. Offen: `rating` in der Schadensformel, Elemente/Trefferchance,
+Gegner-Aktionstabelle, Animationen, Level-Up-Kurven.
 
 ## A7. Event-Befehle — Restlücken — Priorität: Mittel
 

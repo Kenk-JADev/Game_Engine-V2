@@ -222,9 +222,10 @@ check('Fertigkeitsziele == Battle.skill_scope (enemy/ally/self)') do
   ziele = BATTLE[/%w\[([a-z ]+)\]\.include\?\(art\)/, 1].to_s.split + ['enemy']
   katalog_werte('database_skill_scopes').sort == ziele.sort
 end
-check('Zustandsarten == Gift/Regeneration + Boni aus Battler#state_bonus') do
+check('Zustandsarten == Gift/Regeneration + Boni + Restriction aus der Engine') do
   werte = BATTLE.scan(/state_bonus\('([a-z]+)'\)/).flatten.uniq
-  erwartet = %w[poison regen] + werte.flat_map { |w| ["#{w}_up", "#{w}_down"] }
+  restriction = BATTLE[/RESTRICTION_KINDS = \{([^}]+)\}/, 1].to_s.scan(/'([a-z]+)'\s*=>/).flatten
+  erwartet = %w[poison regen] + werte.flat_map { |w| ["#{w}_up", "#{w}_down"] } + restriction
   katalog_werte('database_state_kinds').sort == erwartet.sort
 end
 check('Common-Event-Auslöser == CommonEvents::TRIGGER') do

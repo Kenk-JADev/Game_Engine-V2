@@ -123,7 +123,9 @@ inline const std::vector<std::string>& database_skill_scopes() {
 inline const std::vector<std::string>& database_state_kinds() {
     static const std::vector<std::string> values{
         "poison", "regen", "atk_up", "atk_down", "def_up", "def_down",
-        "spi_up", "spi_down", "agi_up", "agi_down"
+        "spi_up", "spi_down", "agi_up", "agi_down",
+        // A6: Zustandsarten mit Handlungsbeschränkung (Battle::RESTRICTION_KINDS).
+        "sleep", "silence", "paralyze"
     };
     return values;
 }

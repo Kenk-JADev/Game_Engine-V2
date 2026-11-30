@@ -77,7 +77,24 @@ module Battle
       @defi = defi          # Party::Actor bei Helden, Enemy-Hash bei Gegnern
       @states = []          # 20a: [{ id:, turns: }] (XP: Game_Battler#states)
       @hidden = false       # Etappe 48: XP 335 Enemy Appearance (versteckt)
+      @guarding = false     # A6: Wache (XP Game_Battler#guarding?) - halbiert Schaden
     end
+
+    # A6: Wache/Verteidigen (XP 301 basic=2). Bis zur nächsten eigenen Runde
+    # halbiert sich eingehender Schaden. Wird am Rundenbeginn zurückgesetzt.
+    def guard! = (@guarding = true)
+    def guarding? = @guarding
+    def clear_guard! = (@guarding = false)
+
+    # A6: Handlungsbeschränkung durch Zustände (XP Game_Battler#restriction).
+    # 0 = frei, 1 = keine Fertigkeiten (Stille), 2 = handlungsunfähig
+    # (Schlaf/Paralyse). Der höchste Wert aller aktiven Zustände gilt.
+    def restriction
+      @states.map { |s| Battle.state_restriction(s[:id]) }.max || 0
+    end
+
+    def restricted? = restriction >= 2
+    def silenced? = restriction >= 1
 
     # Etappe 48: XP 335/336 - Sichtbarkeit und Verwandlung. Eine Verwandlung
     # ersetzt die Definition, behält aber HP/MP/Zustände wie ein neuer Gegner
@@ -256,6 +273,20 @@ module Battle
     states_def.find { |h| h.is_a?(Hash) && h['id'].to_s == id.to_s }
   end
 
+  # A6: Zustandsarten mit Handlungsbeschränkung (XP restriction). Schlaf und
+  # Paralyse = 2 (handlungsunfähig), Stille = 1 (keine Fertigkeiten). Diese
+  # Arten speisen auch den Editor-Katalog (database_state_kinds).
+  RESTRICTION_KINDS = { 'sleep' => 2, 'silence' => 1, 'paralyze' => 2 }.freeze
+
+  # Restriction eines Zustands: ein explizites restriction-Feld der Datenbank
+  # hat Vorrang (XP RPG::State#restriction), sonst greift das Kind-Mapping.
+  def self.state_restriction(id)
+    defi = state_def(id) || {}
+    return defi['restriction'].to_i if defi.key?('restriction')
+
+    RESTRICTION_KINDS[defi['kind'].to_s] || 0
+  end
+
   # Gelernte Fertigkeiten eines Helden als Definitionen. Unbekannte IDs
   # (z. B. aus einem älteren Spielstand) werden still übergangen.
   def self.known_skills(battler)
@@ -302,8 +333,8 @@ module Battle
     attr_accessor :can_escape, :can_lose
   end
 
-  # XP-Reihenfolge: Angriff / Fertigkeit / Item / Flucht.
-  COMMANDS = %w[Angriff Fertigkeit Item Flucht].freeze
+  # XP-Reihenfolge: Angriff / Fertigkeit / Wache / Item / Flucht (basic 0..4).
+  COMMANDS = %w[Angriff Fertigkeit Wache Item Flucht].freeze
 
   def self.active? = @active
   def self.in_battle = @active   # RGSS-Lesart ($game_temp.in_battle)
@@ -614,6 +645,13 @@ module Battle
     actor = current_actor
     return finish_round unless actor   # alle durch
 
+    # A6: Schlaf/Paralyse (restriction >= 2) - Held setzt diese Runde aus.
+    if actor.restricted?
+      log("#{actor.name} kann sich nicht bewegen!")
+      next_actor
+      return
+    end
+
     if Rune::Input.pressed?(:up)
       @command_index = (@command_index - 1) % COMMANDS.size
       klick
@@ -631,7 +669,10 @@ module Battle
         @phase = :target
         klick
       when 'Fertigkeit'
-        if known_skills(actor).empty?
+        if actor.silenced?
+          log("#{actor.name} kann keine Fertigkeiten wirken (Stille)!")
+          Rune::Sound.play('ablehnen', 0.6) if defined?(Rune::Sound)
+        elsif known_skills(actor).empty?
           log('Keine Fertigkeiten gelernt!')
           Rune::Sound.play('ablehnen', 0.6) if defined?(Rune::Sound)
         else
@@ -640,6 +681,12 @@ module Battle
           @phase = :skill
           klick
         end
+      when 'Wache'
+        # A6: Wache (XP basic=2) - keine Zielwahl, sofort zum nächsten Helden.
+        actor.guard!
+        @actions << { actor: actor, kind: :guard }
+        log("#{actor.name} geht in Wache")
+        next_actor
       when 'Item'
         if usable_items.empty?
           log('Keine benutzbaren Items!')
@@ -880,6 +927,8 @@ module Battle
         else
           log("#{actor.name}: Item konnte nicht benutzt werden")
         end
+      when :guard
+        actor.guard!   # A6: Wache bleibt bis zur nächsten eigenen Runde aktiv
       end
       # Nach dem letzten Gegner keine späteren Items mehr verbrauchen.
       return if beende_pruefen
@@ -893,6 +942,11 @@ module Battle
     # Gegnerzug: jeder lebende, sichtbare Gegner schlägt einen zufälligen Helden.
     @enemies.each do |g|
       next if g.dead? || g.hidden
+      # A6: Schlaf/Paralyse (restriction >= 2) - Gegner setzt aus.
+      if g.restricted?
+        log("#{g.name} kann sich nicht bewegen!")
+        next
+      end
       ziel = living_actors.sample
       break unless ziel
       angriff(g, ziel, gegner: true)
@@ -935,6 +989,9 @@ module Battle
     @selecting_actor = nil
     @selected_item = nil
     @selected_skill = nil
+    # A6: Wache gilt nur bis zur nächsten eigenen Runde (XP guarding?).
+    @actors.each(&:clear_guard!)
+    @enemies.each(&:clear_guard!)
     @phase = :command
   end
 
@@ -966,6 +1023,7 @@ module Battle
     schaden = ((quelle.atk - ziel.def / 2.0) * (rand * 0.3 + 0.85)).round
     schaden = (schaden * 3).round if kritisch && !gegner
     schaden = (schaden * 1.25).round if kritisch && gegner
+    schaden = (schaden * 0.5).round if ziel.guarding?   # A6: Wache halbiert
     schaden = 1 if schaden < 1
 
     ziel.damage(schaden)
@@ -1006,6 +1064,7 @@ module Battle
     else
       schaden = ((skill['power'] || 10).to_i + quelle.spi * 0.5 - ziel.def / 2.0) *
                 (rand * 0.3 + 0.85)
+      schaden *= 0.5 if ziel.guarding?   # A6: Wache halbiert auch Fertigkeitsschaden
       schaden = [schaden.round, 1].max
       ziel.damage(schaden)
       log("#{quelle.name} wirkt #{name} auf #{ziel.name}: #{schaden} Schaden")
@@ -1043,15 +1102,31 @@ module Battle
           vorher = b.hp
           b.heal([(defi['power'] || 1).to_i, 1].max)
           log("#{b.name}: #{defi['name'] || s[:id]} (+#{b.hp - vorher} HP)") if b.hp > vorher
+        else
+          # A6: XP-Zustände ohne JSON-kind. slip_damage (XP slip_damage?)
+          # kostet pro Runde 10 % der Max-HP (mind. 1), sofern kein eigener
+          # power-Wert gesetzt ist.
+          if defi['slip_damage']
+            schaden = defi['power'] ? [(defi['power']).to_i, 1].max : [(b.max_hp / 10.0).round, 1].max
+            b.damage(schaden)
+            log("#{b.name}: #{defi['name'] || s[:id]} (-#{schaden} HP)")
+            log("#{b.name} fällt!") if b.dead?
+          end
         end
       end
       next if b.dead?
 
       b.states.each { |s| s[:turns] -= 1 }
       b.states.reject! do |s|
+        defi = state_def(s[:id])
+        # A6: XP-Heilchance (auto_release_prob, 0..100) - Zustand kann vor
+        # Ablauf der Dauer von selbst abklingen.
+        if defi && (prob = defi['auto_release_prob'].to_i).positive? && rand(100) < prob
+          log("#{b.name}: #{defi['name'] || s[:id]} klingt ab")
+          next true
+        end
         next false if s[:turns].to_i.positive?
 
-        defi = state_def(s[:id])
         log("#{b.name}: #{defi ? defi['name'] : s[:id]} klingt ab")
         true
       end
