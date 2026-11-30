@@ -61,6 +61,10 @@ wieder freigegeben.
 - **Cross-Compile:** `editor_main.cpp` und `editor_ui_smoke.cpp` mit
   `zig c++ -target x86_64-windows-gnu` EXIT 0 (nur die bekannte Alt-Warnung).
 - **CI:** neuer cpp-logik-Schritt „Playtest-Wächter portabel prüfen (Etappe 49)".
+  **CI grün:** Lauf
+  [46377476554](https://github.com/Kenk-JADev/Game_Engine-V2/actions/runs/46377476554)
+  (`d80a47a`), alle vier Jobs (Hygiene, C++-Logik, Windows-Build inkl. UI-Smoke,
+  Ruby-Engine 62 OK/0/1).
 
 **Grenze:** CI-Grün ersetzt keinen interaktiven Windows-/DPI-/Hardware-GPU-Test.
 Der UI-Smoke prüft synthetische Win32-Nachrichten, keine physische Maus.

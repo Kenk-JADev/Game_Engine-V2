@@ -16,8 +16,9 @@ Windows-UI-Smoke: neuer Ablauf `test_playtest_lock` (Fenster erscheint, Hauptfen
 gesperrt, „Beenden" schließt Fenster + entsperrt + beendet den Kindprozess).
 Cross-Compile `editor_main.cpp`/`editor_ui_smoke.cpp` EXIT 0; json 1121/0,
 catalog 32/0, settings 29/0, prepare48 65/0, editor_workflow 67/0. CI: neuer
-cpp-logik-Schritt „Playtest-Wächter portabel prüfen". Doku:
-`docs/ETAPPE_49_PLAYTEST_SPERRE.md`.
+cpp-logik-Schritt „Playtest-Wächter portabel prüfen". **CI grün:** Lauf
+[46377476554](https://github.com/Kenk-JADev/Game_Engine-V2/actions/runs/46377476554)
+(`d80a47a`), alle vier Jobs. Doku: `docs/ETAPPE_49_PLAYTEST_SPERRE.md`.
 
 ---
 
