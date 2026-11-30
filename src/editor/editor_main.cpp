@@ -62,6 +62,7 @@
 #include "editor/encounter_form.h"
 #include "editor/event_form.h"
 #include "editor/event_clipboard.h"   // B4: Rechtsklick-Kopieren/Einfügen
+#include "editor/event_page_preview.h" // B4: Seitenvorschau (Trigger + Bedingungen)
 #include "editor/event_view_win.h"
 #include "editor/event_rules.h"
 #include "editor/listbox_win.h"
@@ -9444,23 +9445,9 @@ void ev_refresh_pages() {
     }
     if (g_ev.sel_page < 0 || static_cast<size_t>(g_ev.sel_page) >= count) g_ev.sel_page = 0;
     for (size_t i = 0; i < count; ++i) {
-        const JsonValue* page = event_page_view(*e, i);
-        std::string line = "Seite " + std::to_string(i + 1);
-        if (!page) line += "  [ungültiger Eintrag]";
-        else if (event_legacy_page(*e)) line += "  [implizit / Altformat]";
-        else {
-            const JsonValue* cond = page->find("conditions");
-            if (cond && cond->is_obj()) {
-                const JsonValue* sw = cond->find("switch");
-                const JsonValue* va = cond->find("variable");
-                const JsonValue* ss = cond->find("self_switch");
-                if (sw && sw->is_obj()) line += "  [Schalter '" + event_string_view(sw->find("name")) + "']";
-                if (va && va->is_obj()) line += "  [Var '" + event_string_view(va->find("name")) + "']";
-                if (ss && ss->is_obj()) line += "  [Self-Switch '" + event_string_view(ss->find("letter")) + "']";
-                if (!sw && !va && !ss) line += "  [immer/weitere Bedingungen]";
-            } else if (cond && !cond->is_null()) line += "  [Bedingungen ungültig]";
-            else line += "  [immer]";
-        }
+        // B4: lesbare Vorschau (Trigger + Bedingungen) liegt portabel in
+        // event_page_preview und ist kopflos geprüft.
+        const std::string line = event_page_preview(*e, i);
         const std::wstring wide = utf8_to_wide(line);
         const int row = static_cast<int>(SendMessageW(g_ev.list_pages, LB_ADDSTRING, 0, reinterpret_cast<LPARAM>(wide.c_str())));
         SendMessageW(g_ev.list_pages, LB_SETITEMDATA, row, static_cast<LPARAM>(i));

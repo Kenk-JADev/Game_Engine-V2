@@ -26,6 +26,7 @@
 #include "editor/encounter_form.h"
 #include "editor/event_form.h"
 #include "editor/event_clipboard.h"
+#include "editor/event_page_preview.h"
 #include "editor/event_layout.h"
 #include "editor/event_view_win.h"
 #include "editor/listbox_win.h"
@@ -3245,6 +3246,62 @@ void brush_tools_tests() {
           !map_marker_move(map, MapMarkerKind::Event, 5, 1.0, 1.0));
 }
 
+// == B4: Seitenvorschau (Trigger + Bedingungen als lesbare Zeile) ==
+void event_page_preview_tests() {
+    using namespace rune::editor;
+    // Immer-Seite ohne Bedingungen, Trigger Aktion.
+    JsonValue e = json_parse(R"({"pages":[{"trigger":"action","commands":[]}]})");
+    check("Immer-Seite zeigt Trigger und [immer]",
+          event_page_preview(e, 0) == "Seite 1  [Aktion]  [immer]");
+    // Schalter-Bedingung mit an/aus.
+    e = json_parse(R"({"pages":[{"trigger":"touch","conditions":{"switch":{"name":"tor","value":true}}}]})");
+    check("Schalter-Bedingung zeigt Name und an",
+          event_page_preview(e, 0) == "Seite 1  [Berührung]  [Schalter 'tor' an]");
+    e = json_parse(R"({"pages":[{"trigger":"auto","conditions":{"switch":{"name":"tor","value":false}}}]})");
+    check("Schalter-Bedingung zeigt aus",
+          event_page_preview(e, 0) == "Seite 1  [Automatisch]  [Schalter 'tor' aus]");
+    // Variable mit Vergleich und Wert.
+    e = json_parse(R"({"pages":[{"trigger":"parallel","conditions":{"variable":{"name":"gold","op":">=","value":100}}}]})");
+    check("Variablen-Bedingung zeigt Vergleich und Wert",
+          event_page_preview(e, 0) == "Seite 1  [Parallel]  [Var 'gold' >= 100]");
+    // Self-Switch mit Buchstabe und an/aus.
+    e = json_parse(R"({"pages":[{"trigger":"action","conditions":{"self_switch":{"letter":"B","value":true}}}]})");
+    check("Self-Switch-Bedingung zeigt Buchstabe und an",
+          event_page_preview(e, 0) == "Seite 1  [Aktion]  [Self-Switch 'B' an]");
+    // Mehrere Bedingungen in einer Seite.
+    e = json_parse(R"({"pages":[{"trigger":"action","conditions":{"switch":{"name":"a","value":true},"variable":{"name":"b","op":"==","value":1}}}]})");
+    check("mehrere Bedingungen werden beide gezeigt",
+          event_page_preview(e, 0) == "Seite 1  [Aktion]  [Schalter 'a' an]  [Var 'b' == 1]");
+    // Leeres conditions-Objekt = immer/weitere.
+    e = json_parse(R"({"pages":[{"trigger":"action","conditions":{}}]})");
+    check("leeres conditions-Objekt zeigt immer/weitere",
+          event_page_preview(e, 0) == "Seite 1  [Aktion]  [immer/weitere Bedingungen]");
+    // Ungültige Bedingungen (kein Objekt).
+    e = json_parse(R"({"pages":[{"trigger":"action","conditions":5}]})");
+    check("nicht-Objekt-Bedingungen werden gekennzeichnet",
+          event_page_preview(e, 0) == "Seite 1  [Aktion]  [Bedingungen ungültig]");
+    // Ungültiger Trigger.
+    e = json_parse(R"({"pages":[{"trigger":"quatsch","commands":[]}]})");
+    check("unbekannter Trigger wird gekennzeichnet",
+          event_page_preview(e, 0) == "Seite 1  [Trigger?]  [immer]");
+    // Mehrere Seiten: Nummerierung.
+    e = json_parse(R"({"pages":[{"trigger":"action"},{"trigger":"touch"}]})");
+    check("zweite Seite trägt Nummer 2", event_page_preview(e, 1) == "Seite 2  [Berührung]  [immer]");
+    // Implizite Altformat-Seite (keine pages).
+    e = json_parse(R"({"commands":[{"cmd":"text","lines":["x"]}]})");
+    check("Altformat-Seite wird gekennzeichnet",
+          event_page_preview(e, 0) == "Seite 1  [implizit / Altformat]");
+    // Ungültiger Seitenindex.
+    check("ungültiger Seitenindex wird gekennzeichnet",
+          event_page_preview(e, 5) == "Seite 6  [ungültiger Eintrag]");
+    // Trigger-Label und an/aus direkt.
+    check("Trigger-Labels in Reihenfolge",
+          std::string(event_trigger_label(0)) == "Aktion" && std::string(event_trigger_label(3)) == "Parallel" &&
+          std::string(event_trigger_label(9)) == "Trigger?");
+    check("an/aus-Zuordnung", std::string(event_condition_on_off(0)) == "an" &&
+          std::string(event_condition_on_off(1)) == "aus" && std::string(event_condition_on_off(-1)) == "?");
+}
+
 // == B4: Event-Zwischenablage und Rechtsklick-Kontextmenü ==
 void event_clipboard_tests() {
     using namespace rune::editor;
@@ -4269,6 +4326,7 @@ int main(int argc, char** argv) {
     map_tree_icons_tests();
     icon_alpha_tests();
     brush_tools_tests();
+    event_page_preview_tests();
     event_clipboard_tests();
     sky_tests();
     script_editor_tests();

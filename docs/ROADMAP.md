@@ -582,7 +582,11 @@ die gewählte Form steht in `editor_settings.json`. Tests: `tools/json_test.cpp`
     `tools/json_test.cpp` (Ablage tief, Einfügen, Kontext-Entscheidung).
   - Befehlsliste: Suchen/Filter, Umsortieren per Drag, Mehrfachauswahl,
     Kopieren/Einfügen von Befehlen und ganzen Events.
-  - Seitenvorschau (Bedingungen als lesbare Zeile), Trigger-Icon je Seite.
+  - ✅ **Seitenvorschau** (Bedingungen als lesbare Zeile) mit Trigger je Seite:
+    `event_page_preview.h` rendert Nummer, Trigger (Aktion/Berührung/Automatisch/
+    Parallel) und Bedingungen (Schalter mit an/aus, Variable mit Vergleich und
+    Wert, Self-Switch mit Buchstabe). F6-Seitenliste nutzt sie; kopflos geprüft
+    in `tools/json_test.cpp`. ⚠️ Trigger als Icon statt Text steht noch aus.
 
 **Dateien:** `event_command_settings.h`, `event_command_settings_win.h`,
 `event_form.h`, `event_view_win.h`, `map_interaction.h`.
