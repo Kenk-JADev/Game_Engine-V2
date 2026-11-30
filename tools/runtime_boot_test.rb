@@ -380,7 +380,9 @@ if ARGV[0] == '--playtest-child'
           Battle.enemies.each { |enemy| enemy.instance_variable_set(:@atk, 0) }
           frame.call(:down)   # Fertigkeit
           frame.call(nil)
-          frame.call(:down)   # Item (dritter Befehl seit 20a)
+          frame.call(:down)   # Wache (A6)
+          frame.call(nil)
+          frame.call(:down)   # Item (vierter Befehl seit A6)
           frame.call(:enter)
           frame.call(:enter)  # gehalten: keine zweite Bestätigung
           held_item = Battle.phase == :item && Battle.actions.empty?

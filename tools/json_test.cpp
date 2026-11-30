@@ -1317,9 +1317,12 @@ void database_catalog_tests(const std::string& wurzel) {
     check("Fertigkeitsarten und Ziele wie in der Engine",
           database_skill_kinds() == std::vector<std::string>{"damage", "heal", "buff"} &&
           database_skill_scopes() == std::vector<std::string>{"enemy", "ally", "self"});
-    check("Zustandsarten decken Gift, Regeneration und alle Wert-Boni",
-          database_state_kinds().size() == 10 &&
+    check("Zustandsarten decken Gift, Regeneration, Wert-Boni und Restriction",
+          database_state_kinds().size() == 13 &&
           database_choice_valid(database_area_fields(8)[2], "agi_down") &&
+          database_choice_valid(database_area_fields(8)[2], "sleep") &&
+          database_choice_valid(database_area_fields(8)[2], "silence") &&
+          database_choice_valid(database_area_fields(8)[2], "paralyze") &&
           !database_choice_valid(database_area_fields(8)[2], "mp_up"));
     check("Common-Event-Auslöser wie CommonEvents::TRIGGER",
           database_common_triggers() == std::vector<std::string>{"none", "autorun", "parallel"});
