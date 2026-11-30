@@ -24,6 +24,7 @@
 #include "editor/tileset_layout.h"
 #include "editor/script_layout.h"
 #include "editor/map_dialog_layout.h"
+#include "editor/script_syntax.h"
 #include "editor/database_layout.h"
 #include "editor/encounter_check.h"
 #include "editor/encounter_form.h"
@@ -1630,6 +1631,150 @@ void tileset_layout_tests() {
     check("außerhalb wird abgelehnt", !tileset_control_fits(TILESET_CLIENT_WIDTH + 1, 10));
     check("unterhalb wird abgelehnt", !tileset_control_fits(10, TILESET_CLIENT_HEIGHT + 1));
     check("negative Kanten abgelehnt", !tileset_control_fits(-1, 10) && !tileset_control_fits(10, -1));
+}
+
+void script_syntax_tests() {
+    using namespace rune::editor;
+    std::printf("== Editor: F11 Syntaxfarben (RGSS-Tokenizer) ==\n");
+    using K = ScriptTokenKind;
+    const auto at = [](const std::vector<ScriptToken>& t, std::size_t pos) {
+        for (const ScriptToken& k : t)
+            if (pos >= k.start && pos < k.start + k.length) return k.kind;
+        return K::Plain;
+    };
+    const auto len_at = [](const std::vector<ScriptToken>& t, std::size_t pos) -> std::size_t {
+        for (const ScriptToken& k : t)
+            if (pos >= k.start && pos < k.start + k.length) return k.length;
+        return 0;
+    };
+
+    std::vector<ScriptToken> t = script_tokenize("def foo");
+    check("def ist Schlüsselwort", at(t, 0) == K::Keyword && len_at(t, 0) == 3);
+    check("Methodenname bleibt schlicht", at(t, 4) == K::Plain);
+    t = script_tokenize("class Scene_Map");
+    check("class ist Schlüsselwort", at(t, 0) == K::Keyword);
+    check("Klassenname ist Konstante", at(t, 6) == K::Constant);
+    t = script_tokenize("x = 42 # Rest");
+    check("Zahl erkannt", at(t, 4) == K::Number && len_at(t, 4) == 2);
+    check("Kommentar bis Zeilenende", at(t, 7) == K::Comment && len_at(t, 7) == 6);
+    t = script_tokenize("a = 1\nb = 2");
+    check("Kommentar endet an der Zeile", script_tokenize("# nur\nx").size() == 1);
+    check("zweite Zeile unabhängig", at(t, 10) == K::Number);
+
+    // Strings: Escapes und # im String sind kein Kommentar.
+    t = script_tokenize("s = \"a\\\"b # c\"");
+    check("String mit Escape", at(t, 4) == K::String);
+    check("Raute im String ist kein Kommentar", at(t, 10) == K::String);
+    t = script_tokenize("s = 'x'");
+    check("einfacher String", at(t, 4) == K::String && len_at(t, 4) == 3);
+    check("String darf über Zeilen gehen", at(script_tokenize("\"a\nb\""), 2) == K::String);
+
+    // Zahlenformen.
+    check("Hexzahl", len_at(script_tokenize("0xFF"), 0) == 4);
+    check("Unterstrich in Zahl", len_at(script_tokenize("1_000"), 0) == 5);
+    check("Kommazahl", len_at(script_tokenize("1.5"), 0) == 3);
+    check("Exponent", len_at(script_tokenize("2e3"), 0) == 3);
+    t = script_tokenize("1.times");
+    check("Punkt vor Methode gehört nicht zur Zahl", len_at(t, 0) == 1 && at(t, 2) == K::Plain);
+
+    // Symbole, Scope, Ternär.
+    check("Symbol erkannt", at(script_tokenize(":ready"), 0) == K::Symbol);
+    t = script_tokenize("A::B");
+    check("Scope ist kein Symbol", at(t, 1) == K::Plain && at(t, 3) == K::Constant);
+    check("Ternär-Doppelpunkt ist kein Symbol", at(script_tokenize("a ? b : c"), 6) == K::Plain);
+
+    // Variablen.
+    t = script_tokenize("$game_player.hp");
+    check("globale Variable", at(t, 0) == K::Global && len_at(t, 0) == 12);
+    check("Instanzvariable", at(script_tokenize("@hp"), 0) == K::Instance);
+    check("Klassenvariable", len_at(script_tokenize("@@count"), 0) == 7);
+    check("defined? als Schlüsselwort", at(script_tokenize("defined?(x)"), 0) == K::Keyword);
+
+    // Blockkommentar =begin/=end.
+    t = script_tokenize("=begin\nx = 1\n=end\ny = 2");
+    check("=begin eröffnet Blockkommentar", at(t, 0) == K::Comment);
+    check("Code im Block bleibt Kommentar", at(t, 8) == K::Comment);
+    check("nach =end wieder Code", at(t, 22) == K::Number);
+    check("=begin mitten in der Zeile ist keiner", at(script_tokenize("x =begin"), 2) == K::Plain);
+
+    // Invarianten über einem grösseren Beispiel: geordnet, überlappungsfrei, im Text.
+    const std::string sample =
+        "class Scene_Test < Scene_Base\n"
+        "  # Kommentar\n"
+        "  def initialize\n"
+        "    @hp = 100\n"
+        "    $game_party.add(:item, 1.5)\n"
+        "    super\n"
+        "  end\n"
+        "end\n";
+    t = script_tokenize(sample);
+    bool ordered = true, inside = true;
+    std::size_t prev_end = 0;
+    for (const ScriptToken& k : t) {
+        if (k.start < prev_end) ordered = false;
+        if (k.length == 0 || k.start + k.length > sample.size()) inside = false;
+        prev_end = k.start + k.length;
+    }
+    check("Bereiche geordnet und überlappungsfrei", ordered);
+    check("Bereiche liegen im Text", inside);
+    check("Tokenizer verändert den Text nicht", sample.find("$game_party.add(:item, 1.5)") != std::string::npos);
+
+    // Palette: jede Art hat eine eigene Farbe, schlicht ist Schwarz.
+    const K kinds[] = { K::Keyword, K::Comment, K::String, K::Number, K::Symbol, K::Constant, K::Global, K::Instance };
+    bool distinct = true;
+    for (std::size_t a = 0; a < 8; ++a) {
+        if (script_colorref(kinds[a]) == script_colorref(K::Plain)) distinct = false;
+        for (std::size_t b = a + 1; b < 8; ++b)
+            if (script_colorref(kinds[a]) == script_colorref(kinds[b])) distinct = false;
+    }
+    check("Palette: eigene Farbe je Art", distinct);
+    check("schlicht ist Schwarz", script_colorref(K::Plain) == 0);
+    check("COLORREF-Layout (BBGGRR)", script_colorref(K::Keyword) == 200UL << 16);
+
+    // Sehr grosse Skripte werden nicht gefärbt (Editor bleibt flüssig).
+    check("kleine Skripte werden gefärbt", script_highlight_worthwhile(4096));
+    check("Grenze wird gefärbt", script_highlight_worthwhile(SCRIPT_HIGHLIGHT_MAX));
+    check("riesige Skripte bleiben schlicht", !script_highlight_worthwhile(SCRIPT_HIGHLIGHT_MAX + 1));
+    check("leerer Text liefert keine Bereiche", script_tokenize("").empty());
+
+    // UTF-16-Umsetzung: RichEdit zählt Codeeinheiten, der Tokenizer Bytes.
+    const auto to_u8 = [](const std::u16string& w) {
+        std::string s;
+        for (std::size_t i = 0; i < w.size(); ++i) {
+            unsigned int c = w[i];
+            if (c >= 0xD800u && c <= 0xDBFFu && i + 1 < w.size()) {
+                const unsigned int lo = w[i + 1];
+                if (lo >= 0xDC00u && lo <= 0xDFFFu) {
+                    c = 0x10000u + ((c - 0xD800u) << 10) + (lo - 0xDC00u);
+                    ++i;
+                }
+            }
+            const auto put = [&s](unsigned int v) { s.push_back(static_cast<char>(v & 0xFFu)); };
+            if (c < 0x80u) put(c);
+            else if (c < 0x800u) { put(0xC0u | (c >> 6)); put(0x80u | (c & 0x3Fu)); }
+            else if (c < 0x10000u) { put(0xE0u | (c >> 12)); put(0x80u | ((c >> 6) & 0x3Fu)); put(0x80u | (c & 0x3Fu)); }
+            else { put(0xF0u | (c >> 18)); put(0x80u | ((c >> 12) & 0x3Fu));
+                   put(0x80u | ((c >> 6) & 0x3Fu)); put(0x80u | (c & 0x3Fu)); }
+        }
+        return s;
+    };
+    const auto roundtrip = [&](const std::u16string& w) {
+        return script_tokens_utf16(w, script_tokenize(to_u8(w)));
+    };
+    std::vector<ScriptToken> w16 = roundtrip(u"x = 42");
+    check("UTF-16 ohne Umlaute deckungsgleich", w16.size() == 1 && w16[0].start == 4 && w16[0].length == 2);
+    // "ä" ist 2 Bytes, aber eine UTF-16-Einheit — die Zahl darf nicht wandern.
+    w16 = roundtrip(u"# äöüß\nx = 42");
+    check("Umlaute verschieben die Zahl nicht", w16.size() == 2 && w16[1].start == 11 &&
+          w16[1].length == 2 && w16[1].kind == K::Number);
+    // "# äöüß" sind 6 UTF-16-Einheiten, aber 10 UTF-8-Bytes.
+    check("Kommentar mit Umlauten korrekt begrenzt", w16[0].start == 0 && w16[0].length == 6);
+    // Ein Emoji ist 4 Bytes und ZWEI UTF-16-Einheiten (Surrogatpaar).
+    w16 = roundtrip(u"# \U0001F600\nx = 7");
+    check("Surrogatpaar korrekt übersetzt", w16.size() == 2 && w16[1].start == 9 && w16[1].length == 1);
+    // "\"ä\"" sind 3 UTF-16-Einheiten, aber 4 UTF-8-Bytes.
+    check("Umlaut im String", roundtrip(u"s = \"ä\"")[0].length == 3);
+    check("leere Umsetzung bleibt leer", script_tokens_utf16(u"", script_tokenize("")).empty());
 }
 
 void map_dialog_layout_tests() {
@@ -4847,6 +4992,7 @@ int main(int argc, char** argv) {
     database_numbered_tests();
     tileset_layout_tests();
     script_layout_tests();
+    script_syntax_tests();
     map_dialog_layout_tests();
     database_layout_tests();
     map_document_tests(wurzel);
