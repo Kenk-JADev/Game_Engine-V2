@@ -368,6 +368,48 @@ check('Sprite_Timer: Bitmap 88x48 mit Font 32') do
 end
 timer.dispose
 
+puts '== A8/S5: Graphics.freeze/transition (Bindung + kopfloser Fallback) =='
+# Kopflos: der Rune::Gfx-Stub kennt freeze_frame/transition nicht — beide
+# Aufrufe müssen als Zustandsmerker durchgehen, ohne das Modul einzufrieren.
+check('freeze ohne Bindung: nur Zustandsmerker, Modul bleibt offen') do
+  Graphics.freeze
+  Graphics.frozen? && !Rune::Gfx.frozen?
+end
+check('transition ohne Bindung: liefert Frames, hebt freeze auf') do
+  Graphics.transition(12) == 12 && !Graphics.frozen?
+end
+check('transition: Default 8, negative Dauer wird 0, RGSS-Zusatzargumente ok') do
+  Graphics.transition == 8 && Graphics.transition(-3) == 0 &&
+    Graphics.transition(5, '001', 40) == 5
+end
+# Mit Bindung: freeze_frame/transition am Stub nachrüsten (wie die C++-Seite).
+module Rune
+  module Gfx
+    FREEZE_CALLS = []
+    def self.freeze_frame = (FREEZE_CALLS << :freeze)
+    def self.transition(n) = (FREEZE_CALLS << [:transition, n]; n)
+  end
+end
+check('freeze mit Bindung: ruft Rune::Gfx.freeze_frame') do
+  Rune::Gfx::FREEZE_CALLS.clear
+  Graphics.freeze
+  Graphics.frozen? && Rune::Gfx::FREEZE_CALLS == [:freeze]
+end
+check('transition mit Bindung: reicht Frames durch und liefert sie zurück') do
+  Rune::Gfx::FREEZE_CALLS.clear
+  ok = Graphics.transition(10) == 10 && !Graphics.frozen?
+  ok && Rune::Gfx::FREEZE_CALLS == [[:transition, 10]]
+end
+check('transition mit Bindung: negative Dauer wird vor der Bindung zu 0') do
+  Rune::Gfx::FREEZE_CALLS.clear
+  Graphics.transition(-2) == 0 && Rune::Gfx::FREEZE_CALLS == [[:transition, 0]]
+end
+Rune::Gfx.singleton_class.send(:remove_method, :freeze_frame, :transition)
+check('ohne Bindung fällt transition wieder auf den Zustandsmerker zurück') do
+  Graphics.freeze
+  Graphics.transition(3) == 3 && !Graphics.frozen? && !Rune::Gfx.frozen?
+end
+
 puts
 puts($fail.zero? ? 'RGSS-GRAPHICS-TEST OK (0 Fehler)' : "RGSS-GRAPHICS-TEST FEHLGESCHLAGEN (#{$fail} Fehler)")
 exit($fail.zero? ? 0 : 1)

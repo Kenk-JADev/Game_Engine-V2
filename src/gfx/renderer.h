@@ -18,6 +18,7 @@
 #include "gfx/post_settings.h"
 #include "gfx/texture_filter.h"
 #include "gfx/water_settings.h"
+#include "gfx/frame_transition.h"
 
 #include <chrono>
 
@@ -51,6 +52,13 @@ public:
     bool init(HWND hwnd, int width, int height, bool warp = false);
     void shutdown();
     void resize(int width, int height);
+
+    // A8/S5: Graphics.freeze/transition. freeze friert das zuletzt gezeigte Bild
+    // ein (Snapshot); transition blendet es über `frames` Frames zum neuen Bild
+    // aus. Ohne gültige Snapshot-Ziele bleiben die Aufrufe wirkungslos.
+    void freeze_frame();
+    int  start_transition(int frames);
+    bool transition_active() const { return m_transition.active(); }
 
     void begin_frame(const math::Mat4& view_proj, const math::Vec3& eye = math::Vec3{});
     void push_box(const math::Vec3& pos, const math::Vec3& size,
@@ -176,6 +184,11 @@ private:
     void release_post();
     bool post_active() const { return m_post.any() && m_scene_rtv != nullptr; }
     void render_post();
+    // A8/S5: Frame-Snapshot für freeze/transition.
+    bool create_freeze_targets(int width, int height);
+    void release_freeze_targets();
+    void capture_last_frame();        // Backbuffer -> m_freeze_last_tex (vor Present)
+    void render_freeze_blend();       // eingefrorenes Bild über das neue Bild mischen
 
     HWND                     m_hwnd = nullptr;
     int                      m_width = 0;
@@ -328,6 +341,16 @@ private:
     ID3D11PixelShader*       m_smaa_neigh_ps = nullptr;
     ID3D11Buffer*            m_post_cb = nullptr;
     ID3D11SamplerState*      m_post_samp = nullptr;
+    // A8/S5: freeze/transition. m_freeze_last_tex hält das zuletzt präsentierte
+    // Bild (jeden Frame kopiert); freeze_frame snapshottet es nach m_freeze_tex,
+    // render_freeze_blend mischt es mit fallender Deckkraft über das neue Bild.
+    ID3D11Texture2D*         m_freeze_last_tex = nullptr;
+    ID3D11Texture2D*         m_freeze_tex = nullptr;
+    ID3D11ShaderResourceView* m_freeze_srv = nullptr;
+    ID3D11PixelShader*       m_freeze_ps = nullptr;
+    ID3D11Buffer*            m_freeze_cb = nullptr;
+    ID3D11BlendState*        m_freeze_blend = nullptr;
+    FrameTransition          m_transition;
 };
 
 } // namespace rune::gfx

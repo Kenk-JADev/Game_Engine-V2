@@ -21,7 +21,9 @@
 #      Integer-IDs. Integer-Argumente werden per to_s übernommen - Scripts
 #      können beide Formen nutzen, $game_self_switches versteht zusätzlich
 #      das XP-Schlüsselformat [karte, event_id, buchstabe].
-#    - Graphics.freeze/transition sind Zustandsmerker ohne Bild-Effekt:
+#    - Graphics.freeze/transition blenden echt über (A8/S5): freeze nimmt
+#      einen C++-Frame-Snapshot (Rune::Gfx.freeze_frame), transition mischt
+#      ihn über `frames` Frames aus. Kopflos bleiben beide Zustandsmerker.
 #      Den Frame-Takt gibt die Engine vor (Rune.tick), nicht das Script.
 #    - Audio-Pitch wird ignoriert (prozedurale Sounds kennen keine Tonhöhe),
 #      Lautstärke ist wie bei RGSS 0..100.
@@ -906,9 +908,18 @@ module Graphics
     Fade.start('ein', frames.to_f / @frame_rate.to_f)
   end
 
-  # freeze/transition: Zustand merken, kein Bild-Effekt (siehe Kopfdoku).
+  # A8/S5: freeze snapshottet das zuletzt gezeigte Bild (Rune::Gfx.freeze_frame,
+  # C++-Frame-Snapshot); transition blendet es über `frames` Frames zum neuen
+  # Bild aus. Kopflos (ohne Bindung) bleiben beide reine Zustandsmerker.
+  # freeze_frame statt freeze: Object#freeze existiert immer, der respond_to?-
+  # Guard muss die Bindung sicher erkennen können.
+  # varchar/vague (RGSS-Übergangstextur) werden akzeptiert; die Engine blendet
+  # linear — eine Muster-Textur ist nicht Teil des 640x480-Vertrags.
   def self.freeze
     @frozen = true
+    if defined?(Rune::Gfx) && Rune::Gfx.respond_to?(:freeze_frame)
+      Rune::Gfx.freeze_frame
+    end
   end
 
   def self.frozen?
@@ -917,7 +928,13 @@ module Graphics
 
   def self.transition(frames = 8, _varchar = '00', _vague = 20)
     @frozen = false
-    frames
+    n = frames.to_i
+    n = 0 if n < 0
+    if defined?(Rune::Gfx) && Rune::Gfx.respond_to?(:transition)
+      Rune::Gfx.transition(n)
+    else
+      n
+    end
   end
 
   # A8/B-3: XP ruft frame_reset nach langen Operationen (Kartenwechsel,

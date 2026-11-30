@@ -175,7 +175,7 @@ Tilemap→3D-Terrain (A10).
 
 | Modul | Stand heute | Lücke | Ausbau |
 |---|---|---|---|
-| `Graphics` | ✅ frame_rate/count, fadeout/fadein, brightness | `freeze`/`transition` sind No-Op; `Graphics.width/height`, `play_movie` | freeze = Frame einfrieren, transition = Überblendung (Stufe S5); Auflösung als 640×480-Vertrag |
+| `Graphics` | ✅ frame_rate/count, fadeout/fadein, brightness, freeze/transition (S5) | `Graphics.width/height`, `play_movie` | freeze = Frame-Snapshot, transition = Überblendung (S5 ✅); Auflösung als 640×480-Vertrag |
 | `Input` | ✅ Konstanten, trigger?/press?/repeat?/dir4 | `dir8`, `Input.update`-Vertrag, Tasten-Mapping | dir8 + vollständiges RGSS-Tastenmodell |
 | `Audio` | ✅ Datei (WAV/OGG/MP3), Pitch, fade, memorize/restore | `Audio.bgm_pos`/`se_pos` selten gebraucht | Rest-API nachziehen, wo Skripte sie erwarten |
 
@@ -318,7 +318,7 @@ ablauf nutzt noch die vorinstallierten Engine-Module. Stufen aus dem Stufenplan:
 | S2 | Wrapper 000–004 (`GameTemp/System/Switches/Variables/SelfSwitches`) live gekoppelt | ✅ |
 | S3 | `RPG::*`-Datenmodell als JSON-Adapter (→ A1) | ✅ |
 | S4 | `Bitmap` echt: Dateiladen, blt, draw_text, Pixel (→ A3) | ✅ |
-| S5 | `Graphics.freeze/transition`, Audio-Pitch (Pitch ✅, freeze ❌) | ️ teilweise |
+| S5 | `Graphics.freeze/transition` (C++-Frame-Snapshot + Überblendung), Audio-Pitch | ✅ |
 | S6 | Szenenadapter: `$scene.main` als Fiber pro Engine-Tick | ✅ |
 | S7 | `Window_*`-Klassen (015–031) auf Rune3D-Fenster (→ A3) | ✅ |
 | S8 | `Tilemap`/`Plane` als 3D-Adapter (→ A10) | ❌ offen |
@@ -758,8 +758,8 @@ saturation: 1.2, ... }`, `nil` schaltet ab, `Rune::Gfx.post` liest.
 5. B1/B2/B9 Editor-Layout, Werkzeuge, DPI/Undo/Einstellungen — tägliche DX;
    B4/B5 grafische Befehls-/Datenbank-Bedienung.
 
-**Danach (Mittel):** A2 `$game_*`-Feinheiten, A4 Graphics.freeze/Input.dir8,
-A7 Befehls-Restlücken, restliche XP-Stufen (S5/S8), B3 Kartenbaum, B6
+**Danach (Mittel):** A2 `$game_*`-Feinheiten, A4 Input.dir8,
+A7 Befehls-Restlücken, restliche XP-Stufen (S8), B3 Kartenbaum, B6
 Syntaxfarben, B7 Tileset/Asset-Browser, B8 Playtest-/Diagnose-Ausbau, A9
 Dateischutz.
 

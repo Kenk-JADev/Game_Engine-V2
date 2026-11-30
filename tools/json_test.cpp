@@ -32,6 +32,7 @@
 #include "gfx/texture_filter.h"
 #include "gfx/model_loader.h"
 #include "gfx/water_settings.h"
+#include "gfx/frame_transition.h"
 #include "editor/event_layout.h"
 #include "editor/event_view_win.h"
 #include "editor/listbox_win.h"
@@ -3465,6 +3466,26 @@ void event_command_copy_tests() {
           edit.value.find("pages")->arr[0].find("commands")->arr[0].find("text")->str == "original");
 }
 
+// == A8/S5: Graphics.freeze/transition — portable Zustandsmaschine ==
+void frame_transition_tests() {
+    using namespace rune::gfx;
+    FrameTransition t;
+    check("Start: keine Überblendung, nicht eingefroren", !t.active() && !t.frozen && t.overlay_alpha() == 0.0f);
+    t.freeze();
+    check("freeze merkt den Zustand", t.frozen && !t.active());
+    check("transition setzt Dauer und hebt freeze auf", t.transition(8) == 8 && !t.frozen && t.active() && t.remaining == 8);
+    check("erster Overlay-Frame ist ganz das alte Bild", t.overlay_alpha() == 1.0f);
+    t.advance();
+    check("Deckkraft sinkt mit den Frames", t.remaining == 7 && t.overlay_alpha() == 7.0f / 8.0f);
+    for (int i = 0; i < 7; ++i) t.advance();
+    check("nach 8 Frames ist die Überblendung fertig", !t.active() && t.remaining == 0 && t.overlay_alpha() == 0.0f);
+    check("transition(0) blendet nicht", t.transition(0) == 0 && !t.active());
+    check("negative Dauer wird zu 0", t.transition(-5) == 0 && !t.active());
+    t.transition(4);
+    t.reset();
+    check("reset räumt Zustand und Dauer ab", !t.active() && !t.frozen && t.total == 0);
+}
+
 // == B4: Befehlsliste — Suche/Filter, Mehrfachauswahl, Umsortieren (Drag) ==
 void event_command_list_tests() {
     using namespace rune::editor;
@@ -4602,6 +4623,7 @@ int main(int argc, char** argv) {
     water_settings_tests();
     event_command_copy_tests();
     event_command_list_tests();
+    frame_transition_tests();
     event_page_preview_tests();
     event_clipboard_tests();
     sky_tests();

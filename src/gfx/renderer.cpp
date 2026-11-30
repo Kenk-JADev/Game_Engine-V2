@@ -601,6 +601,17 @@ float4 AAPS(PostVSOut i) : SV_TARGET
     float3 aa = (lB < lMin || lB > lMax) ? rgbA : rgbB;
     return float4(lerp(rgbM, aa, gSmaa.x), 1.0f);
 }
+
+// A8/S5: freeze/transition — das eingefrorene Bild mit fallender Deckkraft über
+// das neue Bild mischen (eigene Register, damit die Post-Pässe ungestört bleiben).
+Texture2D    gFreeze     : register(t5);
+SamplerState gFreezeSamp : register(s5);
+cbuffer FreezeCB : register(b5) { float4 gFreezeParams; };   // x = Deckkraft
+float4 FreezePS(PostVSOut i) : SV_TARGET
+{
+    float3 rgb = gFreeze.Sample(gFreezeSamp, i.uv).rgb;
+    return float4(rgb, saturate(gFreezeParams.x));
+}
 )";
 
 // ---------------------------------------------------------------- SMAA (C2+)
@@ -938,6 +949,9 @@ bool Renderer::init(HWND hwnd, int width, int height, bool warp) {
     if (!create_cube()) return false;
     if (!create_post(width, height)) return false;
     if (!create_water()) return false;
+    // A8/S5: freeze/transition ist optional — schlägt der Aufbau fehl, bleibt
+    // das Feature ein No-Op (Ruby-seitig gibt es denselben Fallback).
+    if (!create_freeze_targets(width, height)) release_freeze_targets();
 
     m_width = width;
     m_height = height;
@@ -1520,6 +1534,116 @@ void Renderer::render_post() {
     }
 }
 
+// A8/S5: Snapshot-Ziele für freeze/transition (Backbuffer-Format, volle Auflösung).
+bool Renderer::create_freeze_targets(int width, int height) {
+    release_freeze_targets();
+    if (!m_device || width <= 0 || height <= 0) return false;
+    D3D11_TEXTURE2D_DESC td{};
+    td.Width = static_cast<UINT>(width); td.Height = static_cast<UINT>(height);
+    td.MipLevels = 1; td.ArraySize = 1;
+    td.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+    td.SampleDesc.Count = 1;
+    td.Usage = D3D11_USAGE_DEFAULT;
+    td.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+    HRESULT h = m_device->CreateTexture2D(&td, nullptr, &m_freeze_last_tex);
+    if (FAILED(h)) { log_error("Freeze-Last-Textur fehlgeschlagen: " + hresult_text(h)); return false; }
+    h = m_device->CreateTexture2D(&td, nullptr, &m_freeze_tex);
+    if (FAILED(h)) { log_error("Freeze-Textur fehlgeschlagen: " + hresult_text(h)); return false; }
+    h = m_device->CreateShaderResourceView(m_freeze_tex, nullptr, &m_freeze_srv);
+    if (FAILED(h)) { log_error("Freeze-SRV fehlgeschlagen: " + hresult_text(h)); return false; }
+    D3D11_BLEND_DESC bd{};
+    bd.RenderTarget[0].BlendEnable = TRUE;
+    bd.RenderTarget[0].SrcBlend = D3D11_BLEND_SRC_ALPHA;
+    bd.RenderTarget[0].DestBlend = D3D11_BLEND_INV_SRC_ALPHA;
+    bd.RenderTarget[0].BlendOp = D3D11_BLEND_OP_ADD;
+    bd.RenderTarget[0].SrcBlendAlpha = D3D11_BLEND_ONE;
+    bd.RenderTarget[0].DestBlendAlpha = D3D11_BLEND_INV_SRC_ALPHA;
+    bd.RenderTarget[0].BlendOpAlpha = D3D11_BLEND_OP_ADD;
+    bd.RenderTarget[0].RenderTargetWriteMask = D3D11_COLOR_WRITE_ENABLE_ALL;
+    h = m_device->CreateBlendState(&bd, &m_freeze_blend);
+    if (FAILED(h)) { log_error("Freeze-Blend fehlgeschlagen: " + hresult_text(h)); return false; }
+    D3D11_BUFFER_DESC cbd{};
+    cbd.ByteWidth = 16;   // float4 gFreezeParams
+    cbd.Usage = D3D11_USAGE_DYNAMIC;
+    cbd.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
+    cbd.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
+    h = m_device->CreateBuffer(&cbd, nullptr, &m_freeze_cb);
+    if (FAILED(h)) { log_error("Freeze-CB fehlgeschlagen: " + hresult_text(h)); return false; }
+    ID3DBlob* b = nullptr;
+    if (!compile_post_stage("FreezePS", "ps_5_0", &b)) return false;
+    h = m_device->CreatePixelShader(b->GetBufferPointer(), b->GetBufferSize(), nullptr, &m_freeze_ps);
+    b->Release();
+    if (FAILED(h)) { log_error("Freeze-PS fehlgeschlagen: " + hresult_text(h)); return false; }
+    return true;
+}
+
+void Renderer::release_freeze_targets() {
+    if (m_freeze_ps) { m_freeze_ps->Release(); m_freeze_ps = nullptr; }
+    if (m_freeze_cb) { m_freeze_cb->Release(); m_freeze_cb = nullptr; }
+    if (m_freeze_blend) { m_freeze_blend->Release(); m_freeze_blend = nullptr; }
+    if (m_freeze_srv) { m_freeze_srv->Release(); m_freeze_srv = nullptr; }
+    if (m_freeze_tex) { m_freeze_tex->Release(); m_freeze_tex = nullptr; }
+    if (m_freeze_last_tex) { m_freeze_last_tex->Release(); m_freeze_last_tex = nullptr; }
+    m_transition.reset();
+}
+
+// Das zuletzt präsentierte Bild sichern (Backbuffer -> m_freeze_last_tex).
+void Renderer::capture_last_frame() {
+    if (!m_freeze_last_tex || !m_swap || !m_context) return;
+    ID3D11Texture2D* back = nullptr;
+    if (FAILED(m_swap->GetBuffer(0, IID_ID3D11Texture2D, reinterpret_cast<void**>(&back))) || !back) return;
+    m_context->CopySubresourceRegion(m_freeze_last_tex, 0, 0, 0, 0, back, 0, nullptr);
+    back->Release();
+}
+
+// A8/S5: das zuletzt gezeigte Bild einfrieren (Snapshot für die Überblendung).
+void Renderer::freeze_frame() {
+    m_transition.freeze();
+    if (!m_freeze_tex || !m_freeze_last_tex || !m_context) return;
+    m_context->CopySubresourceRegion(m_freeze_tex, 0, 0, 0, 0, m_freeze_last_tex, 0, nullptr);
+}
+
+int Renderer::start_transition(int frames) {
+    return m_transition.transition(frames);
+}
+
+// Eingefrorenes Bild mit fallender Deckkraft über das neue Bild mischen.
+void Renderer::render_freeze_blend() {
+    if (!m_transition.active()) return;
+    if (!m_freeze_srv || !m_freeze_ps || !m_freeze_cb || !m_freeze_blend ||
+        !m_post_vs || !m_post_samp || !m_rtv) {
+        m_transition.advance();   // ohne Ziele die Dauer trotzdem herunterzählen
+        return;
+    }
+    m_context->OMSetRenderTargets(1, &m_rtv, nullptr);
+    D3D11_VIEWPORT vp{0.0f, 0.0f, static_cast<float>(m_width), static_cast<float>(m_height), 0.0f, 1.0f};
+    m_context->RSSetViewports(1, &vp);
+    D3D11_MAPPED_SUBRESOURCE sm{};
+    if (SUCCEEDED(m_context->Map(m_freeze_cb, 0, D3D11_MAP_WRITE_DISCARD, 0, &sm))) {
+        const float params[4] = {m_transition.overlay_alpha(), 0.0f, 0.0f, 0.0f};
+        std::memcpy(sm.pData, params, sizeof(params));
+        m_context->Unmap(m_freeze_cb, 0);
+    }
+    // Vollständiger Fullscreen-Zustand: das 2D-UI hat eigene VB/RS hinterlassen.
+    m_context->IASetInputLayout(nullptr);
+    m_context->IASetVertexBuffers(0, 0, nullptr, nullptr, nullptr);
+    m_context->IASetIndexBuffer(nullptr, DXGI_FORMAT_UNKNOWN, 0);
+    m_context->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+    m_context->VSSetShader(m_post_vs, nullptr, 0);
+    m_context->PSSetShader(m_freeze_ps, nullptr, 0);
+    m_context->PSSetConstantBuffers(5, 1, &m_freeze_cb);
+    m_context->PSSetShaderResources(5, 1, &m_freeze_srv);
+    m_context->PSSetSamplers(5, 1, &m_post_samp);
+    m_context->OMSetBlendState(m_freeze_blend, nullptr, 0xFFFFFFFF);
+    m_context->OMSetDepthStencilState(nullptr, 0);
+    m_context->RSSetState(nullptr);
+    m_context->Draw(3, 0);
+    m_context->OMSetBlendState(nullptr, nullptr, 0xFFFFFFFF);
+    ID3D11ShaderResourceView* null_srv = nullptr;
+    m_context->PSSetShaderResources(5, 1, &null_srv);
+    m_transition.advance();
+}
+
 // C6 planar: Spiegel-Target (halbe Auflösung) + Rasterizer ohne Culling.
 bool Renderer::create_reflection(int width, int height) {
     if (!m_device || width <= 0 || height <= 0) return false;
@@ -1690,6 +1814,7 @@ void Renderer::resize(int width, int height) {
     }
     create_targets(width, height);
     create_post(width, height);
+    if (!create_freeze_targets(width, height)) release_freeze_targets();
     m_width = width;
     m_height = height;
     m_ui.resize(width, height);
@@ -2598,6 +2723,13 @@ void Renderer::end_frame() {
     // 2D-Overlay (Rechtecke + Text) ganz zum Schluss
     m_ui.render();
 
+    // A8/S5: Eingefrorenes Bild über alles legen (Graphics.transition), dann
+    // das tatsächlich gezeigte Bild als Snapshot für das nächste freeze sichern.
+    // Ruby läuft zwischen begin_frame und end_frame — freeze() in Frame N sieht
+    // so exakt das zuletzt präsentierte Bild (Frame N-1), wie RGSS es verlangt.
+    render_freeze_blend();
+    capture_last_frame();
+
     if (!m_shot_path.empty()) {
         const std::string path = m_shot_path;
         m_shot_path.clear();
@@ -2610,6 +2742,7 @@ void Renderer::end_frame() {
 void Renderer::shutdown() {
     release_targets();
     release_post();
+    release_freeze_targets();
     release_water();
     m_ui.shutdown();
     clear_terrain();

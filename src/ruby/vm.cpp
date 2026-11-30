@@ -530,6 +530,24 @@ VALUE rune_gfx_post_set(VALUE, VALUE v) {
     return v;
 }
 
+// A8/S5: Graphics.freeze — das zuletzt gezeigte Bild einfrieren. Der Renderer
+// hält jeden Frame einen Snapshot des präsentierten Bildes; ohne Renderer
+// (kopflos) bleibt der Aufruf ein stiller No-Op. Bewusst freeze_frame statt
+// freeze: Object#freeze existiert auf jedem Ruby-Objekt, ein respond_to?-Guard
+// auf "freeze" könnte die Bindung nie vom eingebauten Freeze unterscheiden.
+VALUE rune_gfx_freeze_frame(VALUE) {
+    if (app().renderer) app().renderer->freeze_frame();
+    return Qnil;
+}
+
+// A8/S5: Graphics.transition(frames) — vom eingefrorenen Bild zum neuen Bild
+// überblenden. Liefert die tatsächlich gesetzte Dauer (>= 0) zurück.
+VALUE rune_gfx_transition(VALUE, VALUE frames) {
+    const int n = NUM2INT(frames);
+    if (app().renderer) return INT2NUM(app().renderer->start_transition(n));
+    return INT2NUM(n > 0 ? n : 0);
+}
+
 // C4: Textur-Filterung. Rune::Gfx.texture_filter = {mode:, anisotropy:, lod_bias:}.
 // mode 0=Point (Standard), 1=Bilinear, 2=Trilinear, 3=Anisotrop. nil -> Point.
 VALUE rune_gfx_texture_filter_set(VALUE, VALUE v) {
@@ -1335,6 +1353,8 @@ void register_bindings() {
     rb_define_module_function(mGfx, "fog", RUBY_METHOD_FUNC(rune_gfx_fog), 3);
     rb_define_module_function(mGfx, "post", RUBY_METHOD_FUNC(rune_gfx_post), 0);
     rb_define_module_function(mGfx, "post=", RUBY_METHOD_FUNC(rune_gfx_post_set), 1);
+    rb_define_module_function(mGfx, "freeze_frame", RUBY_METHOD_FUNC(rune_gfx_freeze_frame), 0);
+    rb_define_module_function(mGfx, "transition", RUBY_METHOD_FUNC(rune_gfx_transition), 1);
     rb_define_module_function(mGfx, "sky_rotation=", RUBY_METHOD_FUNC(rune_gfx_sky_rotation_set), 1);
     rb_define_module_function(mGfx, "texture_filter", RUBY_METHOD_FUNC(rune_gfx_texture_filter), 0);
     rb_define_module_function(mGfx, "texture_filter=", RUBY_METHOD_FUNC(rune_gfx_texture_filter_set), 1);
