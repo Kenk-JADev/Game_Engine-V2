@@ -3404,6 +3404,25 @@ void water_settings_tests() {
     WaterSettings ok; ok.height = -5.0f; ok.reflectivity = 0.4f; ok.waves = 0.2f; ok.alpha = 0.9f;
     const WaterSettings k = water_sanitized(ok);
     check("gültige Wasser-Werte bleiben", k.height == -5.0f && k.reflectivity == 0.4f && k.waves == 0.2f && k.alpha == 0.9f);
+    // C6 planar: Spiegelmatrix-Eigenschaften (Zeilenvektor p*R).
+    using namespace rune::math;
+    auto xform = [](const Vec3& p, const Mat4& m) {
+        return Vec3{p.x*m.m[0]+p.y*m.m[4]+p.z*m.m[8]+m.m[12],
+                    p.x*m.m[1]+p.y*m.m[5]+p.z*m.m[9]+m.m[13],
+                    p.x*m.m[2]+p.y*m.m[6]+p.z*m.m[10]+m.m[14]};
+    };
+    const Mat4 R = water_reflection_matrix(3.0f);
+    const Vec3 on_plane = xform(Vec3{7, 3, -2}, R);
+    check("Spiegelung: Punkt auf Ebene bleibt fix", on_plane.x == 7 && on_plane.y == 3 && on_plane.z == -2);
+    const Vec3 above = xform(Vec3{0, 10, 0}, R);
+    check("Spiegelung: oben -> unten (y=2h-y)", above.y == -4.0f);
+    // refl_vp projiziert Ebenenpunkte identisch zur normalen vp.
+    const Mat4 vp = mul(look_to_lh(Vec3{0, 8, -10}, Vec3{0, -0.3f, 1}, Vec3{0, 1, 0}),
+                        perspective_fov_lh(1.0f, 1.5f, 0.1f, 500.0f));
+    const Mat4 rvp = water_reflect_view_proj(vp, 3.0f);
+    const Vec3 a = xform(Vec3{4, 3, 20}, vp);
+    const Vec3 b = xform(Vec3{4, 3, 20}, rvp);
+    check("Spiegel-VP: Ebenenpunkt projiziert gleich", std::fabs(a.x-b.x) < 1e-3f && std::fabs(a.y-b.y) < 1e-3f);
 }
 
 // == B4: Befehls-Zwischenablage (Kopieren/Einfügen in der Befehlsliste) ==

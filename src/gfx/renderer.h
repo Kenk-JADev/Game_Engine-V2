@@ -164,6 +164,12 @@ private:
     bool create_water();              // C6: Wasser-Shader/Blend/DSS/CB
     void release_water();
     void render_water();              // C6: Wasser-Quad nach der Szene
+    // C6 planar: Szenen-Geometrie/Himmel wiederverwendbar für den Spiegel-Pass.
+    void upload_frame_cb(const math::Mat4& vp, const math::Vec3& cam, bool clip, float clip_h);
+    void draw_sky(const math::Mat4& vp, const math::Vec3& eye);
+    void draw_scene_objects();
+    bool create_reflection(int width, int height);
+    void release_reflection();
     void apply_pipeline();
     // Teil C: Post-Processing-Ziele/Shader und der Kompositions-Pass.
     bool create_post(int width, int height);
@@ -202,6 +208,17 @@ private:
     ID3D11Buffer*            m_water_cb = nullptr;
     ID3D11BlendState*        m_water_blend = nullptr;
     ID3D11DepthStencilState* m_water_dss = nullptr;
+    ID3D11SamplerState*      m_water_samp = nullptr;
+    // C6 planar: CPU-Kopie des FrameCB (68 floats) + Spiegel-Target (halbe Auflösung).
+    float                    m_frame_data[68] = {};
+    ID3D11Texture2D*         m_refl_tex = nullptr;
+    ID3D11RenderTargetView*  m_refl_rtv = nullptr;
+    ID3D11ShaderResourceView* m_refl_srv = nullptr;
+    ID3D11Texture2D*         m_refl_depth_tex = nullptr;
+    ID3D11DepthStencilView*  m_refl_dsv = nullptr;
+    ID3D11RasterizerState*   m_refl_rs = nullptr;   // CULL_NONE (Spiegelung dreht Windung)
+    int                      m_refl_w = 0;
+    int                      m_refl_h = 0;
 
     // Himmel: eigener Mini-Shader (Fullscreen-Dreieck ohne Vertexbuffer).
     ID3D11VertexShader*      m_sky_vs = nullptr;

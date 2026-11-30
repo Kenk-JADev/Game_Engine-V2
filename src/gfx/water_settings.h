@@ -10,7 +10,23 @@
 #include <cmath>
 #include <cstdint>
 
+#include "math/math.h"
+
 namespace rune::gfx {
+
+// C6 (planar): Spiegelmatrix an der Ebene y=height, Zeilenvektor-Konvention
+// (punkt * R). Ein Punkt auf der Ebene bleibt fix, darüber/unter wird gespiegelt.
+inline math::Mat4 water_reflection_matrix(float height) {
+    math::Mat4 r = math::identity();
+    r.m[5] = -1.0f;
+    r.m[13] = 2.0f * height;
+    return r;
+}
+
+// Spiegel-View-Projection: erst Welt an der Ebene spiegeln, dann normale VP.
+inline math::Mat4 water_reflect_view_proj(const math::Mat4& view_proj, float height) {
+    return math::mul(water_reflection_matrix(height), view_proj);
+}
 
 struct WaterSettings {
     bool         on = false;

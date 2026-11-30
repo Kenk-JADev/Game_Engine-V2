@@ -711,7 +711,7 @@ der D3D-Teil wird über den Windows-CI-Job verifiziert.
 | C3 | Ambient Occlusion (umschaltbar) | ✅ umgesetzt | SSAO aus linearisierter Tiefe (Radius/Intensität/Bias/Reichweite), Toggle |
 | C4 | Texture Filtering mit Levels | ✅ umgesetzt | Sampler point/bilinear/trilinear/anisotrop + GenerateMips; Rune::Gfx.texture_filter |
 | C5 | Models und Scenery | ✅ umgesetzt | Portabler OBJ-Loader + Mesh-Instanzen (add_mesh/push_mesh); Rune::Gfx.parse_model/model/clear_models |
-| C6 | Reflections (z. B. Wasser) | ✅ umgesetzt | Wasserfläche mit Fresnel-gewichteter Himmel-Reflexion + animierten Wellen (Höhe/Farbe/Reflexivität) |
+| C6 | Reflections (z. B. Wasser) | ✅ umgesetzt | Echte planare Szenen-Reflexion (Spiegel-Target, Unterwasser-Clip) + Fresnel + Wellen; Himmel-Fallback am Bildschirmrand |
 | C7 | Bloom | ✅ umgesetzt | Bright-Pass + Gauß-Blur (halbe Auflösung) + additive Komposition |
 | C8 | Outline | ✅ umgesetzt | Tiefen-Kantenerkennung im Kompositions-Shader (Intensität/Schwelle/Breite) |
 | C9 | Vignette | ✅ umgesetzt | Kompositions-Shader (Radius/Weichheit/Intensität) |

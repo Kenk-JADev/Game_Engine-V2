@@ -38,6 +38,7 @@ cbuffer FrameCB : register(b0)
     float4   gAmbColor; // rgb = Umgebungslicht-Farbe, w = Schatten-Texel (1/Auflösung)
     float4   gCloud;    // x = Bedeckung, yz = Tempo m/s, w = Zeit s
     float4   gTone;     // rgb = XP-Tönung -1..1, w = Grau 0..1
+    float4   gClipPlane; // C6 planar: x = an, y = Wasserhöhe (Unterwasser clippen)
 };
 
 // --- Etappe 35: Wolken-Rauschen (gleich für Himmel und Wolkenschatten) ----
@@ -151,6 +152,8 @@ VSOut VSMain(VSIn i)
 
 float4 PSMain(VSOut i) : SV_TARGET
 {
+    // C6 planar: im Reflexions-Pass Geometrie unterhalb der Wasserfläche clippen.
+    if (gClipPlane.x > 0.5f && i.wpos.y < gClipPlane.y) discard;
     float3 base = i.col.rgb;
     if (gParams.x >= 0.0f)
     {
@@ -333,7 +336,11 @@ cbuffer WaterCB : register(b1)
     float4   gWaterSun;       // xyz = Richtung zur Sonne
     float4   gWaterSunRgb;
     float4   gWaterTone;
+    float4   gWaterTexel;     // x = 1/Breite, y = 1/Höhe, z = Szenen-Reflexion an
 };
+
+Texture2D    gReflection : register(t2);   // C6 planar: gespiegelte Szene
+SamplerState gWaterSamp  : register(s0);
 
 struct WaterVSOut
 {
@@ -369,16 +376,32 @@ float4 WaterPS(WaterVSOut i) : SV_TARGET
         N = normalize(float3(r1 * w * 0.15f, 1.0f, r2 * w * 0.15f));
     }
     float3 R = reflect(V, N);
-    // Himmel-Reflexion: Verlauf + Sonnenglanz.
+    // Himmel-Reflexion (Fallback): Verlauf + Sonnenglanz, getönt.
     float up = R.y;
     float3 sky = lerp(gWaterSkyBottom.rgb, gWaterSkyTop.rgb, pow(saturate(up), 0.5f));
     float sd = saturate(dot(R, normalize(gWaterSun.xyz)));
     sky += gWaterSunRgb.rgb * (pow(sd, 800.0f) * 3.0f + pow(sd, 20.0f) * 0.3f);
+    sky = apply_tone(sky, gWaterTone);
+
+    // C6 planar: echte Szenen-Reflexion aus dem Spiegel-Target. Screen-UV aus
+    // der Clip-Position; Wellen verzerren leicht. Zum Bildschirmrand hin blendet
+    // die Reflexion zum Himmel-Fallback (dort fehlen Szenendaten).
+    float3 refl = sky;
+    if (gWaterTexel.z > 0.5f)
+    {
+        float2 suv = i.clip.xy * gWaterTexel.xy;
+        float2 ruv = suv + N.xz * gWaterParams.z * 0.03f;
+        float3 scene_refl = gReflection.Sample(gWaterSamp, ruv).rgb;  // bereits getönt
+        float2 e = smoothstep(0.0f, 0.08f, ruv) * smoothstep(0.0f, 0.08f, 1.0f - ruv);
+        refl = lerp(sky, scene_refl, saturate(e.x * e.y));
+    }
+
     // Fresnel: flacher Blick = mehr Spiegelung.
     float f = pow(1.0f - saturate(dot(-V, N)), 5.0f);
     f = lerp(0.02f, 1.0f, f);
-    float3 col = lerp(gWaterColor.rgb, sky, saturate(f * gWaterParams.y));
-    return float4(apply_tone(col, gWaterTone), gWaterColor.w);
+    float3 water_t = apply_tone(gWaterColor.rgb, gWaterTone);
+    float3 col = lerp(water_t, refl, saturate(f * gWaterParams.y));
+    return float4(col, gWaterColor.w);
 }
 )";
 
@@ -593,6 +616,7 @@ struct FrameCB {
     float amb_color[4];
     float cloud[4];
     float tone[4];
+    float clip_plane[4];   // C6 planar: x = an, y = Wasserhöhe
 };
 
 struct ObjectCB {
@@ -627,6 +651,7 @@ struct WaterCB {
     float sun[4];
     float sun_rgb[4];
     float tone[4];
+    float texel[4];   // 1/w, 1/h, szenen-reflexion an
 };
 
 // Teil C: Post-Processing-Constant-Buffer (Reihenfolge = HLSL-PostCB).
@@ -1152,10 +1177,14 @@ bool Renderer::create_post(int width, int height) {
     sd.AddressU = sd.AddressV = sd.AddressW = D3D11_TEXTURE_ADDRESS_CLAMP;
     sd.MaxLOD = D3D11_FLOAT32_MAX;
     if (FAILED(m_device->CreateSamplerState(&sd, &m_post_samp))) { log_error("Post-Sampler fehlgeschlagen"); return false; }
+    // C6 planar: Spiegel-Target (Fehler ist nicht fatal — Wasser fällt auf
+    // Himmel-Reflexion zurück, do_reflection prüft die Handles).
+    if (!create_reflection(width, height)) log_warn_safely("Reflexions-Target nicht verfügbar");
     return true;
 }
 
 void Renderer::release_post() {
+    release_reflection();
     if (m_post_samp) { m_post_samp->Release(); m_post_samp = nullptr; }
     if (m_post_cb) { m_post_cb->Release(); m_post_cb = nullptr; }
     if (m_aa_srv) { m_aa_srv->Release(); m_aa_srv = nullptr; }
@@ -1281,6 +1310,56 @@ void Renderer::render_post() {
     }
 }
 
+// C6 planar: Spiegel-Target (halbe Auflösung) + Rasterizer ohne Culling.
+bool Renderer::create_reflection(int width, int height) {
+    if (!m_device || width <= 0 || height <= 0) return false;
+    m_refl_w = std::max(1, width / 2);
+    m_refl_h = std::max(1, height / 2);
+    D3D11_TEXTURE2D_DESC td{};
+    td.Width = static_cast<UINT>(m_refl_w); td.Height = static_cast<UINT>(m_refl_h);
+    td.MipLevels = 1; td.ArraySize = 1;
+    td.Format = DXGI_FORMAT_R16G16B16A16_FLOAT;
+    td.SampleDesc.Count = 1;
+    td.Usage = D3D11_USAGE_DEFAULT;
+    td.BindFlags = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
+    HRESULT hr = m_device->CreateTexture2D(&td, nullptr, &m_refl_tex);
+    if (FAILED(hr)) { log_error("Reflexions-Textur fehlgeschlagen: " + hresult_text(hr)); return false; }
+    hr = m_device->CreateRenderTargetView(m_refl_tex, nullptr, &m_refl_rtv);
+    if (FAILED(hr)) { log_error("Reflexions-RTV fehlgeschlagen: " + hresult_text(hr)); return false; }
+    hr = m_device->CreateShaderResourceView(m_refl_tex, nullptr, &m_refl_srv);
+    if (FAILED(hr)) { log_error("Reflexions-SRV fehlgeschlagen: " + hresult_text(hr)); return false; }
+
+    D3D11_TEXTURE2D_DESC dd{};
+    dd.Width = static_cast<UINT>(m_refl_w); dd.Height = static_cast<UINT>(m_refl_h);
+    dd.MipLevels = 1; dd.ArraySize = 1;
+    dd.Format = DXGI_FORMAT_D24_UNORM_S8_UINT;
+    dd.SampleDesc.Count = 1;
+    dd.Usage = D3D11_USAGE_DEFAULT;
+    dd.BindFlags = D3D11_BIND_DEPTH_STENCIL;
+    hr = m_device->CreateTexture2D(&dd, nullptr, &m_refl_depth_tex);
+    if (FAILED(hr)) { log_error("Reflexions-Tiefe fehlgeschlagen: " + hresult_text(hr)); return false; }
+    hr = m_device->CreateDepthStencilView(m_refl_depth_tex, nullptr, &m_refl_dsv);
+    if (FAILED(hr)) { log_error("Reflexions-DSV fehlgeschlagen: " + hresult_text(hr)); return false; }
+
+    D3D11_RASTERIZER_DESC rd{};
+    rd.FillMode = D3D11_FILL_SOLID;
+    rd.CullMode = D3D11_CULL_NONE;   // Spiegelung kehrt die Dreiecks-Windung um
+    rd.DepthClipEnable = TRUE;
+    hr = m_device->CreateRasterizerState(&rd, &m_refl_rs);
+    if (FAILED(hr)) { log_error("Reflexions-Rasterizer fehlgeschlagen: " + hresult_text(hr)); return false; }
+    return true;
+}
+
+void Renderer::release_reflection() {
+    if (m_refl_rs) { m_refl_rs->Release(); m_refl_rs = nullptr; }
+    if (m_refl_dsv) { m_refl_dsv->Release(); m_refl_dsv = nullptr; }
+    if (m_refl_depth_tex) { m_refl_depth_tex->Release(); m_refl_depth_tex = nullptr; }
+    if (m_refl_srv) { m_refl_srv->Release(); m_refl_srv = nullptr; }
+    if (m_refl_rtv) { m_refl_rtv->Release(); m_refl_rtv = nullptr; }
+    if (m_refl_tex) { m_refl_tex->Release(); m_refl_tex = nullptr; }
+    m_refl_w = m_refl_h = 0;
+}
+
 // C6: Wasser-Shader/Blend/DSS/CB anlegen.
 bool Renderer::create_water() {
     if (!m_device) return false;
@@ -1317,10 +1396,16 @@ bool Renderer::create_water() {
     dd.DepthWriteMask = D3D11_DEPTH_WRITE_MASK_ZERO;   // Wasser schreibt keine Tiefe
     dd.DepthFunc = D3D11_COMPARISON_LESS_EQUAL;
     if (FAILED(m_device->CreateDepthStencilState(&dd, &m_water_dss))) { log_error("Water-DSS fehlgeschlagen"); return false; }
+    D3D11_SAMPLER_DESC wsd{};
+    wsd.Filter = D3D11_FILTER_MIN_MAG_MIP_LINEAR;
+    wsd.AddressU = wsd.AddressV = wsd.AddressW = D3D11_TEXTURE_ADDRESS_CLAMP;
+    wsd.MaxLOD = D3D11_FLOAT32_MAX;
+    if (FAILED(m_device->CreateSamplerState(&wsd, &m_water_samp))) { log_error("Water-Sampler fehlgeschlagen"); return false; }
     return true;
 }
 
 void Renderer::release_water() {
+    if (m_water_samp) { m_water_samp->Release(); m_water_samp = nullptr; }
     if (m_water_dss) { m_water_dss->Release(); m_water_dss = nullptr; }
     if (m_water_blend) { m_water_blend->Release(); m_water_blend = nullptr; }
     if (m_water_cb) { m_water_cb->Release(); m_water_cb = nullptr; }
@@ -1352,6 +1437,10 @@ void Renderer::render_water() {
     cb.sun[0] = sun.x; cb.sun[1] = sun.y; cb.sun[2] = sun.z; cb.sun[3] = 0.0f;
     for (int k = 0; k < 3; ++k) { cb.sun_rgb[k] = m_look.sun_rgb[k]; cb.tone[k] = m_look.tone[k]; }
     cb.sun_rgb[3] = 1.0f; cb.tone[3] = m_look.tone[3];
+    const bool have_refl = m_refl_srv && m_water_samp;
+    cb.texel[0] = 1.0f / static_cast<float>(m_width);
+    cb.texel[1] = 1.0f / static_cast<float>(m_height);
+    cb.texel[2] = have_refl ? 1.0f : 0.0f; cb.texel[3] = 0.0f;
     std::memcpy(mapped.pData, &cb, sizeof(cb));
     m_context->Unmap(m_water_cb, 0);
 
@@ -1363,9 +1452,17 @@ void Renderer::render_water() {
     m_context->PSSetShader(m_water_ps, nullptr, 0);
     m_context->VSSetConstantBuffers(1, 1, &m_water_cb);
     m_context->PSSetConstantBuffers(1, 1, &m_water_cb);
+    if (have_refl) {
+        m_context->PSSetShaderResources(2, 1, &m_refl_srv);
+        m_context->PSSetSamplers(0, 1, &m_water_samp);
+    }
     m_context->OMSetBlendState(m_water_blend, nullptr, 0xFFFFFFFF);
     m_context->OMSetDepthStencilState(m_water_dss, 0);
     m_context->Draw(6, 0);
+    if (have_refl) {
+        ID3D11ShaderResourceView* null_srv = nullptr;
+        m_context->PSSetShaderResources(2, 1, &null_srv);
+    }
 
     apply_pipeline();   // Hauptszene-Pipeline wiederherstellen
 }
@@ -1512,6 +1609,9 @@ void Renderer::begin_frame(const Mat4& view_proj, const Vec3& eye) {
         cb.cloud[2] = m_look.cloud_speed[1];
         cb.cloud[3] = sky_time_seconds();
         cb.tone[3] = m_look.tone[3];
+        cb.clip_plane[0] = cb.clip_plane[1] = cb.clip_plane[2] = cb.clip_plane[3] = 0.0f;
+        static_assert(sizeof(FrameCB) == sizeof(m_frame_data), "FrameCB-Größe passt nicht zur CPU-Kopie");
+        std::memcpy(m_frame_data, &cb, sizeof(cb));   // C6 planar: für Spiegel-Pass
         std::memcpy(mapped.pData, &cb, sizeof(cb));
         m_context->Unmap(m_frame_cb, 0);
     }
@@ -2031,6 +2131,161 @@ void Renderer::push_box(const Vec3& pos, const Vec3& size, const Vec3& rot, uint
     m_cmds.push_back(cmd);
 }
 
+// C6 planar: FrameCB mit neuer View-Projection/Kamera hochladen (für den
+// Spiegel-Pass), alle übrigen Felder aus der CPU-Kopie. clip = Unterwasser-Clip.
+void Renderer::upload_frame_cb(const Mat4& vp, const Vec3& cam, bool clip, float clip_h) {
+    D3D11_MAPPED_SUBRESOURCE mapped{};
+    if (FAILED(m_context->Map(m_frame_cb, 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped))) return;
+    FrameCB cb;
+    std::memcpy(&cb, m_frame_data, sizeof(cb));
+    std::memcpy(cb.view_proj, vp.m, sizeof(cb.view_proj));
+    cb.cam_pos[0] = cam.x; cb.cam_pos[1] = cam.y; cb.cam_pos[2] = cam.z;
+    cb.clip_plane[0] = clip ? 1.0f : 0.0f; cb.clip_plane[1] = clip_h;
+    cb.clip_plane[2] = cb.clip_plane[3] = 0.0f;
+    std::memcpy(mapped.pData, &cb, sizeof(cb));
+    m_context->Unmap(m_frame_cb, 0);
+}
+
+// Himmel zeichnen mit gegebener View-Projection/Kamera (Haupt- oder Spiegel-Pass).
+void Renderer::draw_sky(const Mat4& vp, const Vec3& eye) {
+    if (!m_sky_on || !m_sky_vs || !m_sky_ps) return;
+    D3D11_MAPPED_SUBRESOURCE mapped{};
+    if (SUCCEEDED(m_context->Map(m_sky_cb, 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped))) {
+        SkyCB cb;
+        cb.top[0] = ((m_sky_top >> 16) & 0xFF) / 255.0f;
+        cb.top[1] = ((m_sky_top >> 8) & 0xFF) / 255.0f;
+        cb.top[2] = (m_sky_top & 0xFF) / 255.0f;
+        cb.top[3] = 1.0f;
+        cb.bottom[0] = ((m_sky_bottom >> 16) & 0xFF) / 255.0f;
+        cb.bottom[1] = ((m_sky_bottom >> 8) & 0xFF) / 255.0f;
+        cb.bottom[2] = (m_sky_bottom & 0xFF) / 255.0f;
+        cb.bottom[3] = 1.0f;
+        const Mat4 inv = inverse(vp);
+        std::memcpy(cb.inv_view_proj, inv.m, sizeof(cb.inv_view_proj));
+        cb.cam[0] = eye.x; cb.cam[1] = eye.y; cb.cam[2] = eye.z; cb.cam[3] = 0.0f;
+        const Vec3 sun = normalize(m_sun);
+        cb.sun[0] = sun.x; cb.sun[1] = sun.y; cb.sun[2] = sun.z; cb.sun[3] = m_look.night;
+        for (int k = 0; k < 3; ++k) {
+            cb.sun_rgb[k] = m_look.sun_rgb[k];
+            cb.cloud_rgb[k] = m_look.cloud_rgb[k];
+            cb.tone[k] = m_look.tone[k];
+        }
+        cb.sun_rgb[3] = cb.cloud_rgb[3] = 1.0f;
+        cb.cloud[0] = m_look.clouds;
+        cb.cloud[1] = m_look.cloud_speed[0];
+        cb.cloud[2] = m_look.cloud_speed[1];
+        cb.cloud[3] = sky_time_seconds();
+        cb.tone[3] = m_look.tone[3];
+        cb.fog[0] = ((m_fog_rgb >> 16) & 0xFF) / 255.0f;
+        cb.fog[1] = ((m_fog_rgb >> 8) & 0xFF) / 255.0f;
+        cb.fog[2] = (m_fog_rgb & 0xFF) / 255.0f;
+        cb.fog[3] = m_fog_on ? 1.0f : 0.0f;
+        cb.rot[0] = m_sky_rot[0]; cb.rot[1] = m_sky_rot[1]; cb.rot[2] = m_sky_rot[2];
+        cb.rot[3] = (m_sky_rot[0] != 0.0f || m_sky_rot[1] != 0.0f || m_sky_rot[2] != 0.0f) ? 1.0f : 0.0f;
+        std::memcpy(mapped.pData, &cb, sizeof(cb));
+        m_context->Unmap(m_sky_cb, 0);
+    }
+    m_context->OMSetDepthStencilState(m_sky_dss, 0);
+    m_context->VSSetShader(m_sky_vs, nullptr, 0);
+    m_context->PSSetShader(m_sky_ps, nullptr, 0);
+    m_context->VSSetConstantBuffers(0, 1, &m_sky_cb);
+    m_context->PSSetConstantBuffers(0, 1, &m_sky_cb);
+    m_context->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+    m_context->Draw(3, 0);
+    apply_pipeline();
+}
+
+// Gelände + Modell-Instanzen + Boxen zeichnen (aktuelle FrameCB/ObjectCB).
+void Renderer::draw_scene_objects() {
+    if (m_terrain_vb && m_terrain_ib && m_terrain_index_count > 0) {
+        const UINT stride = sizeof(MeshVertex);
+        const UINT offset = 0;
+        m_context->IASetVertexBuffers(0, 1, &m_terrain_vb, &stride, &offset);
+        m_context->IASetIndexBuffer(m_terrain_ib, DXGI_FORMAT_R32_UINT, 0);
+        D3D11_MAPPED_SUBRESOURCE mapped{};
+        if (SUCCEEDED(m_context->Map(m_object_cb, 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped))) {
+            ObjectCB cb;
+            const Mat4 ident = identity();
+            std::memcpy(cb.world, ident.m, sizeof(cb.world));
+            cb.color[0] = cb.color[1] = cb.color[2] = cb.color[3] = 1.0f;
+            cb.size[0] = cb.size[1] = cb.size[2] = cb.size[3] = 0.0f;
+            cb.params[0] = static_cast<float>(m_terrain_tex);
+            cb.params[1] = 0.0f;
+            cb.params[2] = world::terrain_uv_scale(m_terrain_tile);
+            cb.params[3] = 0.0f;
+            std::memcpy(mapped.pData, &cb, sizeof(cb));
+            m_context->Unmap(m_object_cb, 0);
+        }
+        if (m_terrain_tex >= 0 && m_terrain_tex < static_cast<int>(m_tex_srvs.size())) {
+            ID3D11ShaderResourceView* srv = m_tex_srvs[m_terrain_tex];
+            m_context->PSSetShaderResources(0, 1, &srv);
+        }
+        m_context->DrawIndexed(static_cast<UINT>(m_terrain_index_count), 0, 0);
+        m_context->IASetVertexBuffers(0, 1, &m_vb, &stride, &offset);
+        m_context->IASetIndexBuffer(m_ib, DXGI_FORMAT_R16_UINT, 0);
+    }
+
+    if (!m_mesh_cmds.empty()) {
+        const UINT mstride = sizeof(MeshVertex);
+        const UINT moffset = 0;
+        int mesh_bound_tex = -2;
+        for (const MeshCmd& cmd : m_mesh_cmds) {
+            if (cmd.mesh < 0 || cmd.mesh >= static_cast<int>(m_meshes.size())) continue;
+            const GpuMesh& gm = m_meshes[cmd.mesh];
+            if (!gm.vb || !gm.ib || gm.count <= 0) continue;
+            m_context->IASetVertexBuffers(0, 1, &gm.vb, &mstride, &moffset);
+            m_context->IASetIndexBuffer(gm.ib, DXGI_FORMAT_R32_UINT, 0);
+            const Mat4 world = mul(mul(scaling(cmd.size.x, cmd.size.y, cmd.size.z),
+                                       rotation_roll_pitch_yaw(cmd.rot.x, cmd.rot.y, cmd.rot.z)),
+                                   translation(cmd.pos.x, cmd.pos.y, cmd.pos.z));
+            D3D11_MAPPED_SUBRESOURCE mapped{};
+            if (FAILED(m_context->Map(m_object_cb, 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped))) continue;
+            ObjectCB cb;
+            std::memcpy(cb.world, world.m, sizeof(cb.world));
+            cb.color[0] = cmd.color.x; cb.color[1] = cmd.color.y;
+            cb.color[2] = cmd.color.z; cb.color[3] = cmd.color.w;
+            cb.size[0] = cmd.size.x; cb.size[1] = cmd.size.y; cb.size[2] = cmd.size.z; cb.size[3] = 0.0f;
+            cb.params[0] = static_cast<float>(cmd.tex); cb.params[1] = cmd.tile;
+            cb.params[2] = cb.params[3] = 0.0f;
+            std::memcpy(mapped.pData, &cb, sizeof(cb));
+            m_context->Unmap(m_object_cb, 0);
+            if (cmd.tex >= 0 && cmd.tex < static_cast<int>(m_tex_srvs.size()) && cmd.tex != mesh_bound_tex) {
+                ID3D11ShaderResourceView* srv = m_tex_srvs[cmd.tex];
+                m_context->PSSetShaderResources(0, 1, &srv);
+                mesh_bound_tex = cmd.tex;
+            }
+            m_context->DrawIndexed(static_cast<UINT>(gm.count), 0, 0);
+        }
+        m_context->IASetVertexBuffers(0, 1, &m_vb, &mstride, &moffset);
+        m_context->IASetIndexBuffer(m_ib, DXGI_FORMAT_R16_UINT, 0);
+    }
+
+    int bound_tex = -2;
+    for (const DrawCmd& cmd : m_cmds) {
+        const Mat4 world = mul(mul(scaling(cmd.size.x, cmd.size.y, cmd.size.z),
+                                   rotation_roll_pitch_yaw(cmd.rot.x, cmd.rot.y, cmd.rot.z)),
+                               translation(cmd.pos.x, cmd.pos.y, cmd.pos.z));
+        D3D11_MAPPED_SUBRESOURCE mapped{};
+        if (FAILED(m_context->Map(m_object_cb, 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped))) continue;
+        ObjectCB cb;
+        std::memcpy(cb.world, world.m, sizeof(cb.world));
+        cb.color[0] = cmd.color.x; cb.color[1] = cmd.color.y;
+        cb.color[2] = cmd.color.z; cb.color[3] = cmd.color.w;
+        cb.size[0] = cmd.size.x; cb.size[1] = cmd.size.y; cb.size[2] = cmd.size.z; cb.size[3] = 0.0f;
+        cb.params[0] = static_cast<float>(cmd.tex);
+        cb.params[1] = cmd.tile;
+        cb.params[2] = cb.params[3] = 0.0f;
+        std::memcpy(mapped.pData, &cb, sizeof(cb));
+        m_context->Unmap(m_object_cb, 0);
+        if (cmd.tex >= 0 && cmd.tex < static_cast<int>(m_tex_srvs.size()) && cmd.tex != bound_tex) {
+            ID3D11ShaderResourceView* srv = m_tex_srvs[cmd.tex];
+            m_context->PSSetShaderResources(0, 1, &srv);
+            bound_tex = cmd.tex;
+        }
+        m_context->DrawIndexed(static_cast<UINT>(m_index_count), 0, 0);
+    }
+}
+
 void Renderer::end_frame() {
     if (!m_context) return;
 
@@ -2088,160 +2343,38 @@ void Renderer::end_frame() {
         apply_pipeline();
     }
 
-    // Himmel zürst: Fullscreen-Dreieck ohne Tiefentest, danach normale Pipeline.
-    if (m_sky_on && m_sky_vs && m_sky_ps) {
-        D3D11_MAPPED_SUBRESOURCE mapped{};
-        if (SUCCEEDED(m_context->Map(m_sky_cb, 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped))) {
-            SkyCB cb;
-            cb.top[0] = ((m_sky_top >> 16) & 0xFF) / 255.0f;
-            cb.top[1] = ((m_sky_top >> 8) & 0xFF) / 255.0f;
-            cb.top[2] = (m_sky_top & 0xFF) / 255.0f;
-            cb.top[3] = 1.0f;
-            cb.bottom[0] = ((m_sky_bottom >> 16) & 0xFF) / 255.0f;
-            cb.bottom[1] = ((m_sky_bottom >> 8) & 0xFF) / 255.0f;
-            cb.bottom[2] = (m_sky_bottom & 0xFF) / 255.0f;
-            cb.bottom[3] = 1.0f;
-            // Etappe 35: Blickstrahl, Sonne, Wolken, Tönung.
-            const Mat4 inv = inverse(m_view_proj);
-            std::memcpy(cb.inv_view_proj, inv.m, sizeof(cb.inv_view_proj));
-            cb.cam[0] = m_eye.x; cb.cam[1] = m_eye.y; cb.cam[2] = m_eye.z; cb.cam[3] = 0.0f;
-            const Vec3 sun = normalize(m_sun);
-            cb.sun[0] = sun.x; cb.sun[1] = sun.y; cb.sun[2] = sun.z; cb.sun[3] = m_look.night;
-            for (int k = 0; k < 3; ++k) {
-                cb.sun_rgb[k] = m_look.sun_rgb[k];
-                cb.cloud_rgb[k] = m_look.cloud_rgb[k];
-                cb.tone[k] = m_look.tone[k];
-            }
-            cb.sun_rgb[3] = cb.cloud_rgb[3] = 1.0f;
-            cb.cloud[0] = m_look.clouds;
-            cb.cloud[1] = m_look.cloud_speed[0];
-            cb.cloud[2] = m_look.cloud_speed[1];
-            cb.cloud[3] = sky_time_seconds();
-            cb.tone[3] = m_look.tone[3];
-            cb.fog[0] = ((m_fog_rgb >> 16) & 0xFF) / 255.0f;
-            cb.fog[1] = ((m_fog_rgb >> 8) & 0xFF) / 255.0f;
-            cb.fog[2] = (m_fog_rgb & 0xFF) / 255.0f;
-            cb.fog[3] = m_fog_on ? 1.0f : 0.0f;
-            cb.rot[0] = m_sky_rot[0]; cb.rot[1] = m_sky_rot[1]; cb.rot[2] = m_sky_rot[2];
-            cb.rot[3] = (m_sky_rot[0] != 0.0f || m_sky_rot[1] != 0.0f || m_sky_rot[2] != 0.0f) ? 1.0f : 0.0f;
-            std::memcpy(mapped.pData, &cb, sizeof(cb));
-            m_context->Unmap(m_sky_cb, 0);
-        }
-        m_context->OMSetDepthStencilState(m_sky_dss, 0);
-        m_context->VSSetShader(m_sky_vs, nullptr, 0);
-        m_context->PSSetShader(m_sky_ps, nullptr, 0);
-        m_context->VSSetConstantBuffers(0, 1, &m_sky_cb);
-        m_context->PSSetConstantBuffers(0, 1, &m_sky_cb);
-        m_context->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
-        m_context->Draw(3, 0);
-
-        // Szenen-Pipeline zurück (Shader, CBs, Tiefe).
+    // C6 planar: Spiegel-Pass — die gespiegelte Szene in ein eigenes Target
+    // rendern, bevor die Hauptszene kommt. Nur bei aktivem Wasser.
+    const WaterSettings ws = water_sanitized(m_water);
+    const bool do_reflection = ws.on && m_refl_rtv && m_refl_dsv && m_refl_srv && m_refl_rs;
+    if (do_reflection) {
+        const Mat4 refl_vp = water_reflect_view_proj(m_view_proj, ws.height);
+        const Vec3 refl_eye{m_eye.x, 2.0f * ws.height - m_eye.y, m_eye.z};
+        m_context->OMSetRenderTargets(1, &m_refl_rtv, m_refl_dsv);
+        D3D11_VIEWPORT rvp{0.0f, 0.0f, static_cast<float>(m_refl_w), static_cast<float>(m_refl_h), 0.0f, 1.0f};
+        m_context->RSSetViewports(1, &rvp);
+        const float rc[4] = {((m_clear_rgb >> 16) & 0xFF) / 255.0f, ((m_clear_rgb >> 8) & 0xFF) / 255.0f,
+                             (m_clear_rgb & 0xFF) / 255.0f, 1.0f};
+        m_context->ClearRenderTargetView(m_refl_rtv, rc);
+        m_context->ClearDepthStencilView(m_refl_dsv, D3D11_CLEAR_DEPTH | D3D11_CLEAR_STENCIL, 1.0f, 0);
+        upload_frame_cb(refl_vp, refl_eye, true, ws.height);
+        apply_pipeline();
+        m_context->RSSetState(m_refl_rs);          // Spiegelung dreht die Windung
+        draw_sky(refl_vp, refl_eye);               // endet mit apply_pipeline
+        m_context->RSSetState(m_refl_rs);
+        draw_scene_objects();
+        // Hauptszene vorbereiten (Ziel wurde in begin_frame geleert).
+        if (post_active()) m_context->OMSetRenderTargets(1, &m_scene_rtv, m_dsv);
+        else m_context->OMSetRenderTargets(1, &m_rtv, m_dsv);
+        D3D11_VIEWPORT vp{0.0f, 0.0f, static_cast<float>(m_width), static_cast<float>(m_height), 0.0f, 1.0f};
+        m_context->RSSetViewports(1, &vp);
+        upload_frame_cb(m_view_proj, m_eye, false, 0.0f);
         apply_pipeline();
     }
 
-    // Gelände zürst (eigenes Mesh, Weltmatrix = Identität, Farbe weiss).
-    if (m_terrain_vb && m_terrain_ib && m_terrain_index_count > 0) {
-        const UINT stride = sizeof(MeshVertex);
-        const UINT offset = 0;
-        m_context->IASetVertexBuffers(0, 1, &m_terrain_vb, &stride, &offset);
-        m_context->IASetIndexBuffer(m_terrain_ib, DXGI_FORMAT_R32_UINT, 0);
-
-        D3D11_MAPPED_SUBRESOURCE mapped{};
-        if (SUCCEEDED(m_context->Map(m_object_cb, 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped))) {
-            ObjectCB cb;
-            const Mat4 ident = identity();
-            std::memcpy(cb.world, ident.m, sizeof(cb.world));
-            cb.color[0] = cb.color[1] = cb.color[2] = cb.color[3] = 1.0f;
-            cb.size[0] = cb.size[1] = cb.size[2] = cb.size[3] = 0.0f;
-            cb.params[0] = static_cast<float>(m_terrain_tex);  // UV steckt in den Vertices
-            cb.params[1] = 0.0f;
-            // Etappe 18c: Kachelgrösse des Bodens (Terrain-UV ist auf
-            // 2 m gebacken; Faktor 2/tile skaliert auf die Wunschgrösse).
-            cb.params[2] = world::terrain_uv_scale(m_terrain_tile);
-            cb.params[3] = 0.0f;
-            std::memcpy(mapped.pData, &cb, sizeof(cb));
-            m_context->Unmap(m_object_cb, 0);
-        }
-        if (m_terrain_tex >= 0 && m_terrain_tex < static_cast<int>(m_tex_srvs.size())) {
-            ID3D11ShaderResourceView* srv = m_tex_srvs[m_terrain_tex];
-            m_context->PSSetShaderResources(0, 1, &srv);
-        }
-        m_context->DrawIndexed(static_cast<UINT>(m_terrain_index_count), 0, 0);
-
-        // Box-Puffer wieder binden
-        m_context->IASetVertexBuffers(0, 1, &m_vb, &stride, &offset);
-        m_context->IASetIndexBuffer(m_ib, DXGI_FORMAT_R16_UINT, 0);
-    }
-
-    // C5: Modell-Instanzen (eigenes Mesh pro ID, Welt-Transform wie Boxen).
-    if (!m_mesh_cmds.empty()) {
-        const UINT mstride = sizeof(MeshVertex);
-        const UINT moffset = 0;
-        int mesh_bound_tex = -2;
-        for (const MeshCmd& cmd : m_mesh_cmds) {
-            if (cmd.mesh < 0 || cmd.mesh >= static_cast<int>(m_meshes.size())) continue;
-            const GpuMesh& gm = m_meshes[cmd.mesh];
-            if (!gm.vb || !gm.ib || gm.count <= 0) continue;
-            m_context->IASetVertexBuffers(0, 1, &gm.vb, &mstride, &moffset);
-            m_context->IASetIndexBuffer(gm.ib, DXGI_FORMAT_R32_UINT, 0);
-            const Mat4 world = mul(mul(scaling(cmd.size.x, cmd.size.y, cmd.size.z),
-                                       rotation_roll_pitch_yaw(cmd.rot.x, cmd.rot.y, cmd.rot.z)),
-                                   translation(cmd.pos.x, cmd.pos.y, cmd.pos.z));
-            D3D11_MAPPED_SUBRESOURCE mapped{};
-            if (FAILED(m_context->Map(m_object_cb, 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped))) continue;
-            ObjectCB cb;
-            std::memcpy(cb.world, world.m, sizeof(cb.world));
-            cb.color[0] = cmd.color.x; cb.color[1] = cmd.color.y;
-            cb.color[2] = cmd.color.z; cb.color[3] = cmd.color.w;
-            cb.size[0] = cmd.size.x; cb.size[1] = cmd.size.y; cb.size[2] = cmd.size.z; cb.size[3] = 0.0f;
-            cb.params[0] = static_cast<float>(cmd.tex); cb.params[1] = cmd.tile;
-            cb.params[2] = cb.params[3] = 0.0f;
-            std::memcpy(mapped.pData, &cb, sizeof(cb));
-            m_context->Unmap(m_object_cb, 0);
-            if (cmd.tex >= 0 && cmd.tex < static_cast<int>(m_tex_srvs.size()) && cmd.tex != mesh_bound_tex) {
-                ID3D11ShaderResourceView* srv = m_tex_srvs[cmd.tex];
-                m_context->PSSetShaderResources(0, 1, &srv);
-                mesh_bound_tex = cmd.tex;
-            }
-            m_context->DrawIndexed(static_cast<UINT>(gm.count), 0, 0);
-        }
-        // Box-Puffer wieder binden.
-        m_context->IASetVertexBuffers(0, 1, &m_vb, &mstride, &moffset);
-        m_context->IASetIndexBuffer(m_ib, DXGI_FORMAT_R16_UINT, 0);
-    }
-
-    int bound_tex = -2;  // ungültig, damit der erste Draw bindet
-    for (const DrawCmd& cmd : m_cmds) {
-        const Mat4 world = mul(mul(scaling(cmd.size.x, cmd.size.y, cmd.size.z),
-                                   rotation_roll_pitch_yaw(cmd.rot.x, cmd.rot.y, cmd.rot.z)),
-                               translation(cmd.pos.x, cmd.pos.y, cmd.pos.z));
-
-        D3D11_MAPPED_SUBRESOURCE mapped{};
-        if (FAILED(m_context->Map(m_object_cb, 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped))) continue;
-        ObjectCB cb;
-        std::memcpy(cb.world, world.m, sizeof(cb.world));
-        cb.color[0] = cmd.color.x;
-        cb.color[1] = cmd.color.y;
-        cb.color[2] = cmd.color.z;
-        cb.color[3] = cmd.color.w;
-        cb.size[0] = cmd.size.x;
-        cb.size[1] = cmd.size.y;
-        cb.size[2] = cmd.size.z;
-        cb.size[3] = 0.0f;
-        cb.params[0] = static_cast<float>(cmd.tex);
-        cb.params[1] = cmd.tile;
-        cb.params[2] = cb.params[3] = 0.0f;
-        std::memcpy(mapped.pData, &cb, sizeof(cb));
-        m_context->Unmap(m_object_cb, 0);
-
-        if (cmd.tex >= 0 && cmd.tex < static_cast<int>(m_tex_srvs.size()) && cmd.tex != bound_tex) {
-            ID3D11ShaderResourceView* srv = m_tex_srvs[cmd.tex];
-            m_context->PSSetShaderResources(0, 1, &srv);
-            bound_tex = cmd.tex;
-        }
-
-        m_context->DrawIndexed(static_cast<UINT>(m_index_count), 0, 0);
-    }
+    // Himmel + Szene (Haupt-Pass).
+    draw_sky(m_view_proj, m_eye);
+    draw_scene_objects();
 
     // C6: Wasserfläche über die opaque Szene blenden (vor Post).
     render_water();
