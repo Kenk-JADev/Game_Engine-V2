@@ -57,6 +57,7 @@ module XPBoot
     @loaded = true
     bridges!
     Rune::Log.info('XP-Boot: Game_* Defaultscripts 005-022 geladen (B-1)') if defined?(Rune::Log)
+    load_interpreter!(root)   # B-2: XP::Interpreter (063-069)
     true
   end
 
@@ -411,3 +412,5 @@ end
 
 # load_data(pfad) steht in rgss.rb und kennt seit B-1 den Karten-Fall
 # ("Data/Map###.rxdata" -> RPG.map_from_json der aktiven Game.map).
+
+require 'xp_interpreter' # B-2: XP::Interpreter-Lader (erweitert XPBoot)

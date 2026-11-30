@@ -48,6 +48,7 @@ require 'json'
 require 'passage'   # Etappe 19k.3: Block-Zonen + Hindernisse (eine Quelle)
 require 'rgss_data' # A1/S3: RPG::*-Datenmodell + Table/Color + JSON->XP-Adapter
 require 'xp_boot'   # A8/B-1: XP-Game_*-Defaultscripts laden + 3D-Brücken
+require 'xp_command_bridge' # A8/B-2: JSON->RGSS-Brücke (Name<->ID-Registry)
 
 module RGSS
   VERSION = 'RGSS1-kompatibel (Rune3D 0.8)'.freeze
@@ -274,20 +275,43 @@ module RGSS
   # Globale Schalter. RGSS nutzt Integer-IDs, Rune3D Namen - beides geht
   # (Integer werden zu "5", Namen bleiben "auftrag").
   class GameSwitches
-    def [](name) = GameState.switch(name.to_s)
+    def [](name) = GameState.switch(schluessel(name))
     def []=(name, value)
-      GameState.set_switch(name.to_s, value)
+      GameState.set_switch(schluessel(name), value)
       value
+    end
+
+    private
+
+    # A8/B-2: registrierte XP-Integer-ID -> Rune3D-Name (XPCommandBridge);
+    # sonst wie bisher name.to_s (Integer 7 -> "7", Namen bleiben).
+    def schluessel(name)
+      if name.is_a?(Integer) && defined?(XPCommandBridge) && XPCommandBridge.switch_name(name)
+        XPCommandBridge.switch_name(name)
+      else
+        name.to_s
+      end
     end
   end
 
   # --------------------------------------------------------- $game_variables
 
   class GameVariables
-    def [](name) = GameState.variable(name.to_s)
+    def [](name) = GameState.variable(schluessel(name))
     def []=(name, value)
-      GameState.set_variable(name.to_s, value.to_f)
+      GameState.set_variable(schluessel(name), value.to_f)
       value
+    end
+
+    private
+
+    # A8/B-2: registrierte XP-Integer-ID -> Rune3D-Name (XPCommandBridge).
+    def schluessel(name)
+      if name.is_a?(Integer) && defined?(XPCommandBridge) && XPCommandBridge.variable_name(name)
+        XPCommandBridge.variable_name(name)
+      else
+        name.to_s
+      end
     end
   end
 

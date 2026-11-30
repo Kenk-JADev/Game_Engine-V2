@@ -313,13 +313,13 @@ class Interpreter
                      cancel_branch: Array(cmd['cancel_branch']) }
         return
       when 'wait'      then @wait_left = (cmd['seconds'] || 0.0).to_f; return
-      when 'switch'    then GameState.set_switch(cmd['name'], !!cmd['value'])
-      when 'toggle_switch' then GameState.toggle_switch(cmd['name'])
+      when 'switch'    then xp_ausfuehren(cmd) || GameState.set_switch(cmd['name'], !!cmd['value'])
+      when 'toggle_switch' then xp_ausfuehren(cmd) || GameState.toggle_switch(cmd['name'])
       when 'self_switch'   then apply_self_switch(cmd)
       when 'if_self_switch'
         branch = self_switch_zutrifft?(cmd)
         @stack.push(list: branch ? (cmd['then'] || []) : (cmd['else'] || []), index: 0)
-      when 'variable'  then apply_variable(cmd)
+      when 'variable'  then xp_ausfuehren(cmd) || apply_variable(cmd)
       when 'if_switch'
         branch = GameState.switch(cmd['name']) == !!cmd['value']
         @stack.push(list: branch ? (cmd['then'] || []) : (cmd['else'] || []), index: 0)
@@ -420,16 +420,18 @@ class Interpreter
         Rune::Log.info("[Event] Effekt: #{cmd['name']} (#{Effects.count} Partikel)")
         Rune::Log.info("[Event] Sound: #{cmd['name']}")
       when 'item'   # {"cmd":"item","name":"heiltrank","count":2} / {"take":1}
-        key = cmd['name'].to_s
-        if key.empty?
-          Rune::Log.warn("Interpreter: item ohne name")
-        elsif cmd.key?('take')
-          Party.take_item(key, cmd['take'].to_i)
-        else
-          Party.add_item(key, (cmd['count'] || 1).to_i)
+        unless xp_ausfuehren(cmd)
+          key = cmd['name'].to_s
+          if key.empty?
+            Rune::Log.warn("Interpreter: item ohne name")
+          elsif cmd.key?('take')
+            Party.take_item(key, cmd['take'].to_i)
+          else
+            Party.add_item(key, (cmd['count'] || 1).to_i)
+          end
         end
       when 'gold'   # {"cmd":"gold","amount":50}  (negativ = abziehen)
-        Party.add_gold(cmd['amount'].to_i)
+        xp_ausfuehren(cmd) || Party.add_gold(cmd['amount'].to_i)
       when 'actor_hp'  # XP 311: HP ändern, Operand konstant oder aus Variable
         wert = actor_wert_operand(cmd)
         Party.change_hp(cmd['target'], wert) unless wert.nil?
@@ -624,6 +626,18 @@ class Interpreter
     'div' => ->(v, x) { v / x },
     'mod' => ->(v, x) { v % x }
   }.freeze
+
+  # A8/B-2: dünne Brücke zur echten RGSS-Befehlsausführung. Übersetzt den
+  # JSON-Befehl nach RPG::EventCommand und lässt ihn von XP::Interpreter
+  # (063-069) über die B-1-$game_*-Objekte ausführen. Rückgabe truthy = von
+  # der XP-Brücke erledigt; nil = nicht zuständig (Engine-Fallback bleibt).
+  # So trägt der XP-Interpreter die Kernbefehle, die Engine koordiniert
+  # weiter Stapel/Verzweigung/Fenster (Übergangsgerüst bis B-3/B-5).
+  def xp_ausfuehren(cmd)
+    return nil unless defined?(XPCommandBridge) && XPCommandBridge.interpreter_ready?
+
+    XPCommandBridge.execute(cmd)
+  end
 
   def apply_variable(cmd)
     name = cmd['name']

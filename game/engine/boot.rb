@@ -59,6 +59,8 @@ require 'rgss'       # Etappe 19e: RPG-Maker-XP-Schicht ($game_*, Graphics, ...)
 require 'rgss_font'  # A3: eingebaute Pixelschrift für Bitmap#draw_text/text_size
 require 'graphics'   # A3: echte RGSS-Grafik (Bitmap/Sprite/Window/Viewport/Font)
 require 'xp_boot'    # A8/B-1: XP-Game_*-Defaultscripts (005-022) + 3D-Brücken
+require 'xp_interpreter' # A8/B-2: XP::Interpreter (063-069) als RGSS-Befehlsausführung
+require 'xp_command_bridge' # A8/B-2: JSON->RGSS-Brücke zur XP-Befehlsausführung
 require 'pick'
 require 'prefabs'
 require 'map_objects'

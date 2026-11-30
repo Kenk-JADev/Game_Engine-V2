@@ -255,7 +255,7 @@ ablauf nutzt noch die vorinstallierten Engine-Module. Stufen aus dem Stufenplan:
 | Schritt | Inhalt | Stand |
 |---|---|---|
 | B-1 | Defaultscripts 005–022 (`Game_Screen`…`Game_Player`) laden und an die C++-3D-/GameState-API koppeln statt der Engine-Module | ✅ umgesetzt |
-| B-2 | `Interpreter 1–7` (063–069) als echte Befehlsausführung; `interpreter.rb`/`event_runtime.rb` werden zur dünnen Brücke oder ersetzt | ❌ offen |
+| B-2 | `Interpreter 1–7` (063–069) als echte Befehlsausführung; `interpreter.rb`/`event_runtime.rb` werden zur dünnen Brücke oder ersetzt | ✅ umgesetzt (Kernbefehle) |
 | B-3 | `Scene_*` (070–088) stellen den Spielablauf; `scene_*.rb`/`game/main.rb` weichen den Defaultscripts | ❌ offen |
 | B-4 | `089 - Main` startet das Spiel als frame-sicherer Fiber im Engine-Takt (✅ Ansatz), ruft `$scene = Scene_Title.new` wie XP | ⚠️ teilweise |
 | B-5 | Engine-Module, die dann nur noch 3D-Anbindung sind, klar als Backend markieren; doppelte Spiellogik entfernen | ❌ offen |
@@ -274,6 +274,27 @@ Die Karten-Sicht liefert `RPG::Map` + `RPG.map_from_json` + `load_data`
 (Repo); fehlt jede Quelle, bleiben die RGSS::Game*-Wrapper aktiv (Boot-Fallback,
 wird mit B-5 entfernt). Nachweis: `tools/xp_boot_test.rb` (36 Prüfungen).
 
+**B-2 umgesetzt (`game/engine/xp_interpreter.rb` + `xp_command_bridge.rb`):**
+Die Interpreter-Defaultscripts 063–069 werden in den Namensraum `XP` geladen
+(`XP::Interpreter`, konfliktfrei zur Engine-Klasse `Interpreter`) und sind die
+echte RGSS-Befehlsausführung: sie arbeiten `RPG::EventCommand`-Listen
+(code/indent/parameters) über die B-1-`$game_*`-Objekte ab. `XPCommandBridge`
+übersetzt die JSON-Befehle der Engine nach RGSS – auch verschachtelte
+`then`/`else`/`loop`/`break` als flache Liste mit Einzug und den Codes
+111/411/412 (Zweig), 112/413/113 (Schleife) – und führt sie über
+`XP::Interpreter` aus. Schalter/Variablen führen Rune3D beim Namen, RGSS beim
+Integer-Index: die Brücke vergibt stabile IDs (Registry), die S2-Wrapper
+`$game_switches`/`$game_variables` lösen registrierte IDs wieder auf den Namen
+auf. Der Engine-Interpreter (`interpreter.rb`) wird zur dünnen Brücke:
+`switch`/`toggle_switch`/`variable`(konstant)/`gold`/`item` laufen über
+`xp_ausfuehren` → `XP::Interpreter`; nicht zuständige Befehle (komplexe
+Variablen-Quellen, `self_switch`/`party_member`/`timer` mit Engine-Validierung,
+Verzweigungs-/Schleifen-Stapel, Text/Choices/Fenster) bleiben vorerst
+Engine-Sache und wandern mit B-3/B-5. Fehlt der XP-Interpreter (Boot-Fallback),
+greift automatisch der bisherige Engine-Pfad. Nachweis:
+`tools/xp_interpreter_test.rb` (40 Prüfungen: RGSS-Direktausführung, Brücke,
+Registry, Zweig/Schleife, Engine-Delegation + Fallback).
+
 **Volle RGSS-Kompatibilität wird erst behauptet, wenn S1–S8 + Boot-Umstellung
 getestet sind** — d. h. ein Spiel läuft tatsächlich über die Defaultscripts im
 Script-Editor, nicht über vorinstallierten Eigencode. Die Defaultscripts sind
@@ -284,6 +305,11 @@ die Basis (im Repo unter `XP-Defaultscript/`) und werden nur für 3D umgeschrieb
 `map_from_json`), `game/engine/xp_manifest.rb`, `game/engine/scripts.rb`,
 `game/engine/graphics.rb`, `game/engine/boot.rb`, `game/main.rb`,
 `tools/xp_boot_test.rb` (neu), `tools/xp_contract_test.rb`, `tools/xp_scripts_test.rb`.
+B-2: `game/engine/xp_interpreter.rb` (neu, Loader 063–069),
+`game/engine/xp_command_bridge.rb` (neu, JSON→RGSS + Registry),
+`game/engine/interpreter.rb` (`xp_ausfuehren`-Delegation),
+`game/engine/rgss.rb` (ID→Name in `$game_switches`/`$game_variables`),
+`tools/xp_interpreter_test.rb` (neu).
 
 ## A9. Speichern/Laden & Dateischutz — Priorität: Mittel
 
