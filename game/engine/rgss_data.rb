@@ -777,6 +777,45 @@ module RPG
       end
     end
   end
+
+  # RPG::Map (A8/B-1): das Karten-Objekt, das Game_Map#setup über load_data
+  # liest. Rune3D-Karten sind JSON (3D-Terrain); der Adapter map_from_json
+  # baut daraus dieses XP-Objekt. data ist die XP-Kacheltabelle (3 Ebenen),
+  # events ein Hash {id => RPG::Event}. Die 3D-Welt bleibt die Quelle der
+  # Wahrheit; diese Sicht bedient nur die RGSS-Skripte.
+  class Map
+    include Assignable
+    attr_accessor :tileset_id, :width, :height, :autoplay_bgm, :autoplay_bgs,
+                  :encounter_list, :encounter_step, :data, :events
+
+    def initialize(width = 0, height = 0)
+      @tileset_id = 1
+      @width = width
+      @height = height
+      @autoplay_bgm = RPG::AudioFile.new
+      @autoplay_bgs = RPG::AudioFile.new
+      @encounter_list = []
+      @encounter_step = 30
+      @data = Table.new(width, height, 3)
+      @events = {}
+    end
+  end
+
+  # RPG::MapInfo: Eintrag der Kartenliste (Data/MapInfos.rxdata). Rune3D
+  # führt Karten als JSON-Dateien; diese Sicht bedient RGSS-Skripte.
+  class MapInfo
+    include Assignable
+    attr_accessor :name, :parent_id, :order, :expanded, :scroll_x, :scroll_y
+
+    def initialize
+      @name = ''
+      @parent_id = 0
+      @order = 0
+      @expanded = false
+      @scroll_x = 0
+      @scroll_y = 0
+    end
+  end
 end
 
 # ============================================================================
@@ -859,6 +898,135 @@ module RPG
 
       RPG::AudioFile.new(hash['name'].to_s, hash.fetch('volume', 80),
                          hash.fetch('pitch', 100))
+    end
+
+    # A8/B-1: Rune3D-Karten-JSON -> RPG::Map. Die 3D-Welt (Terrain, Objekte,
+    # Events in Weltmetern) bleibt die Quelle der Wahrheit; diese XP-Sicht
+    # bedient Game_Map#setup und die RGSS-Skripte. Kachel-data bleibt leer
+    # (Rune3D rendert 3D-Terrain, keine 2D-Kacheln); Events werden auf XP-
+    # Seiten abgebildet, Zufallskämpfe auf Truppen-Indizes.
+    def map_from_json(map, db = {})
+      map = {} unless map.is_a?(Hash)
+      db = {} unless db.is_a?(Hash)
+      terrain = map['terrain'].is_a?(Hash) ? map['terrain'] : {}
+      breite = (terrain['width'] || terrain['size'] || 0).to_f.round
+      hoehe = (terrain['height'] || terrain['size'] || 0).to_f.round
+      breite = 1 if breite < 1
+      hoehe = 1 if hoehe < 1
+
+      karte = RPG::Map.new(breite, hoehe)
+      karte.tileset_id = tileset_index(map, db)
+      karte.encounter_step = encounter_step(map)
+      karte.encounter_list = encounter_list(map, db)
+      karte.autoplay_bgm = audio(map['bgm'])
+      karte.autoplay_bgs = audio(map['bgs'])
+      karte.events = events_aus(map, db)
+      karte
+    end
+
+    # Tileset-Index: Kartenfeld "tileset" (Name/ID) oder das erste Tileset.
+    def tileset_index(map, db)
+      liste = (db['tilesets'] || []).select { |t| t.is_a?(Hash) }
+      schluessel = map['tileset'].to_s
+      unless schluessel.empty?
+        liste.each_with_index do |t, i|
+          return i + 1 if t['id'].to_s == schluessel || t['name'].to_s == schluessel
+        end
+      end
+      liste.empty? ? 1 : 1
+    end
+
+    def encounter_step(map)
+      enc = map['encounters']
+      return 30 unless enc.is_a?(Hash)
+
+      n = enc['steps']
+      return n if n.is_a?(Integer) && n.positive?
+      return n.to_i if n.is_a?(Float) && n.finite? && n >= 1 && n == n.floor
+
+      30
+    end
+
+    def encounter_list(map, db)
+      enc = map['encounters']
+      return [] unless enc.is_a?(Hash)
+
+      troops = enc['troops']
+      return [] unless troops.is_a?(Array)
+
+      troops.filter_map do |t|
+        next unless t.is_a?(String) && !t.strip.empty?
+
+        index_of(db['troops'] || [], t)
+      end
+    end
+
+    # Events-Array (Rune3D) -> Hash {id => RPG::Event}. Rune3D-Event-x/z sind
+    # Weltmeter; XP-x/y übernimmt sie unverändert (die 3D-Brücke rechnet).
+    def events_aus(map, _db)
+      liste = map['events']
+      return {} unless liste.is_a?(Array)
+
+      hash = {}
+      liste.each_with_index do |e, i|
+        next unless e.is_a?(Hash)
+
+        id = e['id'].is_a?(Integer) ? e['id'] : i + 1
+        event = RPG::Event.new(e['x'].to_f, e['z'].to_f)
+        event.id = id
+        event.name = e['name'].to_s
+        event.pages = seiten_aus(e['pages'])
+        hash[id] = event
+      end
+      hash
+    end
+
+    def seiten_aus(pages)
+      return [RPG::Event::Page.new] unless pages.is_a?(Array) && !pages.empty?
+
+      pages.filter_map do |p|
+        next unless p.is_a?(Hash)
+
+        seite = RPG::Event::Page.new
+        seite.trigger = p['trigger'].to_i if p.key?('trigger')
+        seite.move_type = p['move_type'].to_i if p.key?('move_type')
+        seite.move_speed = p['move_speed'].to_i if p.key?('move_speed')
+        seite.move_frequency = p['move_frequency'].to_i if p.key?('move_frequency')
+        seite.through = !!p['through'] if p.key?('through')
+        seite.walk_anime = !!p['walk_anime'] if p.key?('walk_anime')
+        seite.step_anime = !!p['step_anime'] if p.key?('step_anime')
+        seite.direction_fix = !!p['direction_fix'] if p.key?('direction_fix')
+        seite.always_on_top = !!p['always_on_top'] if p.key?('always_on_top')
+        if p['graphic'].is_a?(Hash)
+          g = p['graphic']
+          seite.graphic.character_name = g['character_name'].to_s
+          seite.graphic.character_hue = g['character_hue'].to_i
+          seite.graphic.direction = g['direction'].to_i if g.key?('direction')
+          seite.graphic.pattern = g['pattern'].to_i if g.key?('pattern')
+          seite.graphic.opacity = g['opacity'].to_i if g.key?('opacity')
+        end
+        seite.list = befehlsliste(p['list'])
+        seite
+      end
+    end
+
+    # Rune3D-Befehlsliste (Hashes mit "cmd") -> RPG::EventCommand-Array.
+    # Der XP-Interpreter liest code/parameters; die Brücke (B-2) übersetzt
+    # die Rune3D-Befehle. Hier wird die Rohliste als Parameter abgelegt,
+    # damit nichts verloren geht; ein abschließendes 0-Kommando fehlt nie.
+    def befehlsliste(liste)
+      return [RPG::EventCommand.new] unless liste.is_a?(Array)
+
+      cmds = liste.filter_map do |c|
+        next unless c.is_a?(Hash)
+
+        cmd = RPG::EventCommand.new
+        cmd.code = c['code'].to_i if c.key?('code')
+        cmd.parameters = [c]
+        cmd
+      end
+      cmds << RPG::EventCommand.new(0, 0, []) if cmds.empty? || cmds.last.code != 0
+      cmds
     end
 
     # Haupteinstieg. db = Database.database (Rune3D), sys = Database.system.
@@ -1078,5 +1246,10 @@ module RPG
   # Bequemer Einstieg für die RGSS-Schicht.
   def self.from_database(db, sys)
     Adapter.from_database(db, sys)
+  end
+
+  # A8/B-1: Rune3D-Karten-JSON -> RPG::Map (für Game_Map#setup / load_data).
+  def self.map_from_json(map, db = {})
+    Adapter.map_from_json(map, db)
   end
 end

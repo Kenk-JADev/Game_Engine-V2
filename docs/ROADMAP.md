@@ -254,20 +254,36 @@ ablauf nutzt noch die vorinstallierten Engine-Module. Stufen aus dem Stufenplan:
 
 | Schritt | Inhalt | Stand |
 |---|---|---|
-| B-1 | Defaultscripts 005–022 (`Game_Screen`…`Game_Player`) laden und an die C++-3D-/GameState-API koppeln statt der Engine-Module | ❌ offen |
+| B-1 | Defaultscripts 005–022 (`Game_Screen`…`Game_Player`) laden und an die C++-3D-/GameState-API koppeln statt der Engine-Module | ✅ umgesetzt |
 | B-2 | `Interpreter 1–7` (063–069) als echte Befehlsausführung; `interpreter.rb`/`event_runtime.rb` werden zur dünnen Brücke oder ersetzt | ❌ offen |
 | B-3 | `Scene_*` (070–088) stellen den Spielablauf; `scene_*.rb`/`game/main.rb` weichen den Defaultscripts | ❌ offen |
 | B-4 | `089 - Main` startet das Spiel als frame-sicherer Fiber im Engine-Takt (✅ Ansatz), ruft `$scene = Scene_Title.new` wie XP | ⚠️ teilweise |
 | B-5 | Engine-Module, die dann nur noch 3D-Anbindung sind, klar als Backend markieren; doppelte Spiellogik entfernen | ❌ offen |
+
+**B-1 umgesetzt (`game/engine/xp_boot.rb`):** Die Game_*-Defaultscripts 005–022
+werden als echte Top-Level-Klassen (`::Game_Screen`…`::Game_Player`) geladen und
+tragen die `$game_*`-Objekte. Zwei Gruppen: reine Spiellogik
+(`Game_Battler`/`Actor`/`Enemy`/`Troop`/`Actors`/`BattleAction`/`Picture`/
+`CommonEvent`/`Screen`) läuft unverändert auf dem A1-Datenmodell; die
+3D-/Backend-gekoppelten Klassen (`Game_Party`/`Game_Player`/`Game_Map`/
+`Game_Screen`) werden per Brücke an `Party`/`Game`/`Rune::Player`/`Passage`/
+`Weather` gebunden (String-IDs **und** XP-Integer-Indizes über `RGSS.data_key`).
+Die Karten-Sicht liefert `RPG::Map` + `RPG.map_from_json` + `load_data`
+(`Data/Map###.rxdata`), damit `Game_Map#setup` wie in XP läuft. Quelle ist
+`scripts.json` (F11-editierbar, gepackt) mit Vorrang vor `XP-Defaultscript/`
+(Repo); fehlt jede Quelle, bleiben die RGSS::Game*-Wrapper aktiv (Boot-Fallback,
+wird mit B-5 entfernt). Nachweis: `tools/xp_boot_test.rb` (36 Prüfungen).
 
 **Volle RGSS-Kompatibilität wird erst behauptet, wenn S1–S8 + Boot-Umstellung
 getestet sind** — d. h. ein Spiel läuft tatsächlich über die Defaultscripts im
 Script-Editor, nicht über vorinstallierten Eigencode. Die Defaultscripts sind
 die Basis (im Repo unter `XP-Defaultscript/`) und werden nur für 3D umgeschrieben.
 
-**Dateien:** `game/engine/xp_manifest.rb`, `game/engine/scripts.rb`,
+**Dateien:** `game/engine/xp_boot.rb` (neu, B-1), `game/engine/rgss.rb`
+(`setup`/`load_data`/`data_key`), `game/engine/rgss_data.rb` (`RPG::Map`/
+`map_from_json`), `game/engine/xp_manifest.rb`, `game/engine/scripts.rb`,
 `game/engine/graphics.rb`, `game/engine/boot.rb`, `game/main.rb`,
-`tools/xp_contract_test.rb`, `tools/xp_scripts_test.rb`.
+`tools/xp_boot_test.rb` (neu), `tools/xp_contract_test.rb`, `tools/xp_scripts_test.rb`.
 
 ## A9. Speichern/Laden & Dateischutz — Priorität: Mittel
 

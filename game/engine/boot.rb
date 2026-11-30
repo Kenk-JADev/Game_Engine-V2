@@ -58,6 +58,7 @@ require 'rgss_data'  # A1/S3: RPG::*-Datenmodell + Table/Color + JSON->XP-Adapte
 require 'rgss'       # Etappe 19e: RPG-Maker-XP-Schicht ($game_*, Graphics, ...)
 require 'rgss_font'  # A3: eingebaute Pixelschrift für Bitmap#draw_text/text_size
 require 'graphics'   # A3: echte RGSS-Grafik (Bitmap/Sprite/Window/Viewport/Font)
+require 'xp_boot'    # A8/B-1: XP-Game_*-Defaultscripts (005-022) + 3D-Brücken
 require 'pick'
 require 'prefabs'
 require 'map_objects'

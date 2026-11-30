@@ -1,0 +1,413 @@
+#encoding: utf-8
+# ============================================================================
+#  XP-Boot (ROADMAP A8 / Schritt B-1): die XP-Defaultscripts 005-022
+#  (Game_Screen ... Game_Player) werden in den Engine-Prozess geladen und an
+#  die C++-3D-/GameState-API gekoppelt - statt der bisherigen RGSS::Game*-
+#  Wrapper aus rgss.rb.
+#
+#  Zielarchitektur (A0): Die Spiellogik steht in den RGSS-Defaultscripts
+#  (Script-Editor F11), nur für 3D umgeschrieben. C++ liefert das 3D-Backend
+#  (Rune::Player/Kamera/Terrain) und die RGSS-Laufzeit; die Engine-Module
+#  Party/Game/Passage/Weather sind die Backend-Anbindung.
+#
+#  Zwei Gruppen:
+#    - Reine Spiellogik (Game_Battler/Actor/Enemy/Troop/Actors/BattleAction/
+#      Picture/CommonEvent/Screen) läuft unverändert auf dem A1-Datenmodell
+#      ($data_*) und der A3-Grafiklaufzeit.
+#    - 3D-/Backend-gekoppelte Klassen (Game_Party/Game_Player/Game_Map/
+#      Game_Screen) werden hier per Brücke an Party/Game/Rune::Player/
+#      Passage/Weather gebunden. Die Brücken ersetzen die alten Wrapper und
+#      halten deren Vertrag (String-IDs UND XP-Integer-Indizes).
+#
+#  Die Karten-Sicht liefert RPG.map_from_json (rgss_data.rb) + load_data,
+#  damit Game_Map#setup wie in XP funktioniert. Die 3D-Welt bleibt die
+#  Quelle der Wahrheit.
+#
+#  Kopflos testbar: ruby -I game/engine tools/xp_boot_test.rb
+# ============================================================================
+
+require 'json'      # scripts.json als Laufzeitquelle der Game_*-Skripte
+require 'rgss_data' # A1: RPG::* / Color / Table / RPG.map_from_json
+require 'graphics'  # A3: Tone/Color (Game_Screen#initialize braucht Tone)
+
+module XPBoot
+  DIR_NAME = 'XP-Defaultscript'.freeze
+  # Game_Screen (005) bis Game_Player (022) - die Spielobjekte.
+  GAME_SCRIPTS = (5..22).to_a.freeze
+  # Meter Höhenunterschied, die ein Schritt überwindet (passable?-Brücke).
+  MAX_STUFE = 1.2
+
+  @loaded = false
+
+  module_function
+
+  def loaded? = @loaded
+
+  # Lädt die Klassenrümpfe in den Top-Level (echte XP-Klassen ::Game_*).
+  # Idempotent; die Brücken werden danach einmal eingespielt. Liefert false,
+  # wenn keine Quelle die Game_*-Skripte vollständig enthält - dann nutzt
+  # RGSS.setup die RGSS::Game*-Wrapper weiter (Spiel bootet trotzdem).
+  def load!(root = Rune::ROOT)
+    return true if @loaded
+
+    quellen = script_sources(root)
+    return false if quellen.empty?
+
+    quellen.each { |name, code| TOPLEVEL_BINDING.eval(code, name, 1) }
+    @loaded = true
+    bridges!
+    Rune::Log.info('XP-Boot: Game_* Defaultscripts 005-022 geladen (B-1)') if defined?(Rune::Log)
+    true
+  end
+
+  # Die Game_*-Skripte (005-022) als [[name, code], ...] aus der besten Quelle:
+  #   1. scripts.json des Projekts (xp_default-Einträge - editierbar im F11-
+  #      Editor und im gepackten Spiel vorhanden, wie XP Scripts.rxdata).
+  #   2. XP-Defaultscript/ im Repo (Entwicklung/Tests, die kanonische Quelle).
+  # Leer, wenn keine Quelle alle 18 Skripte liefert (dann Wrapper-Fallback).
+  def script_sources(root)
+    aus_json = sources_aus_scripts_json
+    return aus_json if aus_json.size == GAME_SCRIPTS.size
+
+    aus_dir = sources_aus_dir(root)
+    return aus_dir if aus_dir.size == GAME_SCRIPTS.size
+
+    []
+  end
+
+  def sources_aus_scripts_json
+    return [] unless defined?(::Database) && ::Database.respond_to?(:root)
+
+    pfad = File.join(::Database.root.to_s, 'scripts.json')
+    return [] unless File.exist?(pfad)
+
+    doc = JSON.parse(File.read(pfad, encoding: 'UTF-8'))
+    liste = doc.is_a?(Array) ? doc : (doc['scripts'] || [])
+    nach_nummer = {}
+    liste.each do |h|
+      next unless h.is_a?(Hash) && h.key?('xp_default')
+
+      n = h['xp_default'].to_s.to_i
+      nach_nummer[n] = [h['name'].to_s, h['code'].to_s] if GAME_SCRIPTS.include?(n)
+    end
+    GAME_SCRIPTS.filter_map { |n| nach_nummer[n] }
+  rescue StandardError
+    []
+  end
+
+  def sources_aus_dir(root)
+    GAME_SCRIPTS.filter_map do |n|
+      datei = Dir[File.join(root, DIR_NAME, format('%03d', n) + ' - *.rb')].first
+      next unless datei
+
+      [File.basename(datei), File.read(datei, encoding: 'UTF-8')]
+    end
+  end
+
+  # Besetzt die $game_*-Globalen mit den echten XP-Klassen. load_data_globals
+  # muss vorher gelaufen sein (setup_starting_members liest $data_system).
+  def setup!
+    $game_actors = Game_Actors.new
+    $game_party = Game_Party.new
+    $game_party.setup_starting_members
+    $game_troop = Game_Troop.new
+    $game_player = Game_Player.new
+    $game_map = Game_Map.new
+    $game_screen = Game_Screen.new
+    true
+  end
+
+  # --------------------------------------------------------------------------
+  #  3D-/Backend-Brücken. Sie ersetzen die RGSS::Game*-Wrapper und koppeln die
+  #  XP-Klassen an das C++-Backend. Reine XP-Logik bleibt unberührt.
+  # --------------------------------------------------------------------------
+  def bridges!
+    party_bridge!
+    player_bridge!
+    map_bridge!
+    screen_bridge!
+  end
+
+  # $game_party: Gold/Items/Helden/Schritte liegen im Backend (Party, an
+  # GameState/C++ gekoppelt). XP-Integer-Indizes werden über RGSS.data_key
+  # auf die Rune3D-String-IDs übersetzt; String-IDs gehen direkt durch.
+  def party_bridge!
+    Game_Party.class_eval do
+      def gold = Party.gold
+      def gain_gold(amount) = Party.add_gold(amount.to_i)
+      def lose_gold(amount) = Party.add_gold(-amount.to_i)
+
+      def actors = Party.actors
+      def steps = Party.steps
+      def increase_steps = Party.increase_steps
+
+      def items = Party.items
+      def item_number(name) = Party.item_count(item_key(name))
+      def item_count(name) = Party.item_count(item_key(name))
+      def gain_item(name, count = 1) = Party.add_item(item_key(name), count.to_i)
+      def lose_item(name, count = 1) = Party.take_item(item_key(name), count.to_i)
+
+      def use_item(name, target_id = nil, target: target_id)
+        Party.use_item(item_key(name), target: target)
+      end
+
+      def skills(actor) = Party.skills(actor)
+      def learn_skill(actor, skill_id) = Party.learn_skill(actor, skill_id.to_s)
+      def forget_skill(actor, skill_id) = Party.forget_skill(actor, skill_id.to_s)
+
+      # Rune3D-Zusatz (kein RGSS): ganze Party heilen, wie der heal-Befehl.
+      def heal_all(amount = 0) = Party.heal_all(amount.to_i)
+
+      # XP ruft das pro Schritt auf; Rune3D hat keinen Kachel-Slip-Damage
+      # (Gift-Schaden läuft über das Backend/State-System).
+      def check_map_slip_damage; end
+
+      private
+
+      # XP-Integer-Index -> Rune3D-String-ID; String bleibt unverändert.
+      def item_key(name)
+        return name.to_s unless name.is_a?(Integer)
+
+        RGSS.data_key(:items, name) || name.to_s
+      end
+    end
+  end
+
+  # $game_player: Position/Bewegung in 3D über Rune::Player; Schritt-/
+  # Encounter-Zähler sind reine XP-Logik. XP-y ist die Kartenebene (= Welt-z),
+  # nicht die Welthöhe (wie im alten Wrapper, F6).
+  def player_bridge!
+    Game_Player.class_eval do
+      def position = Rune::Player.position
+      def x = Rune::Player.position[0]
+      def y = Rune::Player.position[2]
+      def z = Rune::Player.position[2]
+
+      def moveto(x, z, yaw: Math::PI)
+        Rune::Player.teleport(x.to_f, Game.gy(x.to_f, z.to_f) + 0.2, z.to_f)
+        Game.reset_step_tracking if Game.respond_to?(:reset_step_tracking)
+        Rune::Camera.yaw = yaw.to_f
+      end
+
+      def steps
+        @steps ||= 0
+      end
+
+      def encounter_count
+        @encounter_count ||= 0
+      end
+
+      def direction
+        @direction ||= 2
+      end
+
+      def direction=(value)
+        @direction = [2, 4, 6, 8].include?(value.to_i) ? value.to_i : 2
+      end
+
+      def increase_steps
+        @steps = (@steps || 0) + 1
+        Party.increase_steps if defined?(Party) && !move_route_forcing
+      end
+
+      def straighten; end
+
+      def turn_down
+        self.direction = 2
+      end
+
+      def turn_left
+        self.direction = 4
+      end
+
+      def turn_right
+        self.direction = 6
+      end
+
+      def turn_up
+        self.direction = 8
+      end
+
+      def transparent
+        @transparent ||= false
+      end
+
+      def transparent=(value)
+        @transparent = !!value
+      end
+
+      def through
+        @through ||= false
+      end
+
+      def through=(value)
+        @through = !!value
+      end
+
+      def move_route_forcing
+        return false unless defined?(Mover) && Mover.respond_to?(:routes)
+
+        Mover.routes.any?(&:spieler)
+      end
+
+      def moving? = false
+      def center(_x = nil, _y = nil); end
+      def update; end
+      def refresh; end
+
+      def make_encounter_count
+        n = ($game_map && $game_map.encounter_step) || 30
+        n = 30 if n <= 0
+        @encounter_count = rand(n) + rand(n) + 1
+      end
+
+      def decrease_encounter_count
+        return if @encounter_count.nil? || @encounter_count <= 0
+
+        @encounter_count -= 1
+      end
+
+      # Passierbarkeit in 3D: Kartengrenzen, Block-Zonen/Hindernisse (Passage)
+      # und Geländestufe. Richtungen 2=+z, 4=-x, 6=+x, 8=-z.
+      def passable?(x, z, direction = nil)
+        return true unless $game_temp && $game_temp.player_passable?
+
+        dx, dz = case direction.to_i
+                 when 2 then [0.0, 1.0]
+                 when 4 then [-1.0, 0.0]
+                 when 6 then [1.0, 0.0]
+                 when 8 then [0.0, -1.0]
+                 else [0.0, 0.0]
+                 end
+        tx = x.to_f + dx
+        tz = z.to_f + dz
+
+        if $game_map
+          w = $game_map.width
+          h = $game_map.height
+          return false if (w > 0 && (tx < 0 || tx > w)) || (h > 0 && (tz < 0 || tz > h))
+          return false if defined?(Passage) && Passage.blockiert?(tx, tz)
+        end
+
+        px, _py, pz = Rune::Player.position
+        (Game.gy(tx, tz) - Game.gy(px, pz)).abs <= MAX_STUFE
+      end
+    end
+  end
+
+  # $game_map: die live Karte aus Game (3D-Terrain, Events in Weltmetern).
+  # Game_Map#setup steht über load_data/RPG.map_from_json zusätzlich bereit.
+  def map_bridge!
+    Game_Map.class_eval do
+      def map_id = Game.map_id
+      def display_name = (Game.map || {})['name']
+
+      def events
+        liste = Game.respond_to?(:events) ? Game.events : []
+        liste.each_with_object({}) { |e, h| h[e.id] = e }
+      end
+
+      def npcs = Game.respond_to?(:npcs) ? Game.npcs : []
+
+      def event(id_or_name)
+        werte = events.values
+        if id_or_name.is_a?(Integer)
+          werte.find { |e| e.id.to_i == id_or_name }
+        else
+          name = id_or_name.to_s
+          werte.find { |e| e.name == name } ||
+            werte.find { |e| e.id.to_i == name.to_i && !name.empty? }
+        end
+      end
+
+      def width
+        terrain = (Game.map || {})['terrain'] || {}
+        (terrain['width'] || terrain['size'] || 0).to_f
+      end
+
+      def height
+        terrain = (Game.map || {})['terrain'] || {}
+        (terrain['height'] || terrain['size'] || 0).to_f
+      end
+
+      def valid?(x, z)
+        w = width
+        h = height
+        return false if (w > 0 && (x.to_f < 0 || x.to_f > w)) ||
+                        (h > 0 && (z.to_f < 0 || z.to_f > h))
+
+        true
+      end
+
+      def blocked_zones = Passage.zonen
+      def blocked?(x, z) = Passage.zone?(x, z)
+      def hindernis?(x, z) = Passage.hindernis?(x, z)
+
+      def encounter_list
+        enc = (Game.map || {})['encounters']
+        return [] unless enc.is_a?(Hash)
+
+        troops = enc['troops']
+        return [] unless troops.is_a?(Array)
+
+        troops.select { |t| t.is_a?(String) && !t.strip.empty? }
+      end
+
+      def encounter_step
+        enc = (Game.map || {})['encounters']
+        return 30 unless enc.is_a?(Hash)
+
+        n = enc['steps']
+        return n if n.is_a?(Integer) && n.positive?
+        return n.to_i if n.is_a?(Float) && n.finite? && n >= 1 && n == n.floor
+
+        30
+      end
+    end
+  end
+
+  # $game_screen: Wetter/Tönung an das Backend (Weather/Game.set_sky). Die
+  # XP-Zustände (tone/flash/shake/pictures) und update bleiben XP-Logik.
+  def screen_bridge!
+    Game_Screen.class_eval do
+      def weather(type = 'kein', power = 1.0, duration = 0)
+        name = case type
+               when 0, nil, 'kein', 'none' then 'kein'
+               when 1, 'regen', 'rain'     then 'regen'
+               when 2, 'schnee', 'snow'    then 'schnee'
+               when 3, 'sturm', 'storm'    then 'schnee'
+               else type.to_s
+               end
+        Weather.set(name, power.to_f)
+        @weather_type = type.is_a?(Integer) ? type : 0
+        @weather_max = power.to_f
+      end
+
+      def weather_type
+        case Weather.type
+        when 'regen'  then 1
+        when 'schnee' then 2
+        else 0
+        end
+      end
+
+      def weather_intensity = Weather.intensity
+
+      alias_method :xp_start_tone_change, :start_tone_change
+      def start_tone_change(tone, duration = 0)
+        xp_start_tone_change(tone, duration)
+        return unless defined?(Game) && Game.respond_to?(:set_sky)
+
+        werte = if tone.respond_to?(:red) && tone.respond_to?(:gray)
+                  [tone.red, tone.green, tone.blue, tone.gray]
+                else
+                  Array(tone).map(&:to_f)
+                end
+        Game.set_sky('tone' => (werte + [0.0, 0.0, 0.0, 0.0]).first(4))
+      end
+    end
+  end
+end
+
+# load_data(pfad) steht in rgss.rb und kennt seit B-1 den Karten-Fall
+# ("Data/Map###.rxdata" -> RPG.map_from_json der aktiven Game.map).

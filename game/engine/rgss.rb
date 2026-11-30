@@ -47,6 +47,7 @@
 require 'json'
 require 'passage'   # Etappe 19k.3: Block-Zonen + Hindernisse (eine Quelle)
 require 'rgss_data' # A1/S3: RPG::*-Datenmodell + Table/Color + JSON->XP-Adapter
+require 'xp_boot'   # A8/B-1: XP-Game_*-Defaultscripts laden + 3D-Brücken
 
 module RGSS
   VERSION = 'RGSS1-kompatibel (Rune3D 0.8)'.freeze
@@ -727,6 +728,20 @@ module RGSS
     data_index[sammlung.to_sym]&.[](schluessel.to_s)
   end
 
+  # A8/B-1: Umkehrung von data_id - der Rune3D-String-ID eines 1-basierten
+  # XP-Index. Die XP-Defaultscripts rufen gain_item(1, 3) mit Integer-Index;
+  # das Backend (Party) kennt String-IDs ('heiltrank'). Diese Brücke übersetzt.
+  # nil, wenn der Index außerhalb der Sammlung liegt.
+  def self.data_key(sammlung, index)
+    return index unless index.is_a?(Integer)
+
+    liste = ::Database.database[sammlung.to_s]
+    return nil unless liste.is_a?(Array)
+
+    eintrag = liste[index - 1]
+    eintrag.is_a?(Hash) ? eintrag['id'].to_s : nil
+  end
+
   # Alle $game_*-Globalen bei Game.setup (Start/F5) neu besetzen. Die
   # Wrapper delegieren live; enter_map braucht kein erneutes setup.
   def self.setup
@@ -735,12 +750,20 @@ module RGSS
     $game_switches      = GameSwitches.new
     $game_variables     = GameVariables.new
     $game_self_switches = GameSelfSwitches.new
-    $game_party         = GameParty.new
-    $game_player        = GamePlayer.new
-    $game_map           = GameMap.new
-    $game_screen        = GameScreen.new
     $scene              = nil   # eigene Szenen setzen Scripts selbst
     load_data_globals
+    # A8/B-1: die echten XP-Game_*-Defaultscripts (005-022) tragen die
+    # Spielobjekte, an das 3D-/GameState-Backend gekoppelt (xp_boot.rb).
+    # Sind sie nicht verfügbar (weder scripts.json noch XP-Defaultscript/),
+    # bleiben die RGSS::Game*-Wrapper oben aktiv, damit das Spiel bootet.
+    if XPBoot.load!
+      XPBoot.setup!
+    else
+      $game_party  = GameParty.new
+      $game_player = GamePlayer.new
+      $game_map    = GameMap.new
+      $game_screen = GameScreen.new
+    end
     Rune::Log.info("RGSS-Schicht bereit (#{VERSION})")
   end
 
@@ -1067,6 +1090,15 @@ def save_data(obj, filename)
 end
 
 def load_data(filename)
+  # A8/B-1: XP-Karten ("Data/Map###.rxdata") liefert Rune3D als adaptierte
+  # JSON-Karte (RPG::Map). Die 3D-Welt (Game.map) bleibt die Quelle der
+  # Wahrheit; die Nummer wird auf die aktive Karte abgebildet.
+  name = File.basename(filename.to_s)
+  if name =~ /\AMap(\d+)\.rxdata\z/i
+    karte = defined?(Game) && Game.respond_to?(:map) ? Game.map : nil
+    db = defined?(Database) && Database.respond_to?(:database) ? Database.database : {}
+    return RPG.map_from_json(karte || {}, db)
+  end
   return nil unless File.exist?(filename.to_s)
 
   JSON.parse(File.read(filename.to_s, encoding: 'UTF-8'))
