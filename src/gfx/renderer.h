@@ -156,6 +156,7 @@ private:
     ID3D11RenderTargetView*  m_rtv = nullptr;
     ID3D11Texture2D*         m_depth_tex = nullptr;
     ID3D11DepthStencilView*  m_dsv = nullptr;
+    ID3D11ShaderResourceView* m_depth_srv = nullptr;   // C12/C8: Tiefe für Post
 
     ID3D11VertexShader*      m_vs = nullptr;
     ID3D11PixelShader*       m_ps = nullptr;

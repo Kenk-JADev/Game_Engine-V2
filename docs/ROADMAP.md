@@ -713,11 +713,11 @@ der D3D-Teil wird über den Windows-CI-Job verifiziert.
 | C5 | Models und Scenery | ⚠️ offen | Mesh-/Prefab-Pipeline über push_box hinaus |
 | C6 | Reflections (z. B. Wasser) | ⚠️ offen | planare Reflexion / Spiegel-Target |
 | C7 | Bloom | ✅ umgesetzt | Bright-Pass + Gauß-Blur (halbe Auflösung) + additive Komposition |
-| C8 | Outline | ⚠️ offen | Post-Kantenerkennung (Tiefe/Normale) |
+| C8 | Outline | ✅ umgesetzt | Tiefen-Kantenerkennung im Kompositions-Shader (Intensität/Schwelle/Breite) |
 | C9 | Vignette | ✅ umgesetzt | Kompositions-Shader (Radius/Weichheit/Intensität) |
 | C10 | Color Correction | ✅ umgesetzt | Helligkeit/Kontrast/Sättigung/Temperatur im Kompositions-Shader |
 | C11 | Camera Shake (rotational + positional) | ✅ umgesetzt | Kamera Roll/Pitch/Yaw-Shake (`camera.*`), `Rune::Camera.shake_rotation`, ScreenFx `rotation:` |
-| C12 | Depth of Field | ⚠️ offen | Post-Unschärfe nach Tiefe (CoC) |
+| C12 | Depth of Field | ✅ umgesetzt | Gather-Unschärfe nach CoC aus Szene-Tiefe (Fokus/Bereich/Intensität) |
 | C13 | Wolken | ✅ vorhanden | `world/sky_settings.h` + Himmel-Shader (Etappe 35); Ausbau geplant |
 
 **Reihenfolge:** Post-Framework (C7/C9/C10 gemeinsam) ✅ → C11 ✅ → C1/C13 →

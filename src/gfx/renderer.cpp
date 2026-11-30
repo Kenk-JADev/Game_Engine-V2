@@ -328,6 +328,7 @@ ShadowVSOut ShadowVS(VSIn i)
 const char* kPostShaderSource = R"(
 Texture2D    gScene   : register(t0);
 Texture2D    gBloomIn : register(t1);
+Texture2D    gDepth   : register(t2);   // C12/C8: Szene-Tiefe (NDC 0..1)
 SamplerState gLinear  : register(s0);
 
 cbuffer PostCB : register(b0)
@@ -337,6 +338,8 @@ cbuffer PostCB : register(b0)
     float4 gColor;    // x brightness, y contrast, z saturation, w temperature
     float4 gFlags;    // x bloomOn, y vignetteOn, z colorOn, w unused
     float4 gTexel;    // x texelX, y texelY
+    float4 gDof;      // C12: x focus, y range, z intensity, w on
+    float4 gOutline;  // C8: x intensity, y threshold, z thickness, w on
 };
 
 struct PostVSOut
@@ -382,6 +385,32 @@ float4 BlurPS(PostVSOut i) : SV_TARGET
 float4 CompositePS(PostVSOut i) : SV_TARGET
 {
     float3 c = gScene.Sample(gLinear, i.uv).rgb;
+
+    // C12 Depth of Field: Gather-Unschärfe, Radius aus dem Zerstreuungskreis
+    // (CoC) der Tiefe. Fokus + scharfer Bereich in NDC-Tiefe (0..1).
+    if (gDof.w > 0.5f)
+    {
+        int2 px = int2(i.clip.xy);
+        float depth = gDepth.Load(int3(px, 0)).r;
+        float coc = saturate((abs(depth - gDof.x) - gDof.y) / max(gDof.y, 1e-3f));
+        float radius = coc * gDof.z * 6.0f;
+        if (radius > 0.5f)
+        {
+            float2 r = gTexel.xy * radius;
+            float2 rd = r * 0.70710678f;
+            float3 acc = c;
+            acc += gScene.Sample(gLinear, i.uv + float2( r.x, 0)).rgb;
+            acc += gScene.Sample(gLinear, i.uv + float2(-r.x, 0)).rgb;
+            acc += gScene.Sample(gLinear, i.uv + float2(0,  r.y)).rgb;
+            acc += gScene.Sample(gLinear, i.uv + float2(0, -r.y)).rgb;
+            acc += gScene.Sample(gLinear, i.uv + float2( rd.x,  rd.y)).rgb;
+            acc += gScene.Sample(gLinear, i.uv + float2(-rd.x,  rd.y)).rgb;
+            acc += gScene.Sample(gLinear, i.uv + float2( rd.x, -rd.y)).rgb;
+            acc += gScene.Sample(gLinear, i.uv + float2(-rd.x, -rd.y)).rgb;
+            c = acc / 9.0f;
+        }
+    }
+
     if (gFlags.x > 0.5f)
         c += gBloomIn.Sample(gLinear, i.uv).rgb * gBloom.y;
     if (gFlags.z > 0.5f)
@@ -399,6 +428,20 @@ float4 CompositePS(PostVSOut i) : SV_TARGET
         float dist = length(d) * 1.41421356f;       // 0 Mitte .. 1 Ecke
         float v = smoothstep(gVignette.y, gVignette.y + gVignette.z, dist);
         c *= 1.0f - v * gVignette.x;
+    }
+
+    // C8 Outline: Tiefen-Kanten (Silhouetten) dunkel nachzeichnen.
+    if (gOutline.w > 0.5f)
+    {
+        int2 px = int2(i.clip.xy);
+        int th = max(1, (int)gOutline.z);
+        float dl = gDepth.Load(int3(px + int2(-th, 0), 0)).r;
+        float dr = gDepth.Load(int3(px + int2( th, 0), 0)).r;
+        float du = gDepth.Load(int3(px + int2(0, -th), 0)).r;
+        float dd = gDepth.Load(int3(px + int2(0,  th), 0)).r;
+        float diff = abs(dl - dr) + abs(du - dd);
+        float edge = saturate(diff / max(gOutline.y, 1e-4f));
+        c *= 1.0f - edge * gOutline.x;
     }
     return float4(saturate(c), 1.0f);
 }
@@ -451,6 +494,8 @@ struct PostCB {
     float color[4];
     float flags[4];
     float texel[4];
+    float dof[4];      // C12
+    float outline[4];  // C8
 };
 
 // Schattenkarte (Etappe 35): Auflösung als Konstante, damit Viewport,
@@ -837,19 +882,33 @@ bool Renderer::create_targets(int width, int height) {
     dd.Height = static_cast<UINT>(height);
     dd.MipLevels = 1;
     dd.ArraySize = 1;
-    dd.Format = DXGI_FORMAT_D24_UNORM_S8_UINT;
+    // Typeless, damit dieselbe Tiefe als DSV (Schreiben) und SRV (Lesen im
+    // Post-Pass) nutzbar ist. Das Render-Verhalten bleibt identisch.
+    dd.Format = DXGI_FORMAT_R24G8_TYPELESS;
     dd.SampleDesc.Count = 1;
     dd.Usage = D3D11_USAGE_DEFAULT;
-    dd.BindFlags = D3D11_BIND_DEPTH_STENCIL;
+    dd.BindFlags = D3D11_BIND_DEPTH_STENCIL | D3D11_BIND_SHADER_RESOURCE;
 
     hr = m_device->CreateTexture2D(&dd, nullptr, &m_depth_tex);
     if (FAILED(hr)) {
         log_error("Tiefentextur fehlgeschlagen: " + hresult_text(hr));
         return false;
     }
-    hr = m_device->CreateDepthStencilView(m_depth_tex, nullptr, &m_dsv);
+    D3D11_DEPTH_STENCIL_VIEW_DESC dsvd{};
+    dsvd.Format = DXGI_FORMAT_D24_UNORM_S8_UINT;
+    dsvd.ViewDimension = D3D11_DSV_DIMENSION_TEXTURE2D;
+    hr = m_device->CreateDepthStencilView(m_depth_tex, &dsvd, &m_dsv);
     if (FAILED(hr)) {
         log_error("CreateDepthStencilView fehlgeschlagen: " + hresult_text(hr));
+        return false;
+    }
+    D3D11_SHADER_RESOURCE_VIEW_DESC dsrv{};
+    dsrv.Format = DXGI_FORMAT_R24_UNORM_X8_TYPELESS;
+    dsrv.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D;
+    dsrv.Texture2D.MipLevels = 1;
+    hr = m_device->CreateShaderResourceView(m_depth_tex, &dsrv, &m_depth_srv);
+    if (FAILED(hr)) {
+        log_error("Tiefen-SRV fehlgeschlagen: " + hresult_text(hr));
         return false;
     }
 
@@ -869,6 +928,7 @@ bool Renderer::create_targets(int width, int height) {
 
 void Renderer::release_targets() {
     if (m_context) m_context->OMSetRenderTargets(0, nullptr, nullptr);
+    if (m_depth_srv) { m_depth_srv->Release(); m_depth_srv = nullptr; }
     if (m_dsv) { m_dsv->Release(); m_dsv = nullptr; }
     if (m_depth_tex) { m_depth_tex->Release(); m_depth_tex = nullptr; }
     if (m_rtv) { m_rtv->Release(); m_rtv = nullptr; }
@@ -956,6 +1016,9 @@ void Renderer::render_post() {
     if (!m_scene_srv || !m_post_vs || !m_composite_ps || !m_post_cb) return;
     const PostSettings p = post_sanitized(m_post);
 
+    // Szene-Ziel + Tiefe lösen, bevor sie gleich als SRV gelesen werden
+    // (sonst gleichzeitiges Schreiben/Lesen derselben Ressource).
+    m_context->OMSetRenderTargets(0, nullptr, nullptr);
     m_context->IASetInputLayout(nullptr);
     m_context->IASetVertexBuffers(0, 0, nullptr, nullptr, nullptr);
     m_context->IASetIndexBuffer(nullptr, DXGI_FORMAT_UNKNOWN, 0);
@@ -980,6 +1043,10 @@ void Renderer::render_post() {
         cb.flags[0] = p.bloom_on ? 1.0f : 0.0f; cb.flags[1] = p.vignette_on ? 1.0f : 0.0f;
         cb.flags[2] = p.color_on ? 1.0f : 0.0f; cb.flags[3] = 0.0f;
         cb.texel[0] = tx; cb.texel[1] = ty; cb.texel[2] = cb.texel[3] = 0.0f;
+        cb.dof[0] = p.dof_focus; cb.dof[1] = p.dof_range;
+        cb.dof[2] = p.dof_intensity; cb.dof[3] = p.dof_on ? 1.0f : 0.0f;
+        cb.outline[0] = p.outline_intensity; cb.outline[1] = p.outline_threshold;
+        cb.outline[2] = p.outline_thickness; cb.outline[3] = p.outline_on ? 1.0f : 0.0f;
         std::memcpy(m.pData, &cb, sizeof(cb));
         m_context->Unmap(m_post_cb, 0);
     };
@@ -1017,10 +1084,14 @@ void Renderer::render_post() {
     m_context->PSSetShaderResources(0, 1, &m_scene_srv);
     ID3D11ShaderResourceView* bloom_srv = p.bloom_on ? m_bloom_srv[0] : nullptr;
     m_context->PSSetShaderResources(1, 1, &bloom_srv);
+    // C12/C8: Tiefe nur binden, wenn ein tiefenbasierter Effekt aktiv ist.
+    ID3D11ShaderResourceView* depth_srv = (p.dof_on || p.outline_on) ? m_depth_srv : nullptr;
+    m_context->PSSetShaderResources(2, 1, &depth_srv);
     draw_to(m_rtv);
     ID3D11ShaderResourceView* null_srv = nullptr;
     m_context->PSSetShaderResources(0, 1, &null_srv);
     m_context->PSSetShaderResources(1, 1, &null_srv);
+    m_context->PSSetShaderResources(2, 1, &null_srv);
 }
 
 void Renderer::resize(int width, int height) {

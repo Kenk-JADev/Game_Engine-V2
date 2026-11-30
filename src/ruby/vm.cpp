@@ -464,6 +464,14 @@ VALUE rune_gfx_post_set(VALUE, VALUE v) {
     num_field("contrast", s.contrast);
     num_field("saturation", s.saturation);
     num_field("temperature", s.temperature);
+    bool_field("dof", s.dof_on);
+    num_field("dof_focus", s.dof_focus);
+    num_field("dof_range", s.dof_range);
+    num_field("dof_intensity", s.dof_intensity);
+    bool_field("outline", s.outline_on);
+    num_field("outline_intensity", s.outline_intensity);
+    num_field("outline_threshold", s.outline_threshold);
+    num_field("outline_thickness", s.outline_thickness);
     app().renderer->set_post(s);
     return v;
 }
@@ -529,6 +537,10 @@ VALUE rune_gfx_post(VALUE) {
     put_f("vignette_radius", s.vignette_radius); put_f("vignette_softness", s.vignette_softness);
     put_b("color", s.color_on); put_f("brightness", s.brightness); put_f("contrast", s.contrast);
     put_f("saturation", s.saturation); put_f("temperature", s.temperature);
+    put_b("dof", s.dof_on); put_f("dof_focus", s.dof_focus); put_f("dof_range", s.dof_range);
+    put_f("dof_intensity", s.dof_intensity);
+    put_b("outline", s.outline_on); put_f("outline_intensity", s.outline_intensity);
+    put_f("outline_threshold", s.outline_threshold); put_f("outline_thickness", s.outline_thickness);
     return h;
 }
 

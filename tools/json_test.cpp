@@ -3278,6 +3278,23 @@ void post_settings_tests() {
     const PostSettings kept = post_sanitized(ok);
     check("gültige Werte bleiben unverändert", kept.bloom_threshold == 0.5f &&
           kept.contrast == 1.2f && kept.saturation == 0.8f);
+    // C12/C8: DoF + Outline.
+    PostSettings dof;
+    check("DoF/Outline Standard aus", !dof.dof_on && !dof.outline_on);
+    dof.dof_on = true;
+    check("DoF an -> any()", dof.any());
+    PostSettings dout; dout.outline_on = true;
+    check("Outline an -> any()", dout.any());
+    PostSettings dw;
+    dw.dof_focus = 5.0f; dw.dof_range = 0.0f; dw.dof_intensity = -2.0f;
+    dw.outline_intensity = 9.0f; dw.outline_threshold = 0.0f; dw.outline_thickness = 99.0f;
+    const PostSettings dc = post_sanitized(dw);
+    check("DoF-Werte geklemmt", dc.dof_focus == 1.0f && dc.dof_range == 0.001f && dc.dof_intensity == 0.0f);
+    check("Outline-Werte geklemmt", dc.outline_intensity == 1.0f && dc.outline_threshold == 0.0001f &&
+          dc.outline_thickness == 3.0f);
+    PostSettings dn; dn.dof_focus = NAN; dn.outline_threshold = NAN;
+    const PostSettings df = post_sanitized(dn);
+    check("DoF/Outline NaN -> Standard", df.dof_focus == 0.5f && df.outline_threshold == 0.02f);
 }
 
 // == C4: Textur-Filterung + Mip-Level ==
