@@ -1,0 +1,100 @@
+#encoding: utf-8
+# ============================================================================
+#  Backend-Klassifikation (ROADMAP A8 / Schritt B-5, Zielarchitektur A0).
+#
+#  Nach B-1…B-4 tragen die XP-Defaultscripts die Spiellogik (Game_* 005-022,
+#  Interpreter 063-069, Scene_* 070-088). Die Engine-Module (game/engine/*.rb)
+#  sind ein Übergangsgerüst und werden hier klar nach ihrer Rolle markiert:
+#
+#    :backend    3D-/RGSS-Anbindung oder Zustands-/Datendienst, den die
+#                XP-Scripts nutzen (Rune::Gfx/Player/Physics, GameState,
+#                Database, RGSS-Primitive, Loader/Brücken). Bleibt dauerhaft
+#                und wandert perspektivisch in die C++-Bindung.
+#    :uebergang  Spiellogik, die das gleichnamige XP-Defaultscript trägt.
+#                Bleibt als Boot-/Engine-Fallback erhalten (z. B. nacktes
+#                game/ ohne scripts.json, runtime_boot_test) und wird mit
+#                A5/A6 bzw. dem Ausbau der XP-Brücken abgelöst.
+#
+#  Die Klassifikation ist bewusst eine Quelle der Wahrheit für Architektur-
+#  Tests und Doku - sie lädt nichts und verändert kein Laufzeitverhalten.
+#  Kopflos testbar: ruby -I game/engine tools/backend_test.rb
+# ============================================================================
+
+module Backend
+  # Rolle je Engine-Modul (Dateiname ohne .rb). boot/xp_manifest/backend
+  # selbst sind ausgenommen (Loader bzw. reine Analyse).
+  ROLLEN = {
+    # ---- Backend: 3D-/RGSS-Primitive, Zustand, Daten, Loader/Brücken ----
+    'audio_files'       => :backend, # WAV-Dateien für Audio.bgm/se
+    'data'              => :backend, # Database (JSON-Quelle)
+    'fade'              => :backend, # Bildschirm-Blende (Rune::Gfx)
+    'graphics'          => :backend, # RGSS-Grafik: Bitmap/Sprite/Window/Viewport
+    'image_loader'      => :backend, # Bild-Lader (ROOT-relativ)
+    'issues'            => :backend, # Issue-Backlog (Diagnose)
+    'map_audio'         => :backend, # Karten-BGM/BGS
+    'map_effects'       => :backend, # Karten-/Bildschirm-Effekte -> 3D
+    'map_objects'       => :backend, # Karten-Objekte -> 3D-Knoten
+    'mapcheck'          => :backend, # Karten-Daten prüfen (Editor-Regeln)
+    'mover'             => :backend, # Bewegungsrouten -> 3D
+    'node'              => :backend, # Szenengraph-Knoten (3D)
+    'party'             => :backend, # Party-Zustand; XP Game_Party delegiert hierher
+    'passage'           => :backend, # Passierbarkeit -> 3D/Physik
+    'pick'              => :backend, # Picking -> 3D
+    'pictures'          => :backend, # Bilder -> 3D
+    'prefabs'           => :backend, # Prefabs -> 3D
+    'project'           => :backend, # Projekt-Verwaltung (Dateien)
+    'rgss'              => :backend, # $game_*-Wrapper, Graphics/Input/Audio, load_data
+    'rgss_data'         => :backend, # RPG::*-Adapter (JSON -> XP-Datenmodell)
+    'rgss_font'         => :backend, # eingebaute Pixelschrift
+    'rpg'               => :backend, # modulare RPG-Datenbank
+    'scene'             => :backend, # 3D-Szenengraph (Wurzelknoten)
+    'screen_fx'         => :backend, # Bildschirm-Effekte (Flash/Shake)
+    'scripts'           => :backend, # Script-Lader + Main-Fiber (089)
+    'sounds'            => :backend, # prozedurale Sounds
+    'state'             => :backend, # GameState (Schalter/Variablen/Self-Switches)
+    'terrain_api'       => :backend, # Terrain-API (3D)
+    'textures'          => :backend, # Textur-Verwaltung
+    'ui'                => :backend, # UI-Zeichnen -> Rune::Gfx
+    'weather'           => :backend, # 3D-Wetter
+    'xp_boot'           => :backend, # XP-Game_*-Loader + 3D-Brücken (B-1)
+    'xp_command_bridge' => :backend, # JSON->RGSS-Brücke + Registry (B-2)
+    'xp_interpreter'    => :backend, # XP::Interpreter-Lader (B-2)
+    'xp_scenes'         => :backend, # XP::Scene_*-Lader + XPSceneBridge (B-3)
+
+    # ---- Übergangsgerüst: Spiellogik, die das XP-Defaultscript trägt ----
+    'battle'            => :uebergang, # Kampf-Simulation -> XP Scene_Battle (081-084)
+    'common_events'     => :uebergang, # gemeinsame Events -> XP Game_CommonEvent (021)
+    'effects'           => :uebergang, # Effekt-Befehle -> XP-Interpreter
+    'event'             => :uebergang, # Event -> XP Game_Event (017)
+    'event_runtime'     => :uebergang, # 30 XP-Befehle -> XP::Interpreter (063-069)
+    'interpreter'       => :uebergang, # JSON-Interpreter -> XP::Interpreter (B-2-Brücke)
+    'message_window'    => :uebergang, # Textfenster-Fluss -> XP Window_Message (054)
+    'name_input'        => :uebergang, # Namenseingabe -> XP Scene_Name (086)
+    'npc'               => :uebergang, # NPC-Logik -> XP Game_Event (017)
+    'scene_base'        => :uebergang, # Szenen-Basis -> XP Scene_* (070-088)
+    'scene_file'        => :uebergang, # Ladeschirm -> XP Scene_File/Save/Load (077-079)
+    'scene_gameover'    => :uebergang, # Gameover -> XP Scene_Gameover (087)
+    'scene_map'         => :uebergang, # Karten-Szene -> XP Scene_Map (071)
+    'scene_title'       => :uebergang, # Titel -> XP Scene_Title (070)
+    'shop'              => :uebergang, # Laden -> XP Scene_Shop (085)
+    'temp_actions'      => :uebergang  # $game_temp-Aufträge -> XP-Szenenaufruf
+  }.freeze
+
+  # Module, die nicht klassifiziert werden (Loader/Analyse, kein Spielcode).
+  AUSGENOMMEN = %w[boot xp_manifest backend].freeze
+
+  module_function
+
+  def role(name) = ROLLEN[name.to_s]
+  def backend?(name) = role(name) == :backend
+  def uebergang?(name) = role(name) == :uebergang
+
+  def backend_modules = ROLLEN.select { |_, r| r == :backend }.keys.sort
+  def uebergang_modules = ROLLEN.select { |_, r| r == :uebergang }.keys.sort
+
+  # Kurzer Architektur-Bericht (für Doku/Diagnose).
+  def bericht
+    "Backend: #{backend_modules.size} Module (3D-/RGSS-Anbindung), " \
+      "Übergangsgerüst: #{uebergang_modules.size} Module (Spiellogik im XP-Defaultscript)"
+  end
+end

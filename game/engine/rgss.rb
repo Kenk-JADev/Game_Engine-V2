@@ -50,6 +50,14 @@ require 'rgss_data' # A1/S3: RPG::*-Datenmodell + Table/Color + JSON->XP-Adapter
 require 'xp_boot'   # A8/B-1: XP-Game_*-Defaultscripts laden + 3D-Brücken
 require 'xp_command_bridge' # A8/B-2: JSON->RGSS-Brücke (Name<->ID-Registry)
 
+# A8/B-5 (Backend-Klassifikation, siehe backend.rb): Diese Schicht ist
+# BACKEND - die RGSS-Laufzeit (Graphics/Input/Audio, $game_*-Anbindung,
+# load_data/RPG::*), die die XP-Defaultscripts nutzen. Die live an GameState
+# gekoppelten Wrapper (GameTemp/System/Switches/Variables/SelfSwitches) sind
+# der Zustand-Backend-Ersatz für XPs reine Speicher-Arrays (000-004). Die
+# Klassen GameParty/GamePlayer/GameMap/GameScreen unten sind der BOOT-FALLBACK
+# für ein nacktes game/ ohne XP-Scripts (runtime_boot_test); im gepackten Spiel
+# tragen die XP-Game_*-Defaultscripts (B-1) und diese Wrapper bleiben ungenutzt.
 module RGSS
   VERSION = 'RGSS1-kompatibel (Rune3D 0.8)'.freeze
 
@@ -394,6 +402,11 @@ module RGSS
   end
 
   # ----------------------------------------------------------- $game_party
+  # A8/B-5: BOOT-FALLBACK (Backend). GameParty/GamePlayer/GameMap/GameScreen
+  # greifen nur, wenn XPBoot.load! keine XP-Game_*-Quelle findet (nacktes game/
+  # ohne scripts.json/XP-Defaultscript/, z. B. runtime_boot_test). Im gepackten
+  # Spiel tragen die XP-Defaultscripts 005-022 (B-1); dann sind diese Wrapper
+  # ungenutzt. Sie delegieren live an Party/Game/Rune::Player/Weather.
 
   class GameParty
     def gold = Party.gold

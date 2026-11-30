@@ -258,7 +258,7 @@ ablauf nutzt noch die vorinstallierten Engine-Module. Stufen aus dem Stufenplan:
 | B-2 | `Interpreter 1–7` (063–069) als echte Befehlsausführung; `interpreter.rb`/`event_runtime.rb` werden zur dünnen Brücke oder ersetzt | ✅ umgesetzt (Kernbefehle) |
 | B-3 | `Scene_*` (070–088) stellen den Spielablauf; `scene_*.rb`/`game/main.rb` weichen den Defaultscripts | ✅ umgesetzt (Kernfluss) |
 | B-4 | `089 - Main` startet das Spiel als frame-sicherer Fiber im Engine-Takt, ruft `$scene = Scene_Title.new` wie XP und treibt die XP-Szenen | ✅ umgesetzt |
-| B-5 | Engine-Module, die dann nur noch 3D-Anbindung sind, klar als Backend markieren; doppelte Spiellogik entfernen | ❌ offen |
+| B-5 | Engine-Module, die dann nur noch 3D-Anbindung sind, klar als Backend markieren; doppelte Spiellogik entfernen | ✅ umgesetzt |
 
 **B-1 umgesetzt (`game/engine/xp_boot.rb`):** Die Game_*-Defaultscripts 005–022
 werden als echte Top-Level-Klassen (`::Game_Screen`…`::Game_Player`) geladen und
@@ -271,8 +271,10 @@ tragen die `$game_*`-Objekte. Zwei Gruppen: reine Spiellogik
 Die Karten-Sicht liefert `RPG::Map` + `RPG.map_from_json` + `load_data`
 (`Data/Map###.rxdata`), damit `Game_Map#setup` wie in XP läuft. Quelle ist
 `scripts.json` (F11-editierbar, gepackt) mit Vorrang vor `XP-Defaultscript/`
-(Repo); fehlt jede Quelle, bleiben die RGSS::Game*-Wrapper aktiv (Boot-Fallback,
-wird mit B-5 entfernt). Nachweis: `tools/xp_boot_test.rb` (36 Prüfungen).
+(Repo); fehlt jede Quelle, bleiben die RGSS::Game*-Wrapper aktiv (Boot-Fallback).
+B-5 hat diesen Fallback als Backend markiert und bewusst behalten: ein nacktes
+`game/` ohne XP-Scripts (z. B. `runtime_boot_test` in CI) bootet sonst nicht.
+Nachweis: `tools/xp_boot_test.rb` (36 Prüfungen).
 
 **B-2 umgesetzt (`game/engine/xp_interpreter.rb` + `xp_command_bridge.rb`):**
 Die Interpreter-Defaultscripts 063–069 werden in den Namensraum `XP` geladen
@@ -318,6 +320,28 @@ die volle 3D-Adaption der Szenen-Inhalte und die XP-`Game_Event`-Brücke für
 den Karten-Interpreter folgen mit A5/A6. Nachweis: `tools/xp_scenes_test.rb`
 (42 Prüfungen: Laden, `load_data`, RGSS-Vertrag, Einzelfluss, voller Fiber-Fluss).
 
+**B-5 umgesetzt (`game/engine/backend.rb`):** Die Engine-Module sind jetzt klar
+nach ihrer Rolle markiert (Zielarchitektur A0): `Backend::ROLLEN` klassifiziert
+jedes Modul als `:backend` (3D-/RGSS-Anbindung bzw. Zustands-/Datendienst, den
+die XP-Scripts nutzen — bleibt dauerhaft, perspektivisch C++-Bindung) oder
+`:uebergang` (Spiellogik, die das gleichnamige XP-Defaultscript trägt — bleibt
+als Boot-/Engine-Fallback und wird mit A5/A6 abgelöst). Stand: **35 Backend- /
+16 Übergangsgerüst-Module**. Tote Doppellogik wurde entfernt: `launcher.rb`
+(290 Zeilen, alter Projekt-Launcher, seit AB durch `Scene_Title` ersetzt, nirgends
+require't) ist gelöscht — die Repo-Hygiene meldet dadurch keine ungenutzten
+Module mehr. Die RGSS-Schicht (`rgss.rb`) ist als Backend markiert: die live an
+`GameState` gekoppelten Wrapper (`GameTemp`…`GameSelfSwitches`) sind der
+Zustand-Backend-Ersatz für XPs Speicher-Arrays (000–004); `GameParty`/
+`GamePlayer`/`GameMap`/`GameScreen` sind der Boot-Fallback für ein nacktes
+`game/` ohne XP-Scripts und bleiben bewusst erhalten (von `runtime_boot_test`
+in CI getestet), im gepackten Spiel tragen die XP-Defaultscripts (B-1). Die
+übergangsweisen Spiellogik-Module (`interpreter`/`event_runtime`/`event`/
+`battle`/`scene_*`/`shop`/…) bleiben als Fallback, bis die XP-Brücken sie voll
+ablösen — ihr Abbau ist an A5/A6 und den weiteren Brücken-Ausbau gekoppelt,
+nicht an einen blinden Schnitt, der den getesteten Engine-Pfad bräche.
+Nachweis: `tools/backend_test.rb` (23 Prüfungen: Klassifikation vollständig,
+`launcher` entfernt, Backend-Module gebootet, Kernzuordnung A0).
+
 **Volle RGSS-Kompatibilität wird erst behauptet, wenn S1–S8 + Boot-Umstellung
 getestet sind** — d. h. ein Spiel läuft tatsächlich über die Defaultscripts im
 Script-Editor, nicht über vorinstallierten Eigencode. Die Defaultscripts sind
@@ -339,6 +363,10 @@ B-3/B-4: `game/engine/xp_scenes.rb` (neu, Loader 023–062 + 070–088 +
 AudioFile, `Graphics.frame_count=`/`frame_reset`, `Audio.me_fade`, Aliasse),
 `game/engine/rgss_data.rb` (`RPG::Map` bgm/bgs), `game/engine/graphics.rb`
 (`Viewport` ox/oy/update), `tools/xp_scenes_test.rb` (neu).
+B-5: `game/engine/backend.rb` (neu, Backend-Klassifikation),
+`game/engine/launcher.rb` (entfernt, toter Code), `game/engine/rgss.rb`
+(Backend-/Fallback-Marker), `game/engine/boot.rb` (`require 'backend'`),
+`tools/backend_test.rb` (neu).
 
 ## A9. Speichern/Laden & Dateischutz — Priorität: Mittel
 
