@@ -632,7 +632,11 @@ die gewählte Form steht in `editor_settings.json`. Tests: `tools/json_test.cpp`
     gesamte Rechteck-Rechnung steht jetzt portabel in `script_layout.h` und ist
     kopflos geprüft: bei Mindestgröße und bei 100/125/150/200 % DPI schneidet kein
     Control ab, Zeilennummern bleiben auf ein Drittel begrenzt, die unteren Knöpfe
-    überlappen nicht. ⚠️ F2 steht noch aus.
+    überlappen nicht. ✅ **F2 (Karten-Eigenschaften) und „Neue Karte"** nutzen
+    jetzt ebenfalls den Ausschnitt: das gemeinsame `dlg_*`-Gerüst trägt die
+    Inhaltsflächen 580×470 bzw. 370×214 (`map_dialog_layout.h`, kopflos geprüft),
+    Rand-Resize, Mausrad, DPI-Wechsel und Fokus-Nachführung. Die Reiter-Sichtbarkeit
+    bleibt dabei unberührt. Damit ist der Rahmen für **alle** Hauptdialoge da.
   - ✅ **Registerkarten Schalter/Variablen**: zwei zusätzliche Register HINTER den
     13 XP-Bereichen (XP-Reihenfolge und -Katalog bleiben unverändert) listen alle
     999 Nummern zum Umbenennen. Der Name ist die Adresse der Engine, darum wird
@@ -724,8 +728,8 @@ genau die Knöpfe, die man erreichen will. Tests: `tools/json_test.cpp`
 
 - **DPI & Skalierung:** alle Dialoge nach `main_layout_scale`/`ui_px`, keine
   abgeschnittenen Controls bei 100/125/150/200 %; gemeinsame Dialograhmen
-  (Mindestgröße, Scrollen, Fokus-Nachführung) — ✅ F6, F9, F7 und F11
-  (F11 per Reflow statt Scrollleisten, portabel geprüft), ⚠️ F2 offen.
+  (Mindestgröße, Scrollen, Fokus-Nachführung) — ✅ F2, F6, F7, F9, F11 und
+  „Neue Karte" (F11 per Reflow statt Scrollleisten; alle portabel geprüft).
 - **Undo/Redo durchgängig:** über Splats/Höhe/NPCs/Events/Befehle/Datenbank
   (heute Karte 50 Schritte); sichtbarer Verlauf, Strg+Z/Y überall.
 - **Benutzereinstellungen:** ✅ Layout, zuletzt geöffnetes Projekt (Verlauf mit

@@ -68,6 +68,7 @@
 #include "editor/event_view_win.h"
 #include "editor/tileset_layout.h"   // B5: Inhaltsfläche des Tileset-Dialogs (F7)
 #include "editor/script_layout.h"    // B5: Reflow-Layout des Script-Editors (F11)
+#include "editor/map_dialog_layout.h" // B5: Inhaltsflächen F2 / Neue Karte
 #include "editor/event_rules.h"
 #include "editor/listbox_win.h"
 #include "editor/map_tree.h"
@@ -7663,6 +7664,11 @@ static HWND g_dlg_tabs = nullptr;
 
 int dlg_s(int v) { return MulDiv(v, static_cast<int>(g_dlg_dpi), 96); }
 
+// B5: Scroll-/Resize-Ausschnitt für F2 und "Neue Karte". Die Schrift bleibt die
+// gecachte g_dlg_font (über Dialoge hinweg wiederverwendet) — der Ausschnitt
+// erzeugt deshalb keine eigene und gibt sie auch nicht frei.
+static EventViewState g_dlg_view;
+
 // Vor dem Anlegen eines Dialogs: DPI des Hauptfensters übernehmen.
 void dlg_begin(HWND owner) {
     g_dlg_dpi = main_layout_dpi(owner ? GetDpiForWindow(owner) : 96);
@@ -7676,11 +7682,20 @@ void dlg_begin(HWND owner) {
     g_dlg_page = -1;
     g_dlg_pages.clear();
     g_dlg_tabs = nullptr;
+    g_dlg_view = EventViewState{};
+    g_dlg_view.dpi = g_dlg_dpi;
+    g_dlg_view.fallback_font = g_dlg_font ? g_dlg_font : g.font;
 }
 
-// Fensterrahmen für eine Clientfläche in 96-DPI-Einheiten.
+// Fensterrahmen für eine Clientfläche in 96-DPI-Einheiten. Die Fläche ist
+// zugleich die Inhaltsgröße des Ausschnitts; die Scrollleisten kosten Platz,
+// den AdjustWindowRectEx nicht mitrechnet (sonst fehlen unten rechts die Knöpfe).
 RECT dlg_frame(int client_w, int client_h, DWORD style, DWORD ex_style) {
-    RECT frame{0, 0, dlg_s(client_w), dlg_s(client_h)};
+    g_dlg_view.content_width = client_w;
+    g_dlg_view.content_height = client_h;
+    const int scroll_w = (style & WS_HSCROLL) ? GetSystemMetricsForDpi(SM_CXVSCROLL, g_dlg_dpi) : 0;
+    const int scroll_h = (style & WS_VSCROLL) ? GetSystemMetricsForDpi(SM_CYHSCROLL, g_dlg_dpi) : 0;
+    RECT frame{0, 0, dlg_s(client_w) + scroll_w, dlg_s(client_h) + scroll_h};
     if (!AdjustWindowRectExForDpi(&frame, style, FALSE, ex_style, g_dlg_dpi))
         AdjustWindowRectEx(&frame, style, FALSE, ex_style);
     return frame;
@@ -7689,11 +7704,10 @@ RECT dlg_frame(int client_w, int client_h, DWORD style, DWORD ex_style) {
 HWND dlg_control(const wchar_t* cls, const wchar_t* text, DWORD style,
                  int x, int y, int w, int h, int id) {
     if (id != 0 && std::wcscmp(cls, L"Static") != 0) style |= WS_TABSTOP;
-    HWND c = CreateWindowExW(0, cls, text, WS_CHILD | WS_VISIBLE | style,
-                             dlg_s(x), dlg_s(y), dlg_s(w), dlg_s(h), g_dlg,
-                             reinterpret_cast<HMENU>(static_cast<INT_PTR>(id)),
-                             GetModuleHandleW(nullptr), nullptr);
-    SendMessageW(c, WM_SETFONT, reinterpret_cast<WPARAM>(g_dlg_font ? g_dlg_font : g.font), TRUE);
+    // B5: event_view_add merkt die 96-DPI-Position, damit Scrollen, Rand-Resize
+    // und DPI-Wechsel alle Kinder mitnehmen. Die Reiter-Sichtbarkeit bleibt
+    // unberührt (event_view_place setzt keine SWP_SHOW/HIDEWINDOW).
+    HWND c = event_view_add(g_dlg_view, g_dlg, cls, text, style, x, y, w, h, id);
     if (c && g_dlg_page >= 0) g_dlg_pages.push_back({c, g_dlg_page});
     return c;
 }
@@ -7865,6 +7879,9 @@ LRESULT CALLBACK dlg_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         }
         if (msg == WM_COMMAND || msg == WM_CLOSE) return 0;
     }
+    // B5: Scrollleisten, Mausrad (Shift = waagerecht), Rand-Resize, DPI-Wechsel
+    // und Mindestgröße — dasselbe Gerüst wie bei F6/F7/F9.
+    if (h == g_dlg && event_view_message(g_dlg_view, h, msg, wp, lp)) return 0;
     switch (msg) {
         // Das Fenster nutzt eine eigene Klasse statt eines Dialog-Templates;
         // IsDialogMessage muss trotzdem den Standard-Button ermitteln können.
@@ -7934,8 +7951,17 @@ LRESULT CALLBACK dlg_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
                 if (g.map_tree) EnableWindow(g.map_tree, TRUE);
                 maptree_update_buttons();
             }
-            if (g_dlg == h) g_dlg = nullptr;
+            if (g_dlg == h) {
+                g_dlg = nullptr;
+                g_dlg_view.ready = false;
+                g_dlg_view.controls.clear();
+            }
             return 0;
+        case WM_NCDESTROY:
+            // Die Schrift ist gecacht (g_dlg_font) und gehört nicht dem
+            // Ausschnitt; event_view_dispose löscht nur seine eigene.
+            if (GetDlgCtrlID(h) == 0) event_view_dispose(g_dlg_view);
+            break;
     }
     return DefWindowProcW(h, msg, wp, lp);
 }
@@ -8209,10 +8235,14 @@ void open_map_props() {
 
     // Etappe 36: Reiter statt einer überladenen Seite (XP-Kartenfenster ist
     // ebenfalls kompakt). Clientfläche in 96-DPI-Einheiten, DPI-skaliert.
-    const DWORD window_style = WS_POPUP | WS_CAPTION | WS_SYSMENU;
+    // B5: dazu Rand-Resize und Fenster-Scrollleisten — bei 200 % DPI auf kleinen
+    // Schirmen waren "Übernehmen"/"Abbrechen" sonst nicht erreichbar.
+    const DWORD window_style = WS_POPUP | WS_CAPTION | WS_SYSMENU | WS_THICKFRAME |
+                               WS_MAXIMIZEBOX | WS_VSCROLL | WS_HSCROLL;
     const DWORD window_ex_style = WS_EX_DLGMODALFRAME;
     dlg_begin(g.main);
-    RECT frame = dlg_frame(580, 470, window_style, window_ex_style);
+    RECT frame = dlg_frame(MAP_PROPS_CLIENT_WIDTH, MAP_PROPS_CLIENT_HEIGHT,
+                           window_style, window_ex_style);
     const int W = static_cast<int>(frame.right - frame.left);
     const int H = static_cast<int>(frame.bottom - frame.top);
     // Auf dem aktuellen Bildschirm zentrieren und dessen Arbeitsfläche nutzen.
@@ -8235,6 +8265,7 @@ void open_map_props() {
                             x, y, W, H,
                             g.main, nullptr, GetModuleHandleW(nullptr), nullptr);
     if (!g_dlg) return;
+    g_dlg_view.ready = true;   // B5: Ausschnitt kennt die Inhaltsfläche
 
     // Etappe 36: Reiter wie in einem Eigenschaftsfenster. Jede Seite nutzt
     // dieselbe Fläche; die Steuerelemente sind 96-DPI-Einheiten (dlg_s).
@@ -8471,6 +8502,7 @@ void open_map_props() {
     g.dlg_mode = 1;
     if (g.map_tree) EnableWindow(g.map_tree, FALSE);
     maptree_update_buttons();
+    event_view_update(g_dlg_view, g_dlg);   // B5: Scrollleisten stellen
     ShowWindow(g_dlg, SW_SHOW);
     SetFocus(GetDlgItem(g_dlg, IDLG_NAME));
 }
@@ -8651,16 +8683,21 @@ void open_map_new() {
     RegisterClassW(&wc);
 
     // Etappe 36: DPI-gerecht (Client 370 x 214 in 96-DPI-Einheiten).
+    // B5: dazu Rand-Resize und Scrollleisten über dasselbe dlg_*-Gerüst wie F2.
+    const DWORD new_style = WS_POPUP | WS_CAPTION | WS_SYSMENU | WS_THICKFRAME |
+                            WS_MAXIMIZEBOX | WS_VSCROLL | WS_HSCROLL;
     dlg_begin(g.main);
-    const RECT frame = dlg_frame(370, 214, WS_POPUP | WS_CAPTION | WS_SYSMENU, WS_EX_DLGMODALFRAME);
+    const RECT frame = dlg_frame(MAP_NEW_CLIENT_WIDTH, MAP_NEW_CLIENT_HEIGHT,
+                                 new_style, WS_EX_DLGMODALFRAME);
     const int W = static_cast<int>(frame.right - frame.left), H = static_cast<int>(frame.bottom - frame.top);
     RECT mr;
     GetWindowRect(g.main, &mr);
     g_dlg = CreateWindowExW(WS_EX_DLGMODALFRAME, L"RuneEditorDlgNew", L"Neue Karte",
-                            WS_POPUP | WS_CAPTION | WS_SYSMENU,
+                            new_style,
                             (mr.left + mr.right - W) / 2, (mr.top + mr.bottom - H) / 2, W, H,
                             g.main, nullptr, GetModuleHandleW(nullptr), nullptr);
     if (!g_dlg) return;
+    g_dlg_view.ready = true;   // B5: Ausschnitt kennt die Inhaltsfläche
 
     dlg_label(L"Name", 16, 16, 100);
     dlg_control(L"Edit", L"Neue Karte", WS_BORDER | ES_LEFT, 120, 12, 230, 24, IDLG_NAME);
@@ -8677,6 +8714,7 @@ void open_map_new() {
     g.dlg_mode = 2;
     if (g.map_tree) EnableWindow(g.map_tree, FALSE);
     maptree_update_buttons();
+    event_view_update(g_dlg_view, g_dlg);   // B5: Scrollleisten stellen
     ShowWindow(g_dlg, SW_SHOW);
     SetFocus(GetDlgItem(g_dlg, IDLG_NAME));
 }
@@ -13829,7 +13867,11 @@ int main(int argc, char** argv) {
             if (msg.message == WM_QUIT) { running = false; break; }
             // Auch moduslose Dialoge brauchen Tab/Esc/Enter; Mehrzeiler
             // behalten Enter dank ES_WANTRETURN als Zeilenumbruch.
-            if (g.props_dlg && IsDialogMessageW(g.props_dlg, &msg)) continue;
+            if (g.props_dlg && IsDialogMessageW(g.props_dlg, &msg)) {
+                // B5: Fokus im Scrollausschnitt nachführen (F2 / Neue Karte).
+                event_view_reveal_new_focus(g_dlg_view, g.props_dlg);
+                continue;
+            }
             if (event_editor_open() && IsDialogMessageW(g_ev.win, &msg)) {
                 event_view_reveal_new_focus(g_ev.view, g_ev.win);
                 continue;

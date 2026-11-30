@@ -23,6 +23,7 @@
 #include "editor/database_catalog.h"
 #include "editor/tileset_layout.h"
 #include "editor/script_layout.h"
+#include "editor/map_dialog_layout.h"
 #include "editor/database_layout.h"
 #include "editor/encounter_check.h"
 #include "editor/encounter_form.h"
@@ -1629,6 +1630,24 @@ void tileset_layout_tests() {
     check("außerhalb wird abgelehnt", !tileset_control_fits(TILESET_CLIENT_WIDTH + 1, 10));
     check("unterhalb wird abgelehnt", !tileset_control_fits(10, TILESET_CLIENT_HEIGHT + 1));
     check("negative Kanten abgelehnt", !tileset_control_fits(-1, 10) && !tileset_control_fits(10, -1));
+}
+
+void map_dialog_layout_tests() {
+    using namespace rune::editor;
+    std::printf("== Editor: F2 / Neue Karte — Inhaltsflächen ==\n");
+    check("F2-Entwurfsfläche", MAP_PROPS_CLIENT_WIDTH == 580 && MAP_PROPS_CLIENT_HEIGHT == 470);
+    check("F2: äußerste Control-Kanten passen", map_props_content_fits());
+    check("F2: Übernehmen/Abbrechen erreichbar",
+          MAP_PROPS_CONTENT_BOTTOM <= MAP_PROPS_CLIENT_HEIGHT &&
+          MAP_PROPS_CONTENT_RIGHT <= MAP_PROPS_CLIENT_WIDTH);
+    check("Neue Karte-Entwurfsfläche", MAP_NEW_CLIENT_WIDTH == 370 && MAP_NEW_CLIENT_HEIGHT == 214);
+    // "Abbrechen" 260+90 / 170+30 ist der äußerste Knopf von "Neue Karte".
+    check("Neue Karte: Knöpfe passen", 260 + 90 <= MAP_NEW_CLIENT_WIDTH &&
+          170 + 30 <= MAP_NEW_CLIENT_HEIGHT);
+    // Die Flächen sind kleiner als der Bildschirm, aber bei 200 % DPI grösser —
+    // genau dafür gibt es jetzt Scrollleisten statt abgeschnittener Knöpfe.
+    check("F2 bei 200 % braucht Scrollen auf kleinen Schirmen",
+          main_layout_scale(MAP_PROPS_CLIENT_HEIGHT, 192) > 768);
 }
 
 void script_layout_tests() {
@@ -4828,6 +4847,7 @@ int main(int argc, char** argv) {
     database_numbered_tests();
     tileset_layout_tests();
     script_layout_tests();
+    map_dialog_layout_tests();
     database_layout_tests();
     map_document_tests(wurzel);
     object_props_tests(wurzel);
