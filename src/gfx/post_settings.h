@@ -43,7 +43,14 @@ struct PostSettings {
     float outline_threshold = 0.02f; // Tiefen-Sprung für eine Kante (0.0001..0.5)
     float outline_thickness = 1.0f;  // Kantenbreite in Pixeln (0.5..3)
 
-    bool any() const { return bloom_on || vignette_on || color_on || dof_on || outline_on; }
+    // C3 Ambient Occlusion (SSAO): Tiefe-basierte Kontaktverschattung.
+    bool  ao_on = false;
+    float ao_radius = 8.0f;      // Suchradius in Pixeln (1..32)
+    float ao_intensity = 0.5f;   // Stärke der Abdunklung (0..1)
+    float ao_bias = 0.05f;       // Mindest-Tiefenunterschied in Metern (0.001..1)
+    float ao_range = 2.0f;       // Reichweite des Occluders in Metern (0.1..10)
+
+    bool any() const { return bloom_on || vignette_on || color_on || dof_on || outline_on || ao_on; }
 };
 
 inline float post_clamp(float v, float lo, float hi, float fallback) {
@@ -69,6 +76,10 @@ inline PostSettings post_sanitized(const PostSettings& s) {
     r.outline_intensity = post_clamp(s.outline_intensity, 0.0f, 1.0f, 0.7f);
     r.outline_threshold = post_clamp(s.outline_threshold, 0.0001f, 0.5f, 0.02f);
     r.outline_thickness = post_clamp(s.outline_thickness, 0.5f, 3.0f, 1.0f);
+    r.ao_radius = post_clamp(s.ao_radius, 1.0f, 32.0f, 8.0f);
+    r.ao_intensity = post_clamp(s.ao_intensity, 0.0f, 1.0f, 0.5f);
+    r.ao_bias = post_clamp(s.ao_bias, 0.001f, 1.0f, 0.05f);
+    r.ao_range = post_clamp(s.ao_range, 0.1f, 10.0f, 2.0f);
     return r;
 }
 

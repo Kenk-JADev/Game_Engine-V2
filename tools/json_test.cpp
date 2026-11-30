@@ -3295,6 +3295,18 @@ void post_settings_tests() {
     PostSettings dn; dn.dof_focus = NAN; dn.outline_threshold = NAN;
     const PostSettings df = post_sanitized(dn);
     check("DoF/Outline NaN -> Standard", df.dof_focus == 0.5f && df.outline_threshold == 0.02f);
+    // C3: SSAO.
+    PostSettings ao;
+    check("AO Standard aus", !ao.ao_on);
+    ao.ao_on = true;
+    check("AO an -> any()", ao.any());
+    PostSettings aw; aw.ao_radius = 999.0f; aw.ao_intensity = -1.0f; aw.ao_bias = 0.0f; aw.ao_range = 99.0f;
+    const PostSettings ac = post_sanitized(aw);
+    check("AO-Werte geklemmt", ac.ao_radius == 32.0f && ac.ao_intensity == 0.0f &&
+          ac.ao_bias == 0.001f && ac.ao_range == 10.0f);
+    PostSettings an; an.ao_radius = NAN; an.ao_range = NAN;
+    const PostSettings af = post_sanitized(an);
+    check("AO NaN -> Standard", af.ao_radius == 8.0f && af.ao_range == 2.0f);
 }
 
 // == C4: Textur-Filterung + Mip-Level ==

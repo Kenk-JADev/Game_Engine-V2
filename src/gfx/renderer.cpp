@@ -340,6 +340,8 @@ cbuffer PostCB : register(b0)
     float4 gTexel;    // x texelX, y texelY
     float4 gDof;      // C12: x focus, y range, z intensity, w on
     float4 gOutline;  // C8: x intensity, y threshold, z thickness, w on
+    float4 gAO;       // C3: x radius(px), y intensity, z bias(m), w on
+    float4 gDepthParams; // x near, y far, z ao_range(m)
 };
 
 struct PostVSOut
@@ -382,9 +384,39 @@ float4 BlurPS(PostVSOut i) : SV_TARGET
 }
 
 // Komposition: Bloom addieren, Color Correction, Vignette.
+// C3: NDC-Tiefe -> lineare Sichttiefe (Meter). near/far aus gDepthParams.
+float ao_linear_depth(float d)
+{
+    float n = gDepthParams.x, f = gDepthParams.y;
+    return n * f / max(f - d * (f - n), 1e-5f);
+}
+
+static const int2 AO_DIRS[8] = {
+    int2(1,0), int2(-1,0), int2(0,1), int2(0,-1),
+    int2(1,1), int2(-1,1), int2(1,-1), int2(-1,-1)
+};
+
 float4 CompositePS(PostVSOut i) : SV_TARGET
 {
     float3 c = gScene.Sample(gLinear, i.uv).rgb;
+
+    // C3 SSAO: nähere Nachbarn verdecken das Zentrum -> Kontaktverschattung.
+    if (gAO.w > 0.5f)
+    {
+        int2 px = int2(i.clip.xy);
+        float z0 = ao_linear_depth(gDepth.Load(int3(px, 0)).r);
+        int rad = max(1, (int)gAO.x);
+        float occ = 0.0f;
+        [unroll] for (int k = 0; k < 8; ++k)
+        {
+            float zn = ao_linear_depth(gDepth.Load(int3(px + AO_DIRS[k] * rad, 0)).r);
+            float diff = z0 - zn;                       // >0: Nachbar näher
+            float range = saturate(gDepthParams.z / max(abs(diff), 1e-3f));
+            occ += saturate((diff - gAO.z) * 2.0f) * range;
+        }
+        occ = saturate(occ * 0.25f);
+        c *= 1.0f - occ * gAO.y;
+    }
 
     // C12 Depth of Field: Gather-Unschärfe, Radius aus dem Zerstreuungskreis
     // (CoC) der Tiefe. Fokus + scharfer Bereich in NDC-Tiefe (0..1).
@@ -496,6 +528,8 @@ struct PostCB {
     float texel[4];
     float dof[4];      // C12
     float outline[4];  // C8
+    float ao[4];       // C3
+    float depth_params[4];  // near, far, ao_range
 };
 
 // Schattenkarte (Etappe 35): Auflösung als Konstante, damit Viewport,
@@ -1047,6 +1081,11 @@ void Renderer::render_post() {
         cb.dof[2] = p.dof_intensity; cb.dof[3] = p.dof_on ? 1.0f : 0.0f;
         cb.outline[0] = p.outline_intensity; cb.outline[1] = p.outline_threshold;
         cb.outline[2] = p.outline_thickness; cb.outline[3] = p.outline_on ? 1.0f : 0.0f;
+        cb.ao[0] = p.ao_radius; cb.ao[1] = p.ao_intensity;
+        cb.ao[2] = p.ao_bias; cb.ao[3] = p.ao_on ? 1.0f : 0.0f;
+        // near/far wie in camera.cpp (perspective_fov_lh ... 0.08, 600).
+        cb.depth_params[0] = 0.08f; cb.depth_params[1] = 600.0f;
+        cb.depth_params[2] = p.ao_range; cb.depth_params[3] = 0.0f;
         std::memcpy(m.pData, &cb, sizeof(cb));
         m_context->Unmap(m_post_cb, 0);
     };
@@ -1085,7 +1124,7 @@ void Renderer::render_post() {
     ID3D11ShaderResourceView* bloom_srv = p.bloom_on ? m_bloom_srv[0] : nullptr;
     m_context->PSSetShaderResources(1, 1, &bloom_srv);
     // C12/C8: Tiefe nur binden, wenn ein tiefenbasierter Effekt aktiv ist.
-    ID3D11ShaderResourceView* depth_srv = (p.dof_on || p.outline_on) ? m_depth_srv : nullptr;
+    ID3D11ShaderResourceView* depth_srv = (p.dof_on || p.outline_on || p.ao_on) ? m_depth_srv : nullptr;
     m_context->PSSetShaderResources(2, 1, &depth_srv);
     draw_to(m_rtv);
     ID3D11ShaderResourceView* null_srv = nullptr;
