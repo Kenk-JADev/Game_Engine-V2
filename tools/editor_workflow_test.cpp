@@ -156,9 +156,15 @@ int main() {
         check("if_self_switch wird wie if_switch/if_variable rekursiv geprüft",
               event_cmd_has_branches("if_switch") && event_cmd_has_branches("if_variable") &&
               event_cmd_has_branches("if_self_switch"));
+        // B4: die übrigen Wenn-Typen (20d/20f/Etappe 48) gehören dazu.
+        check("alle zehn Wenn-Typen werden rekursiv geprüft",
+              event_cmd_has_branches("if_gold") && event_cmd_has_branches("if_item") &&
+              event_cmd_has_branches("if_script") && event_cmd_has_branches("if_battle_result") &&
+              event_cmd_has_branches("if_actor") && event_cmd_has_branches("if_button") &&
+              event_cmd_has_branches("conditional_branch"));
         check("Kommandos ohne Zweige werden nicht rekursiv geprüft",
               !event_cmd_has_branches("text") && !event_cmd_has_branches("choices") &&
-              !event_cmd_has_branches(""));
+              !event_cmd_has_branches("loop") && !event_cmd_has_branches(""));
         check("nur self_switch-Kommandos tragen einen Buchstaben",
               event_cmd_uses_self_switch_letter("self_switch") &&
               event_cmd_uses_self_switch_letter("if_self_switch") &&

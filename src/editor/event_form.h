@@ -6,6 +6,7 @@
 // ============================================================================
 
 #include "editor/database_form.h" // strikte Zahlenparser
+#include "editor/event_rules.h"   // gemeinsame Zweig-Regeln (Scan/Baum/Anlegen)
 #include "editor/json.h"
 #include "editor/json_validation.h"
 #include "editor/placement_form.h" // Zeilentrennung
@@ -636,8 +637,10 @@ inline JsonValue* event_command_list_mutable(JsonValue& e, size_t page, const Ev
         const JsonValue* typ = command.find("cmd");
         const std::string type = typ && typ->is_str() ? typ->str : "";
         if (step.key == "then" || step.key == "else") {
-            if (type != "if_switch" && type != "if_variable" && type != "if_self_switch" &&
-                type != "if_gold" && type != "if_item" && type != "if_script") {
+            // B4: alle zehn Wenn-Typen, nicht nur die ersten sechs - sonst
+            // bleiben if_actor/if_button/if_battle_result/conditional_branch
+            // ohne bearbeitbare Zweige, obwohl die Engine sie ausführt.
+            if (!event_cmd_has_branches(type)) {
                 error = "Der Wenn-Zweig gehört nicht zu einem Wenn-Befehl."; return nullptr;
             }
             JsonValue* next = command.find(step.key);
@@ -1006,6 +1009,7 @@ inline std::vector<const char*> event_command_keys(int type) {
         case ET_IF_ITEM: return {"name", "op", "value", "then", "else"};
         case ET_IF_SCRIPT: return {"code", "name", "then", "else"};
         case ET_IF_ACTOR: case ET_IF_BUTTON: return {"name", "then", "else"};
+        case ET_IF_BATTLE_RESULT: return {"result", "then", "else"};
         case ET_SAVE_ACCESS: case ET_MENU_ACCESS: case ET_ENCOUNTER_ACCESS: return {"allowed"};
         case ET_TIMER: return {"mode", "seconds"};
         case ET_PLAY_BGM: case ET_PLAY_BGS: return {"name", "volume", "pitch"};
@@ -1880,9 +1884,9 @@ inline EventEdit event_command_prepare(const JsonValue* existing, const EventCom
         default: return event_failure(original, "cmd_type", "Unbekannter Befehlstyp.");
     }
     if (!ok) return r;
-    if (fresh && (after.type == ET_IF_SWITCH || after.type == ET_IF_VARIABLE ||
-                  after.type == ET_IF_SELF_SWITCH || after.type == ET_IF_GOLD ||
-                  after.type == ET_IF_ITEM || after.type == ET_IF_SCRIPT)) {
+    // B4: jeder neue Wenn-Befehl bekommt sofort leere Zweige, damit der Baum
+    // Einfügepunkte zeigt und MapCheck nicht 'then'/'else' fehlt meldet.
+    if (fresh && event_cmd_has_branches(EV_TYPES[after.type])) {
         r.value.set("then", JsonValue::make_arr());
         r.value.set("else", JsonValue::make_arr());
     }

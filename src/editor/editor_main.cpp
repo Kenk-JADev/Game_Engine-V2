@@ -9328,8 +9328,10 @@ void ev_flatten(const JsonValue& list, int depth, const EventCommandPath& path) 
             if (ins && (!body || !body->is_arr() || body->arr.empty())) ev_flatten_empty(child_path, depth + 2);
             continue;
         }
-        if (type != "if_switch" && type != "if_variable" && type != "if_self_switch" &&
-            type != "if_gold" && type != "if_item" && type != "if_script") continue;
+        // B4: gemeinsame Regel wie Issue-Scan und Pfadauflösung - auch
+        // if_actor/if_button/if_battle_result/conditional_branch bekommen
+        // Dann-/Sonst-Einfügepunkte im Baum.
+        if (!event_cmd_has_branches(type)) continue;
         for (const char* key : {"then", "else"}) {
             const bool unique = event_unique(c, key);
             const JsonValue* branch = unique ? c.find(key) : nullptr;

@@ -2178,6 +2178,49 @@ void event_form_tests(const std::string& wurzel) {
     cmd_before = event_command_form_read(script); cmd_after = cmd_before; cmd_after.name = "b";
     edit = event_command_prepare(&script, cmd_before, cmd_after);
     check("Script-Änderung erhält unsichtbaren Inline-Code", edit.ok && edit.value.find("code")->str == "side_effect");
+    // == B4: Zweig-Vertrag für alle zehn Wenn-Typen ==
+    // Jeder neue Wenn-Befehl legt then/else sofort an; ein bestehender Behält
+    // seine Zweige beim Patchen; die Pfadauflösung akzeptiert alle Typen.
+    {
+        const int zweig_typen[] = { ET_IF_SWITCH, ET_IF_VARIABLE, ET_IF_SELF_SWITCH,
+            ET_IF_GOLD, ET_IF_ITEM, ET_IF_SCRIPT, ET_IF_ACTOR, ET_IF_BUTTON,
+            ET_IF_BATTLE_RESULT, ET_CONDITIONAL_BRANCH };
+        for (int typ : zweig_typen) {
+            const EventCommandForm form = event_command_form_read(json_parse(samples[typ]));
+            const EventEdit neu_cmd = event_command_prepare(nullptr, EventCommandForm{}, form);
+            const std::string label = "neuer Wenn-Befehl legt then/else an: " + std::string(EV_TYPES[typ]);
+            const JsonValue* th = neu_cmd.value.find("then");
+            const JsonValue* el = neu_cmd.value.find("else");
+            check(label.c_str(), neu_cmd.ok && th && th->is_arr() && th->arr.empty() &&
+                  el && el->is_arr() && el->arr.empty());
+        }
+        // Ein bestehender Wenn-Befehl behält seine Zweige beim Feld-Patch.
+        JsonValue if_actor = json_parse(R"({"cmd":"if_actor","name":"arik","then":[{"cmd":"log","text":"drin"}],"else":[{"cmd":"log","text":"draußen"}]})");
+        EventCommandForm ab = event_command_form_read(if_actor), aa = ab; aa.name = "boris";
+        const EventEdit gepatcht = event_command_prepare(&if_actor, ab, aa);
+        check("if_actor behält beide Zweige beim Namens-Patch", gepatcht.ok &&
+              json_write(*gepatcht.value.find("then")) == json_write(*if_actor.find("then")) &&
+              json_write(*gepatcht.value.find("else")) == json_write(*if_actor.find("else")));
+        // Pfadauflösung: then/else jedes Wenn-Typs ist beschreibbar.
+        for (int typ : zweig_typen) {
+            JsonValue e = json_parse(R"({"pages":[{"commands":[]}]})");
+            const EventCommandForm form = event_command_form_read(json_parse(samples[typ]));
+            const EventEdit neu_cmd = event_command_prepare(nullptr, EventCommandForm{}, form);
+            e.find("pages")->arr[0].find("commands")->arr.push_back(neu_cmd.value);
+            EventCommandPath pfad; pfad.push_back({0, "then", 0});
+            std::string fehler;
+            JsonValue* zweig = event_command_list_mutable(e, 0, pfad, true, fehler);
+            const std::string label = "then-Zweig auflösbar: " + std::string(EV_TYPES[typ]);
+            check(label.c_str(), zweig && zweig->is_arr() && fehler.empty());
+        }
+        // Ein Nicht-Wenn-Befehl lehnt den Zweig-Pfad weiterhin ab.
+        {
+            JsonValue e = json_parse(R"({"pages":[{"commands":[{"cmd":"log","text":"x"}]}]})");
+            EventCommandPath pfad; pfad.push_back({0, "then", 0});
+            std::string fehler;
+            check("log lehnt then-Zweig ab", !event_command_list_mutable(e, 0, pfad, true, fehler) && !fehler.empty());
+        }
+    }
     JsonValue var = json_parse(samples[ET_VARIABLE]);
     cmd_before = event_command_form_read(var); cmd_after = cmd_before; cmd_after.name = "b";
     edit = event_command_prepare(&var, cmd_before, cmd_after);

@@ -300,7 +300,7 @@ Die 90 XP-Befehle sind vorhanden und wirken. Verbleibende Feinheiten:
 | Verzweigung (111) | ⚠️ 12 von 13 Arten | **Character**-Bedingung (Blickrichtung/Position eines Events) | 13. Art ergänzen |
 | Variable steuern (122) | ⚠️ const/random/self/variable/item | Quellen **Actor/Enemy/Character** | Operanden-Quellen ergänzen (Legacy-Interpreter + typisierte Schicht angleichen) |
 | Event positionieren (202) | ❌ | Event auf der Karte versetzen | Befehl + Editor-Fenster |
-| ConditionalBranch im Editor | ⚠️ flaches Fenster | legt beim Neueinfügen keine `then`/`else`-Arrays an; keine Bedingungs-Tabs | grafische Unions (siehe B4) |
+| ConditionalBranch im Editor | ⚠️ flaches Fenster | alle 10 Wenn-Typen legen `then`/`else` an und sind im Baum bearbeitbar; Bedingungs-Tabs fehlen weiter | grafische Unions (siehe B4) |
 
 **Dateien:** `game/engine/event_runtime.rb`, `game/engine/interpreter.rb`
 (`QUELLEN`), `game/engine/rpg/event_commands/`, `docs/befehle.json`.
@@ -558,8 +558,17 @@ die gewählte Form steht in `editor_settings.json`. Tests: `tools/json_test.cpp`
   - **Grafische Listen-Editoren** statt Mehrzeiler: Bewegungsroute (Wegpunkte
     per Klick/Icons), Shop-Waren, Wahlzweige, MoveSteps.
   - **Diskriminierte Unions / Tabs je Variante:** ConditionalBranch
-    (Bedingungsart → passende Felder, `then`/`else` automatisch anlegen),
+    (Bedingungsart → passende Felder, `then`/`else` automatisch anlegen ✅),
     ControlVariables-Operand, MoveStep, ForceAction, Targets.
+    **B4-Teilschritt (Zweig-Vertrag):** `event_cmd_has_branches` listet jetzt
+    alle zehn Wenn-Typen (`if_switch/variable/self_switch/gold/item/script/
+    battle_result/actor/button`, `conditional_branch`). Issue-Scan (F10),
+    Baum-Einfügepunkte (F6) und Pfadauflösung teilen sich die Regel; jeder neue
+    Wenn-Befehl bekommt sofort leere `then`/`else`, bestehende Zweige bleiben
+    beim Feld-Patch erhalten. `if_battle_result` trägt seine Schlüssel
+    (`result/then/else`) jetzt auch in `event_command_keys`. Tests:
+    `tools/json_test.cpp` (Anlegen/Patchen/Auflösen je Typ) und
+    `tools/editor_workflow_test.cpp` (Regel-Abdeckung).
   - **Event-Bedienung auf der Karte:** Doppelklick auf freies Feld = neues Event
     (✅), Ziehen verschiebt (✅), **Rechtsklick-Kontextmenü** (Bearbeiten/Neu/
     Kopieren/Einfügen/Löschen/Startposition) vervollständigen.
