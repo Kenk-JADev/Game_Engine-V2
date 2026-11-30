@@ -196,7 +196,7 @@ VALUE rune_gfx_parse_model(VALUE, VALUE text) {
     gfx::ModelData data;
     std::string err;
     if (!gfx::parse_obj(src, data, err)) {
-        vm_warn_safely("[ruby] Modell konnte nicht geparst werden: " + err);
+        vm_warn_safely(("[ruby] Modell konnte nicht geparst werden: " + err).c_str());
         return INT2NUM(-1);
     }
     const int id = app().renderer->add_mesh(data.verts, data.indices);
