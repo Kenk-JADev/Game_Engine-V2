@@ -256,8 +256,8 @@ ablauf nutzt noch die vorinstallierten Engine-Module. Stufen aus dem Stufenplan:
 |---|---|---|
 | B-1 | Defaultscripts 005–022 (`Game_Screen`…`Game_Player`) laden und an die C++-3D-/GameState-API koppeln statt der Engine-Module | ✅ umgesetzt |
 | B-2 | `Interpreter 1–7` (063–069) als echte Befehlsausführung; `interpreter.rb`/`event_runtime.rb` werden zur dünnen Brücke oder ersetzt | ✅ umgesetzt (Kernbefehle) |
-| B-3 | `Scene_*` (070–088) stellen den Spielablauf; `scene_*.rb`/`game/main.rb` weichen den Defaultscripts | ❌ offen |
-| B-4 | `089 - Main` startet das Spiel als frame-sicherer Fiber im Engine-Takt (✅ Ansatz), ruft `$scene = Scene_Title.new` wie XP | ⚠️ teilweise |
+| B-3 | `Scene_*` (070–088) stellen den Spielablauf; `scene_*.rb`/`game/main.rb` weichen den Defaultscripts | ✅ umgesetzt (Kernfluss) |
+| B-4 | `089 - Main` startet das Spiel als frame-sicherer Fiber im Engine-Takt, ruft `$scene = Scene_Title.new` wie XP und treibt die XP-Szenen | ✅ umgesetzt |
 | B-5 | Engine-Module, die dann nur noch 3D-Anbindung sind, klar als Backend markieren; doppelte Spiellogik entfernen | ❌ offen |
 
 **B-1 umgesetzt (`game/engine/xp_boot.rb`):** Die Game_*-Defaultscripts 005–022
@@ -295,6 +295,29 @@ greift automatisch der bisherige Engine-Pfad. Nachweis:
 `tools/xp_interpreter_test.rb` (40 Prüfungen: RGSS-Direktausführung, Brücke,
 Registry, Zweig/Schleife, Engine-Delegation + Fallback).
 
+**B-3/B-4 umgesetzt (`game/engine/xp_scenes.rb` + `XPSceneBridge`):** Die
+Spielablauf-Defaultscripts werden in den Namensraum `XP` geladen: Sprites
+(023–026), Spritesets (027–028), Fenster/Pfeile (029–062) und die Szenen
+`Scene_Title`…`Scene_Debug` (070–088). Sie bauen auf der RGSS-Grafik (S4/S7)
+und den B-1-`$game_*`-Objekten auf. Der Main-Fiber (`089 - Main`) evaluiert
+bei geladenen Szenen im `XP`-Namensraum (`XPSceneBridge.eval_main`), damit
+`$scene = Scene_Title.new` die XP-Szene trifft; ihr blockierender `main`-Loop
+yieldet pro Frame über `Graphics.update` (frame-sicher, kein C++-Loop).
+Nachgewiesener Kernfluss: `Scene_Title` → Neues Spiel (`command_new_game`
+baut `$game_*`, Karte, Party) → `Scene_Map` (stabil über 30 Frames) →
+`Scene_Gameover`; `command_shutdown` setzt `$scene = nil`. Dafür wurde der
+RGSS-Vertrag ergänzt: `load_data("Data/Actors.rxdata"…)` liefert die
+A1-`RPG::*`-Daten, `RPG::Map` trennt Auto-Play-Flag (bool) und Klang
+(`bgm`/`bgs` als `AudioFile`), `GameSystem` führt `map_interpreter`/
+`battle_interpreter` und akzeptiert `RPG::AudioFile` sowie `update` ohne dt,
+`Graphics.frame_count=`/`frame_reset`, `Viewport#ox`/`oy`/`update`,
+`Audio.me_fade`; Top-Level-Aliasse `Game_Temp`…`Game_SelfSwitches` zeigen auf
+die S2-Wrapper. Die Engine-Szenen (`scene_*.rb`) bleiben als 3D-Backend und
+Fallback erhalten (ohne 089-Fiber treibt `Graphics.scene_update` sie weiter);
+die volle 3D-Adaption der Szenen-Inhalte und die XP-`Game_Event`-Brücke für
+den Karten-Interpreter folgen mit A5/A6. Nachweis: `tools/xp_scenes_test.rb`
+(42 Prüfungen: Laden, `load_data`, RGSS-Vertrag, Einzelfluss, voller Fiber-Fluss).
+
 **Volle RGSS-Kompatibilität wird erst behauptet, wenn S1–S8 + Boot-Umstellung
 getestet sind** — d. h. ein Spiel läuft tatsächlich über die Defaultscripts im
 Script-Editor, nicht über vorinstallierten Eigencode. Die Defaultscripts sind
@@ -310,6 +333,12 @@ B-2: `game/engine/xp_interpreter.rb` (neu, Loader 063–069),
 `game/engine/interpreter.rb` (`xp_ausfuehren`-Delegation),
 `game/engine/rgss.rb` (ID→Name in `$game_switches`/`$game_variables`),
 `tools/xp_interpreter_test.rb` (neu).
+B-3/B-4: `game/engine/xp_scenes.rb` (neu, Loader 023–062 + 070–088 +
+`XPSceneBridge`), `game/engine/scripts.rb` (`start_main` im XP-Namensraum),
+`game/engine/rgss.rb` (`load_data`-Datenbankdateien, `GameSystem`-Interpreter/
+AudioFile, `Graphics.frame_count=`/`frame_reset`, `Audio.me_fade`, Aliasse),
+`game/engine/rgss_data.rb` (`RPG::Map` bgm/bgs), `game/engine/graphics.rb`
+(`Viewport` ox/oy/update), `tools/xp_scenes_test.rb` (neu).
 
 ## A9. Speichern/Laden & Dateischutz — Priorität: Mittel
 

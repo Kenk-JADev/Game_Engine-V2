@@ -786,14 +786,18 @@ module RPG
   class Map
     include Assignable
     attr_accessor :tileset_id, :width, :height, :autoplay_bgm, :autoplay_bgs,
-                  :encounter_list, :encounter_step, :data, :events
+                  :bgm, :bgs, :encounter_list, :encounter_step, :data, :events
 
     def initialize(width = 0, height = 0)
       @tileset_id = 1
       @width = width
       @height = height
-      @autoplay_bgm = RPG::AudioFile.new
-      @autoplay_bgs = RPG::AudioFile.new
+      # A8/B-3: XP trennt Flag (autoplay_bgm, bool) und Klang (bgm, AudioFile).
+      # Game_Map#autoplay prüft das Flag und spielt @map.bgm.
+      @autoplay_bgm = false
+      @autoplay_bgs = false
+      @bgm = RPG::AudioFile.new
+      @bgs = RPG::AudioFile.new('', 80)
       @encounter_list = []
       @encounter_step = 30
       @data = Table.new(width, height, 3)
@@ -918,8 +922,12 @@ module RPG
       karte.tileset_id = tileset_index(map, db)
       karte.encounter_step = encounter_step(map)
       karte.encounter_list = encounter_list(map, db)
-      karte.autoplay_bgm = audio(map['bgm'])
-      karte.autoplay_bgs = audio(map['bgs'])
+      # A8/B-3: Klang (bgm/bgs) und Auto-Play-Flag trennen wie in XP. Spielt
+      # automatisch, wenn die Karte einen Klang mit Namen vorgibt.
+      karte.bgm = audio(map['bgm'])
+      karte.bgs = audio(map['bgs'])
+      karte.autoplay_bgm = !karte.bgm.name.to_s.empty?
+      karte.autoplay_bgs = !karte.bgs.name.to_s.empty?
       karte.events = events_aus(map, db)
       karte
     end

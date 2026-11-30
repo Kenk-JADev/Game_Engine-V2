@@ -58,6 +58,7 @@ module XPBoot
     bridges!
     Rune::Log.info('XP-Boot: Game_* Defaultscripts 005-022 geladen (B-1)') if defined?(Rune::Log)
     load_interpreter!(root)   # B-2: XP::Interpreter (063-069)
+    load_scenes!(root)        # B-3: XP::Scene_* (023-062 + 070-088)
     true
   end
 
@@ -414,3 +415,4 @@ end
 # ("Data/Map###.rxdata" -> RPG.map_from_json der aktiven Game.map).
 
 require 'xp_interpreter' # B-2: XP::Interpreter-Lader (erweitert XPBoot)
+require 'xp_scenes'      # B-3: XP::Scene_*-Lader + XPSceneBridge (erweitert XPBoot)

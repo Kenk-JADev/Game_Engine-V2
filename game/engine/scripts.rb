@@ -154,7 +154,14 @@ module Scripts
 
     @yielded_this_resume = false
     @main_fiber = Fiber.new do
-      TOPLEVEL_BINDING.eval(code, '089 - Main', 1)
+      # A8/B-3: sind die XP-Szenen geladen, läuft 089 im XP-Namensraum
+      # ($scene = Scene_Title.new trifft XP::Scene_Title). Sonst top-level
+      # (Engine-Szenen / Projekt-Main).
+      if defined?(XPSceneBridge)
+        XPSceneBridge.eval_main(code, '089 - Main')
+      else
+        TOPLEVEL_BINDING.eval(code, '089 - Main', 1)
+      end
     end
     @main_fiber.resume
     Rune::Log.info("Scripts: #{@main_name || '089 - Main'} als Frame-Fiber gestartet")

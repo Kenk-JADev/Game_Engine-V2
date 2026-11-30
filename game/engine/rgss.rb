@@ -88,10 +88,35 @@ module RGSS
       @memorized_bgs      = nil
     end
 
+    # A8/B-3: XP-Game_System führt den Karten- und Kampf-Interpreter
+    # (attr_reader map_interpreter/battle_interpreter). Die XP-Szenen rufen
+    # $game_system.map_interpreter.update auf. Lazy, damit XP::Interpreter
+    # (B-2) beim ersten Zugriff bereit ist. main=false als sicherer Übergang:
+    # die Engine fährt Map-Events weiter über Game.update; der XP-Interpreter
+    # übernimmt sie mit der vollen Game_Event-Brücke (B-3/A5).
+    def map_interpreter
+      @map_interpreter ||= neuer_interpreter
+    end
+
+    def battle_interpreter
+      @battle_interpreter ||= neuer_interpreter
+    end
+
+    def neuer_interpreter
+      if defined?(XP) && XP.const_defined?(:Interpreter)
+        XP::Interpreter.new(0, false)
+      else
+        Interpreter.new
+      end
+    end
+
     # Timer in Frames (XP zählt 60er-Frames); Rune3D tickt in Sekunden.
-    def update(dt)
+    # A8/B-3: XP-Szenen rufen update OHNE dt auf (ein Frame pro Tick) - dann
+    # wird ein Frame (1/frame_rate s) angenommen. Die Engine übergibt dt.
+    def update(dt = nil)
       return unless @timer_working
 
+      dt = 1.0 / Graphics.frame_rate if dt.nil?
       @timer -= dt.to_f * Graphics.frame_rate
       if @timer <= 0
         @timer = 0
@@ -172,6 +197,8 @@ module RGSS
     # XP: kein AudioFile oder ein leerer Name bedeutet "stoppen".
     def leer?(audio)
       return true if audio.nil?
+      # A8/B-3: RPG::AudioFile aus der XP-Datenbank (name-Accessor).
+      return audio.name.to_s.strip.empty? if audio.respond_to?(:name) && !audio.is_a?(Hash)
 
       h = audio.respond_to?(:to_h) ? audio.to_h : audio
       return audio.to_s.strip.empty? if h.is_a?(String) || h.is_a?(Symbol)
@@ -183,6 +210,10 @@ module RGSS
 
     def audio_args(audio)
       return [audio] if audio.is_a?(String) || audio.is_a?(Symbol)
+      # A8/B-3: RPG::AudioFile (XP-Datenbank) hat name/volume/pitch-Accessor.
+      if audio.respond_to?(:name) && audio.respond_to?(:volume) && !audio.is_a?(Hash)
+        return [audio.name.to_s, audio.volume || 100, audio.pitch || 100]
+      end
       h = audio.respond_to?(:to_h) ? audio.to_h : audio
       h = h.transform_keys(&:to_s) if h.is_a?(Hash)
       [h['name'].to_s, h['volume'] || 100, h['pitch'] || 100]
@@ -724,6 +755,7 @@ module RGSS
     ergebnis = ::RPG.from_database(::Database.database, ::Database.system)
     daten = ergebnis[:data]
     @data_index = ergebnis[:index]
+    @daten = daten # A8/B-3: Cache für load_data("Data/Actors.rxdata") etc.
     $data_actors        = daten[:actors]
     $data_classes       = daten[:classes]
     $data_items         = daten[:items]
@@ -737,6 +769,27 @@ module RGSS
     $data_tilesets      = daten[:tilesets]
     $data_common_events = daten[:common_events]
     $data_system        = daten[:system]
+  end
+
+  # A8/B-3: XP-Datenbankdateien (Data/Actors.rxdata ...) auf die Schlüssel
+  # der RPG.from_database-Daten abbilden. Die XP-Szenen (Scene_Title & Co.)
+  # laden sie wie in XP über load_data; Rune3D liefert sie aus der JSON-DB.
+  DATEN_DATEIEN = {
+    'Actors' => :actors, 'Classes' => :classes, 'Skills' => :skills,
+    'Items' => :items, 'Weapons' => :weapons, 'Armors' => :armors,
+    'Enemies' => :enemies, 'Troops' => :troops, 'States' => :states,
+    'Animations' => :animations, 'Tilesets' => :tilesets,
+    'CommonEvents' => :common_events, 'System' => :system
+  }.freeze
+
+  # Liefert die RPG::*-Daten zu einer XP-Datenbankdatei (oder nil). Nutzt den
+  # Cache aus load_data_globals; fehlt er, wird frisch aus der Datenbank gebaut.
+  def self.daten_aus_datei(name)
+    schluessel = DATEN_DATEIEN[name.to_s]
+    return nil unless schluessel
+
+    @daten ||= ::RPG.from_database(::Database.database, ::Database.system)[:data]
+    @daten[schluessel]
   end
 
   # ID<->Index-Brücke: Rune3D nennt Daten beim Namen/bei der String-ID, XP
@@ -810,7 +863,7 @@ module Graphics
 
   class << self
     attr_accessor :frame_rate
-    attr_reader :frame_count
+    attr_accessor :frame_count # A8/B-3: XP setzt frame_count=0 (Spielzeit-Reset)
   end
 
   # Frame-Takt: die Engine (Rune.tick) ruft update/draw selbst - wer den
@@ -853,6 +906,11 @@ module Graphics
     @frozen = false
     frames
   end
+
+  # A8/B-3: XP ruft frame_reset nach langen Operationen (Kartenwechsel,
+  # Textfenster) damit die Spielzeit nicht springt. Die Engine gibt den Takt
+  # vor (Rune.tick) - hier ein No-Op, der den RGSS-Vertrag erfüllt.
+  def self.frame_reset; end
 end
 
 # ============================================================================
@@ -1073,6 +1131,15 @@ module Audio
     stoppe_liste(@me)
   end
 
+  # A8/B-3: XP 249 - ME ausblenden (Scene_Title.command_shutdown). Datei-Klang
+  # über AudioFiles.fade_ms, sonst sofort stoppen.
+  def self.me_fade(time)
+    ziel = @me.first && @me.first[0]
+    return if defined?(AudioFiles) && ziel && AudioFiles.fade_ms(ziel, time)
+
+    me_stop
+  end
+
   def self.stoppe_liste(liste)
     liste.each do |eintrag|
       datei, prozedural = eintrag
@@ -1113,6 +1180,16 @@ def save_data(obj, filename)
   true
 end
 
+# A8/B-3: Top-Level-Namen der durch Wrapper ersetzten XP-Klassen (000-004).
+# Die XP-Szenen (Scene_Title.command_new_game) erzeugen sie wie in XP
+# ($game_temp = Game_Temp.new); sie zeigen auf die live an GameState
+# gekoppelten S2-Wrapper, nicht auf XPs reine Speicher-Arrays.
+Game_Temp         = RGSS::GameTemp         unless Object.const_defined?(:Game_Temp)
+Game_System       = RGSS::GameSystem       unless Object.const_defined?(:Game_System)
+Game_Switches     = RGSS::GameSwitches     unless Object.const_defined?(:Game_Switches)
+Game_Variables    = RGSS::GameVariables    unless Object.const_defined?(:Game_Variables)
+Game_SelfSwitches = RGSS::GameSelfSwitches unless Object.const_defined?(:Game_SelfSwitches)
+
 def load_data(filename)
   # A8/B-1: XP-Karten ("Data/Map###.rxdata") liefert Rune3D als adaptierte
   # JSON-Karte (RPG::Map). Die 3D-Welt (Game.map) bleibt die Quelle der
@@ -1122,6 +1199,12 @@ def load_data(filename)
     karte = defined?(Game) && Game.respond_to?(:map) ? Game.map : nil
     db = defined?(Database) && Database.respond_to?(:database) ? Database.database : {}
     return RPG.map_from_json(karte || {}, db)
+  end
+  # A8/B-3: XP-Datenbankdateien (Data/Actors.rxdata, Data/System.rxdata ...)
+  # liefert der A1-Adapter als RPG::*-Objekte, damit die XP-Szenen wie in XP
+  # laden können ($data_actors = load_data("Data/Actors.rxdata")).
+  if name =~ /\A(\w+)\.rxdata\z/i && RGSS::DATEN_DATEIEN.key?(Regexp.last_match(1))
+    return RGSS.daten_aus_datei(Regexp.last_match(1))
   end
   return nil unless File.exist?(filename.to_s)
 

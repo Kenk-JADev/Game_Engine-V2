@@ -721,7 +721,7 @@ end
 #  Viewport - Scher-Region mit eigener z-Ebene, Farbe/Ton, sichtbar/opacity.
 # ----------------------------------------------------------------------------
 class Viewport
-  attr_accessor :rect, :color, :tone, :z, :visible, :opacity
+  attr_accessor :rect, :color, :tone, :z, :visible, :opacity, :ox, :oy
 
   def initialize(*args)
     if args[0].is_a?(Rect)
@@ -734,6 +734,8 @@ class Viewport
     @z = 0
     @visible = true
     @opacity = 255
+    @ox = 0 # A8/B-3: Scroll-Offset (Spriteset_Map scrollt die Karte)
+    @oy = 0
     @disposed = false
     RGSSGfx.register(self)
   end
@@ -748,6 +750,9 @@ class Viewport
   def visible_effective? = @visible
   def z_effective = @z
   def opacity_effective = @opacity.to_f.clamp(0, 255) / 255.0
+
+  # A8/B-3: RGSS-Vertrag - Spriteset_Map ruft @viewport.update jeden Frame.
+  def update; end
 
   def draw
     return if disposed? || !@visible
