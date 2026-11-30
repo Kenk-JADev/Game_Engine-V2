@@ -477,17 +477,35 @@ Bedienung wird XP-ähnlicher, nicht 2D nachgebaut.
 ## B1. Hauptfenster & Layout — Priorität: Hoch
 
 - **Heute:** Palette links über Kartenbaum, 3D-Viewport Mitte, Inspektor rechts,
-  Splitter verstellbar; Aufteilung wird **nicht gespeichert** (nach Neustart
-  Standard).
+  Splitter verstellbar. Aufteilung, Fensterplatz, Werkzeug und Projektverlauf
+  werden in `editor_settings.json` gemerkt und beim Start wiederhergestellt.
 - **Ausbau:**
-  - Fenster-Layout (Splitter, Palette-/Baumhöhe, Fenstergröße/-position) in
-    Benutzereinstellungen persistieren (`editor_settings.json`).
+  - ✅ Fenster-Layout (Spaltenbreiten, Kartenbaumhöhe, Fenstergröße/-position,
+    maximiert) in Benutzereinstellungen persistieren (`editor_settings.json`).
+  - ✅ Inspektor ein-/ausblendbar und Seitenleisten breiter/schmaler im
+    Ansicht-Menü; „Aufteilung zurücksetzen" stellt die Prozentregel wieder her.
   - Bereichsüberschriften und klare visuelle Trennung (XP: Palette oben, Baum
     unten); dunkles/entspanntes Farbschema optional.
   - Statusleiste mit Karte/Koordinaten/Werkzeug/Modus dauerhaft sichtbar.
-  - Andockbare Panels (Inspektor ein-/ausblendbar) für kleine Schirme.
+  - Andockbare Panels (frei verschiebbare Fenster) für kleine Schirme.
 
-**Dateien:** `src/editor/editor_main.cpp`, `main_layout.h`, `main_panel_win.h`.
+**Dateien:** `src/editor/editor_main.cpp`, `main_layout.h`, `main_panel_win.h`,
+`editor_settings.h`.
+
+**B1-Teilschritt (gemerkte Aufteilung):** `editor_settings.h` hält die reine
+Daten-/Prüflogik (portabel, ohne Win32): Version, Fensterplatz, Spaltenbreiten,
+Kartenbaumhöhe, Inspektor-Sichtbarkeit, Ebene/Werkzeug/Maßstab/Raster und ein
+Projektverlauf (8 Einträge, neuestes zuerst, doppelte Pfade fallen weg). Jede
+Länge ist ein logischer 96-dpi-Wert, die Skalierung macht `main_window_layout`
+weiter selbst. Laden ist tolerant: falsche Typen, unsinnige Zahlen oder eine
+kaputte Datei ergeben Standardwerte statt eines Startfehlers; unbekannte
+Schlüssel bleiben beim Schreiben erhalten. `editor_main.cpp` lädt beim Start,
+stellt den Fensterplatz nur wieder her, wenn er auf dem aktuellen Bildschirm
+noch greifbar ist (`GetSystemMetrics(SM_CXVIRTUALSCREEN)`), und speichert atomar
+beim Schließen sowie nach jeder Layout-Änderung. Ein Fenster, das wegen eines
+Startfehlers nie gezeigt wurde, überschreibt den gemerkten Platz nicht; vor dem
+ersten `set_mode` wird kein Werkzeug gespeichert (der Projektwechsel beim Start
+schreibt schon). Tests: `tools/editor_settings_test.cpp` (69 Prüfungen).
 
 ## B2. Werkzeugleiste & Modi — Priorität: Hoch
 
@@ -611,8 +629,9 @@ Bedienung wird XP-ähnlicher, nicht 2D nachgebaut.
   (Mindestgröße, Scrollen, Fokus-Nachführung) für F2/F7/F9/F11.
 - **Undo/Redo durchgängig:** über Splats/Höhe/NPCs/Events/Befehle/Datenbank
   (heute Karte 50 Schritte); sichtbarer Verlauf, Strg+Z/Y überall.
-- **Benutzereinstellungen:** Layout, zuletzt geöffnetes Projekt, Maßstab,
-  Werkzeug, Raster, Farben persistieren.
+- **Benutzereinstellungen:** ✅ Layout, zuletzt geöffnetes Projekt (Verlauf mit
+  8 Einträgen), Maßstab, Werkzeug und Raster persistieren (`editor_settings.json`,
+  siehe B1); Farben offen.
 - **Tastenkürzel wie XP** wo möglich (ohne bestehende F-Belegung zu brechen);
   Kürzel-Übersicht in F1.
 - **Hilfen:** F1 kontextsensitiv, Tooltips, geführter Erststart (Projekt anlegen,

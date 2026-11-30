@@ -67,6 +67,7 @@
 #include "editor/map_tree.h"
 #include "editor/map_tree_icons.h"
 #include "editor/main_layout.h"
+#include "editor/editor_settings.h"   // B1/B9: gemerkte Aufteilung/Fensterplatz
 #include "editor/inspector_context.h"
 #include "editor/xp_default_scripts.h"
 #include "editor/editor_modes.h"
@@ -130,6 +131,9 @@ enum {
     ID_MENU_SCALE_NEAR    = 124, // Etappe 30: Menü „Maßstab“ wie XP 1/1..1/4
     ID_MENU_SCALE_MID     = 125,
     ID_MENU_SCALE_FAR     = 126,
+    ID_MENU_INSPECTOR     = 127, // B1: rechte Spalte ein-/ausblenden
+    ID_MENU_SIDE_WIDER    = 128, // B1: Seitenleisten breiter/schmaler (gemerkt)
+    ID_MENU_SIDE_NARROWER = 129,
     ID_MENU_MAP_BASE  = 200,   // dynamische Karten-Einträge danach
 
     IDC_PREFAB_LIST   = 3001,
@@ -331,6 +335,10 @@ struct Editor {
     MainWindowLayout main_layout;
     unsigned main_dpi = 96;
     int wanted_map_height = MAIN_DEFAULT_MAP_HEIGHT;
+    // B1/B9: Benutzereinstellungen (editor_settings.json in der Engine-Wurzel).
+    rune::editor::EditorSettings settings;
+    int scale_index = 1;             // Maßstab-Menü: 0 nah, 1 mittel, 2 weit
+    bool tool_ready = false;         // erst nach set_mode: Werkzeug/Ebene merken
     bool splitter_drag = false;
     int splitter_grab = 0;
     bool map_props_compact = false;
@@ -793,6 +801,101 @@ bool write_file(const std::string& path, const std::string& data) {
     std::wstring wide;
     if (!file_path_to_wide(path, wide)) return false;
     return editor_write_file_atomic(wide, data);
+}
+
+// ------------------------------------------------- B1/B9: Benutzereinstellungen
+// Die Aufteilung ist eine Benutzer-, keine Projekteigenschaft: die Datei liegt
+// in der Engine-Wurzel neben dem Editor. Lesen ist tolerant (kaputte Datei =
+// Standard), Schreiben atomar - ein Absturz hinterlässt keine halbe Datei.
+std::string settings_path() {
+    return g.root + "\\" + rune::editor::editor_settings_filename();
+}
+
+// Aktuelles Werkzeug aus den Modus-Schaltern zurücklesen (set_mode setzt sie).
+int settings_current_tool() {
+    if (g.place_mode) return 1;
+    if (g.move_mode) return 3;
+    if (g.paint_mode) return 4;
+    if (g.height_mode) return 5;
+    return 2;
+}
+
+void settings_load() {
+    std::string text;
+    if (read_file(settings_path(), text)) {
+        g.settings = rune::editor::editor_settings_parse(text);
+    } else {
+        g.settings = rune::editor::editor_settings_defaults();
+    }
+    g.wanted_map_height = g.settings.map_height;
+    g.scale_index = g.settings.scale;
+    g.grid = static_cast<float>(g.settings.grid_step);
+    core::log_info("Einstellungen: " + settings_path() +
+                   (g.settings.window_placed ? " (Fensterplatz gemerkt)" : " (Standard)"));
+}
+
+// Fensterplatz und Aufteilung aus dem laufenden Fenster holen. GetWindowPlacement
+// liefert auch bei maximiertem Fenster die normale Größe - sonst würde nach
+// einem Neustart nur noch der Vollbildplatz gespeichert.
+void settings_capture() {
+    g.settings.map_height = g.wanted_map_height;
+    // Vor dem ersten set_mode steht noch kein Werkzeug fest (der Projektwechsel
+    // beim Start speichert schon). Sonst würde der gemerkte Modus verloren.
+    if (g.tool_ready) {
+        g.settings.layer = static_cast<int>(g.layer);
+        g.settings.tool = settings_current_tool();
+    }
+    g.settings.scale = g.scale_index;
+    g.settings.grid_step = static_cast<double>(g.grid);
+    // Ein Fenster, das nie gezeigt wurde (Startfehler), darf den gemerkten
+    // Platz nicht mit der Windows-Standardposition überschreiben.
+    if (!g.main || !IsWindowVisible(g.main)) return;
+    WINDOWPLACEMENT wp{};
+    wp.length = sizeof(wp);
+    if (!GetWindowPlacement(g.main, &wp)) return;
+    const RECT& r = wp.rcNormalPosition;
+    g.settings.maximized = (wp.showCmd == SW_SHOWMAXIMIZED);
+    g.settings.window_x = static_cast<int>(r.left);
+    g.settings.window_y = static_cast<int>(r.top);
+    g.settings.window_w = static_cast<int>(r.right - r.left);
+    g.settings.window_h = static_cast<int>(r.bottom - r.top);
+    g.settings.window_placed =
+        g.settings.window_w >= rune::editor::EDITOR_WINDOW_MIN_W &&
+        g.settings.window_h >= rune::editor::EDITOR_WINDOW_MIN_H;
+}
+
+void settings_save() {
+    settings_capture();
+    if (!write_file(settings_path(), rune::editor::editor_settings_serialize(g.settings)))
+        core::log_error("Einstellungen konnten nicht gespeichert werden: " + settings_path());
+}
+
+// Gespeicherten Fensterplatz anwenden, aber nur wenn er auf diesem Bildschirm
+// noch benutzbar ist (abgesteckter Zweitmonitor darf nicht zum unsichtbaren
+// Fenster führen).
+void settings_apply_window() {
+    if (!g.main) return;
+    const int screen_w = GetSystemMetrics(SM_CXVIRTUALSCREEN);
+    const int screen_h = GetSystemMetrics(SM_CYVIRTUALSCREEN);
+    if (!rune::editor::editor_settings_window_usable(g.settings, screen_w, screen_h)) return;
+    SetWindowPos(g.main, nullptr, g.settings.window_x, g.settings.window_y,
+                 g.settings.window_w, g.settings.window_h, SWP_NOZORDER | SWP_NOACTIVATE);
+    if (g.settings.maximized) ShowWindow(g.main, SW_SHOWMAXIMIZED);
+}
+
+// Häkchen im Ansicht-Menü folgt dem Zustand (auch nach "Aufteilung zurücksetzen").
+void settings_sync_inspector_menu() {
+    if (!g.menu) return;
+    CheckMenuItem(g.menu, ID_MENU_INSPECTOR,
+                  MF_BYCOMMAND | (g.settings.inspector_visible ? MF_CHECKED : MF_UNCHECKED));
+}
+
+// B9: Projekt in den Verlauf holen und sofort sichern - ein Absturz soll den
+// letzten Stand nicht verlieren.
+void settings_note_project(const std::string& name) {
+    if (name.empty()) return;
+    rune::editor::editor_settings_note_project(g.settings, "projekte\\" + name);
+    settings_save();
 }
 
 // Editor bevorzugt die Installation neben bzw. über seiner EXE.
@@ -2835,6 +2938,7 @@ bool switch_project(const std::string& name, bool departure_checked) {
 
     // Merker für den nächsten Start schreiben.
     write_file(g.root + "\\log\\last_project.txt", name);
+    settings_note_project(name);   // B9: Verlauf in editor_settings.json
     core::log_info("Projekt gewechselt: " + name + " (" +
                    std::to_string(g.map_files.size()) + " Karten)");
     return true;
@@ -3403,6 +3507,7 @@ bool object_viewable(int i) {
 // weiterhin über diese Funktion.
 void set_mode(int mode) {
     cancel_object_drag();
+    g.tool_ready = true;   // B9: ab jetzt darf der Modus gespeichert werden
     g.place_mode  = (mode == 1);
     g.move_mode   = (mode == 3);
     g.paint_mode  = (mode == 4);
@@ -5133,7 +5238,9 @@ void layout_children(bool resize_renderer = true) {
     const int toolbar_h = toolbar_height();
     const MainRect old_split = g.main_layout.splitter;
     const MainWindowLayout layout = main_window_layout(width, height, toolbar_h, status_h,
-                                                       g.wanted_map_height, g.main_dpi);
+                                                       g.wanted_map_height, g.main_dpi,
+                                                       g.settings.left_width, g.settings.right_width,
+                                                       g.settings.inspector_visible);
     g.main_layout = layout;
     auto move = [](HWND child, MainRect r) {
         if (child) SetWindowPos(child, nullptr, r.x, r.y, r.w, r.h,
@@ -5152,6 +5259,11 @@ void layout_children(bool resize_renderer = true) {
     }
     move(g.palette.window, layout.palette);
     move(g.inspector.window, layout.inspector);
+    // B1: ausgeblendeter Inspektor ist ganz weg, damit Tabulator und Maus
+    // nicht in einer unsichtbaren Spalte landen.
+    const bool inspector_shown = IsWindowVisible(g.inspector.window) != FALSE;
+    if (inspector_shown != g.settings.inspector_visible)
+        ShowWindow(g.inspector.window, g.settings.inspector_visible ? SW_SHOW : SW_HIDE);
     move(GetDlgItem(g.main, IDC_LBL_MAPS), layout.maps_label);
     move(GetDlgItem(g.main, IDC_MAP_NEW_BUTTON), layout.maps_new);
     const HWND map_props = GetDlgItem(g.main, IDC_MAP_PROPS_BUTTON);
@@ -6593,6 +6705,7 @@ LRESULT CALLBACK main_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
                             ? g.terrain->height_at(g.cam_pos.x, g.cam_pos.z) : 0.0f;
                         g.cam_pos.y = ground + view.height;
                         g.cam_pitch = view.pitch;
+                        g.scale_index = id - ID_MENU_SCALE_NEAR;   // B9: Maßstab merken
                         CheckMenuRadioItem(g.menu_scale, ID_MENU_SCALE_NEAR, ID_MENU_SCALE_FAR, id, MF_BYCOMMAND);
                     }
                     return 0;
@@ -6605,11 +6718,43 @@ LRESULT CALLBACK main_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
                         g.cam_pitch = -0.5f;
                     }
                     return 0;
+                case ID_MENU_INSPECTOR:
+                    // B1: rechte Spalte ausblenden gibt dem Viewport die Breite.
+                    g.settings.inspector_visible = !g.settings.inspector_visible;
+                    settings_sync_inspector_menu();
+                    layout_children();
+                    main_panel_reveal(g.palette, GetFocus());
+                    settings_save();
+                    return 0;
+                case ID_MENU_SIDE_WIDER:
+                case ID_MENU_SIDE_NARROWER: {
+                    // B1: Seitenleisten in 96-dpi-Schritten verstellen. 0 heißt
+                    // "automatisch" - dann zuerst die Istbreite übernehmen.
+                    const int schritt = (id == ID_MENU_SIDE_WIDER ? 20 : -20);
+                    const int links = g.settings.left_width > 0 ? g.settings.left_width
+                        : event_layout_rescale(g.main_layout.palette.w, g.main_dpi, 96);
+                    const int rechts = g.settings.right_width > 0 ? g.settings.right_width
+                        : event_layout_rescale(g.main_layout.inspector.w, g.main_dpi, 96);
+                    g.settings.left_width = std::clamp(links + schritt,
+                        EDITOR_LEFT_MIN, EDITOR_LEFT_MAX);
+                    g.settings.right_width = std::clamp(rechts + schritt,
+                        EDITOR_RIGHT_MIN, EDITOR_RIGHT_MAX);
+                    layout_children();
+                    main_panel_reveal(g.palette, GetFocus());
+                    main_panel_reveal(g.inspector, GetFocus());
+                    settings_save();
+                    return 0;
+                }
                 case ID_MENU_MAPS_MORE:
                 case ID_MENU_PALETTE_MORE:
                 case ID_MENU_LAYOUT_RESET: {
                     if (id == ID_MENU_LAYOUT_RESET) {
                         g.wanted_map_height = MAIN_DEFAULT_MAP_HEIGHT;
+                        // B1: zurück zur automatischen Aufteilung, Inspektor wieder an.
+                        g.settings.left_width = 0;
+                        g.settings.right_width = 0;
+                        g.settings.inspector_visible = true;
+                        settings_sync_inspector_menu();
                     } else {
                         RECT client{}, status{};
                         GetClientRect(h, &client);
@@ -6728,7 +6873,10 @@ LRESULT CALLBACK main_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
                                 L"bzw. Senke. Ring/Rahmen zeigt die echte Pinselfläche.\n"
                                 L"Events/NPCs: im Modus Events oder mit Verschieben ziehen.\n\n"
                                 L"Links wie RPG Maker XP: Palette oben, Kartenbaum unten.\n"
-                                L"Ansicht: Bereiche vergrößern oder Aufteilung zurücksetzen.\n"
+                                L"Ansicht: Bereiche vergrößern, Seitenleisten breiter/schmaler,\n"
+                                L"Inspektor ausblenden oder Aufteilung zurücksetzen.\n"
+                                L"Aufteilung, Fensterplatz, Werkzeug und das letzte Projekt\n"
+                                L"werden gemerkt (editor_settings.json neben dem Editor).\n"
                                 L"Karten: Rechtsklick im Kartenbaum (Neu, Eigenschaften …),\n"
                                 L"Doppelklick = Eigenschaften (F2).\n"
                                 L"Rückgängig/Wiederholen: Toolbar-Pfeile oder Strg+Z / Strg+Y.\n"
@@ -7093,6 +7241,7 @@ LRESULT CALLBACK main_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
             // Etappe 49: Playtest-Prozess und Sperrfenster sauber freigeben.
             if (playtest_running()) playtest_stop();
             cancel_splitter_drag();
+            settings_save();   // B1/B9: Aufteilung und Fensterplatz merken
             PostQuitMessage(0);
             return 0;
         case WM_NCDESTROY:
@@ -11954,6 +12103,8 @@ int main(int argc, char** argv) {
     core::log_open("log\\editor.log");
     core::log_info("=== RuneEditor startet ===");
     core::log_info("Wurzel: " + g.root);
+    // B1/B9: gemerkte Aufteilung/Fensterplatz/Projektverlauf laden.
+    settings_load();
 
     // Etappe 19f: Daten-Check mit klarem Hinweis (siehe main.cpp). Ohne
     // game/-Ordner fehlt dem Editor boot.rb (Ruby-Szene), prefabs.json und
@@ -12045,6 +12196,12 @@ int main(int argc, char** argv) {
     AppendMenuW(view_menu, MF_STRING, ID_MENU_MAPS_MORE, L"Kartenbereich vergrößern");
     AppendMenuW(view_menu, MF_STRING, ID_MENU_PALETTE_MORE, L"Palette vergrößern");
     AppendMenuW(view_menu, MF_STRING, ID_MENU_LAYOUT_RESET, L"Aufteilung zurücksetzen");
+    AppendMenuW(view_menu, MF_STRING, ID_MENU_SIDE_WIDER, L"Seitenleisten breiter");
+    AppendMenuW(view_menu, MF_STRING, ID_MENU_SIDE_NARROWER, L"Seitenleisten schmaler");
+    AppendMenuW(view_menu, MF_SEPARATOR, 0, nullptr);
+    AppendMenuW(view_menu, MF_STRING, ID_MENU_INSPECTOR, L"Inspektor anzeigen");
+    CheckMenuItem(view_menu, ID_MENU_INSPECTOR,
+                  g.settings.inspector_visible ? MF_CHECKED : MF_UNCHECKED);
     // Etappe 30: Bedienhinweise stehen in Hilfe > Bedienung (F1), nicht als
     // ausgegraute Pseudo-Menüeinträge.
     // Etappe 30: „Modus“ und „Maßstab“ wie im RPG Maker XP (Ebenen 1-3 +
@@ -12136,6 +12293,8 @@ int main(int argc, char** argv) {
     if (event_view_work_area(g.main, nullptr, work)) wanted = event_layout_fit(work, wanted);
     SetWindowPos(g.main, nullptr, wanted.left, wanted.top, wanted.right - wanted.left,
                  wanted.bottom - wanted.top, SWP_NOZORDER | SWP_NOACTIVATE);
+    // B1: gespeicherter Platz schlägt die Startgröße, wenn er noch passt.
+    settings_apply_window();
 
     // Etappe 18a: eigenes Fenster-Icon (Runenstein, prozedural gezeichnet).
     set_window_icons(g.main, draw_icon_editor);
@@ -12347,6 +12506,9 @@ int main(int argc, char** argv) {
                 if (!last.empty() && core::win_path::to_wide(last, checked)) startup = last;
                 else if (!last.empty())
                     core::log_warn("Alter Projektmerker ist kein UTF-8; Projekt erneut auswählen");
+            } else if (!g.settings.last_project.empty()) {
+                // B9: neuer Merker in editor_settings.json (alter log-Merker fehlt).
+                startup = rune::editor::editor_settings_project_name(g.settings.last_project);
             }
         }
         if (!switch_project(startup)) {
@@ -12362,8 +12524,24 @@ int main(int argc, char** argv) {
 
     // Prefab-Liste füllen (Etappe 37: gemeinsam mit „Neuer Typ“)
     refresh_prefab_list();
-    set_mode(1);   // Etappe 19c: Startmodus Setzen (Radio-Haken zentral)
-    status_mode(L"Setzen-Modus");
+    // B9: gemerktes Werkzeug statt immer "Setzen". Der Weg über WM_COMMAND ist
+    // derselbe wie ein Klick auf den Toolbar-Knopf - Statuszeile, Pinseltextur
+    // und Ebenenwahl bleiben dadurch identisch.
+    {
+        const int tool_ids[6] = { 0, IDC_BTN_PLACE, IDC_BTN_SELECT, IDC_BTN_MOVE,
+                                  IDC_BTN_PAINT, IDC_BTN_HEIGHT };
+        const int tool = std::clamp(g.settings.tool, 1, 5);
+        SendMessageW(g.main, WM_COMMAND, static_cast<WPARAM>(tool_ids[tool]), 0);
+        if (tool == 2) {
+            // Auswahl ist neutral und verlässt die Ebene nicht: gemerkte Ebene
+            // wiederherstellen, damit der Neustart mitten im Eventbau weitergeht.
+            g.layer = static_cast<EditorLayer>(std::clamp(g.settings.layer, 0, 2));
+            if (g.menu_layer)
+                CheckMenuRadioItem(g.menu_layer, ID_MENU_LAYER_TERRAIN, ID_MENU_LAYER_EVENTS,
+                                   ID_MENU_LAYER_TERRAIN + static_cast<int>(g.layer), MF_BYCOMMAND);
+            toolbar_sync_layer();
+        }
+    }
     sync_object_list();
     sync_property_fields();
     update_title();

@@ -137,6 +137,13 @@ jobs:
             -Isrc src/editor/json.cpp tools/event_command_prepare48_test.cpp -o event_command_prepare48_test
           ./event_command_prepare48_test
 
+      - name: Editor-Einstellungen und Aufteilung portabel prüfen (B1/B9)
+        run: |
+          g++ -std=c++20 -O2 -Wall -Wextra -Werror \
+            -Wno-unused-parameter -Wno-missing-field-initializers \
+            -Isrc src/editor/json.cpp tools/editor_settings_test.cpp -o editor_settings_test
+          ./editor_settings_test
+
       - name: Playtest-Wächter portabel prüfen (Etappe 49)
         run: |
           g++ -std=c++20 -O2 -Wall -Wextra -Werror \

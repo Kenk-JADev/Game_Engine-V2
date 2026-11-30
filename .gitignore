@@ -10,6 +10,9 @@ log/
 *.user
 opencode.json
 
+# B1/B9: Benutzereinstellungen des Editors (Aufteilung, Fensterplatz, Verlauf).
+editor_settings.json
+
 # Spielstaende sind Benutzerdaten und gehoeren nicht ins Repo.
 # Ausnahme: der mitgelieferte Demo-Spielstand von "dorf" (Beispiel fuer das
 # Lade-Menue und fuer die JSON-Brueckenpruefung tools/json_bridge_check.rb).

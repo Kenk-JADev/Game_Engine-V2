@@ -397,6 +397,19 @@ if ($Test) {
     & $WorkflowTestExe
     if ($LASTEXITCODE -ne 0) { throw 'Editor-Arbeitsablauftest fehlgeschlagen' }
 
+    Write-Step 'Editor-Einstellungen und Aufteilung portabel prüfen (B1/B9) ...'
+    $SettingsTestExe = Join-Path $BuildDir 'editor_settings_test.exe'
+    $SettingsTestFlags = @(
+        '-std=c++20', '-O1', '-Wall', '-Wextra', '-Werror', '-Wno-unused-parameter',
+        '-Wno-missing-field-initializers',
+        "-I$ProjectRoot\src", "$ProjectRoot\src\editor\json.cpp",
+        "$ProjectRoot\tools\editor_settings_test.cpp", '-o', $SettingsTestExe
+    )
+    & $Gcc @SettingsTestFlags
+    if ($LASTEXITCODE -ne 0) { throw 'editor_settings_test.exe konnte nicht gebaut werden' }
+    & $SettingsTestExe
+    if ($LASTEXITCODE -ne 0) { throw 'Editor-Einstellungstest fehlgeschlagen' }
+
     Write-Step 'Echtes Terrain kopflos bauen und prüfen ...'
     $TerrainTestExe = Join-Path $BuildDir 'terrain_test.exe'
     $TerrainTestFlags = @(
