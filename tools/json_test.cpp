@@ -25,6 +25,7 @@
 #include "editor/encounter_check.h"
 #include "editor/encounter_form.h"
 #include "editor/event_form.h"
+#include "editor/event_clipboard.h"
 #include "editor/event_layout.h"
 #include "editor/event_view_win.h"
 #include "editor/listbox_win.h"
@@ -3244,6 +3245,72 @@ void brush_tools_tests() {
           !map_marker_move(map, MapMarkerKind::Event, 5, 1.0, 1.0));
 }
 
+// == B4: Event-Zwischenablage und Rechtsklick-Kontextmenü ==
+void event_clipboard_tests() {
+    using namespace rune::editor;
+    // Kopieren nimmt eine tiefe Kopie; Änderungen am Original lecken nicht.
+    JsonValue original = json_parse(R"({"id":3,"name":"Händler","x":1,"z":2,
+        "pages":[{"trigger":"action","commands":[{"cmd":"text","lines":["Hallo"]}]}],"eigen":9})");
+    EventClipboard clip;
+    check("leere Ablage hat keinen Inhalt", !clip.has_value());
+    check("Event mit Seiten wird kopiert", event_clipboard_copy(clip, original));
+    check("Ablage hat jetzt Inhalt", clip.has_value());
+    original.find("name")->str = "Geändert";
+    check("Kopie ist tief - Originaländerung leckt nicht", clip.event.find("name")->str == "Händler");
+    check("kein Objekt wird abgelehnt", !event_clipboard_copy(clip, json_parse("[1,2]")));
+    check("Event ohne Seiten wird abgelehnt", !event_clipboard_copy(clip, json_parse(R"({"id":1})")));
+    check("Ablage bleibt nach Ablehnung gefüllt", clip.has_value());
+
+    // Einfügen in eine Zielkarte: neue ID, freier Name, Zielposition, Rest bleibt.
+    JsonValue ziel = json_parse(R"({"events":[{"id":1,"name":"Händler","x":0,"z":0,"pages":[]}]})");
+    const EventEdit eingefuegt = event_paste_prepare(clip.event, event_next_id(ziel), &ziel, 5.0, -4.0);
+    check("Einfügen erzeugt neues Event mit freier ID", eingefuegt.ok &&
+          eingefuegt.value.find("id")->number() == 2.0);
+    check("Einfügen nimmt freien Namen (Kollision wird nummeriert)", eingefuegt.ok &&
+          eingefuegt.value.find("name")->str == "Händler 2");
+    check("Einfügen setzt die Zielposition", eingefuegt.ok &&
+          eingefuegt.value.find("x")->number() == 5.0 && eingefuegt.value.find("z")->number() == -4.0);
+    check("Seiten/Befehle/Zusatzfelder bleiben beim Einfügen", eingefuegt.ok &&
+          eingefuegt.value.find("pages")->arr.size() == 1 &&
+          eingefuegt.value.find("eigen")->number() == 9.0 &&
+          json_write(*eingefuegt.value.find("pages")) == json_write(*clip.event.find("pages")));
+    check("ungültige ID wird abgelehnt", !event_paste_prepare(clip.event, 0, &ziel, 0, 0).ok);
+    check("NaN-Position wird abgelehnt", !event_paste_prepare(clip.event, 2, &ziel, NAN, 0).ok);
+    check("zu große Position wird abgelehnt", !event_paste_prepare(clip.event, 2, &ziel, 2e6, 0).ok);
+    check("leere Ablage kann nicht einfügen", !event_paste_prepare(JsonValue::make_obj(), 2, &ziel, 0, 0).ok);
+    clip.clear();
+    check("clear leert die Ablage", !clip.has_value());
+
+    // Kontextmenü-Entscheidung: Marker vs. Boden, Event vs. NPC, Ablage.
+    {
+        MapContextState s;
+        s.marker_hit = true; s.marker_is_event = true;
+        MapContextActions a = map_context_actions(s);
+        check("Event-Marker: Bearbeiten/Kopieren/Löschen, kein Neu/Einfügen/Start",
+              a.edit && a.copy && a.del && !a.neu && !a.paste && !a.start);
+        s.marker_is_event = false;
+        a = map_context_actions(s);
+        check("NPC-Marker: Bearbeiten/Löschen, aber kein Kopieren", a.edit && !a.copy && a.del);
+    }
+    {
+        MapContextState s;
+        s.ground = true; s.events_layer = true; s.clipboard_has_event = true;
+        const MapContextActions a = map_context_actions(s);
+        check("Boden in Ereignisebene mit Ablage: Neu/Einfügen/Start, kein Marker",
+              !a.edit && !a.copy && !a.del && a.neu && a.paste && a.start);
+        s.clipboard_has_event = false;
+        check("ohne Ablage kein Einfügen", !map_context_actions(s).paste);
+        s.events_layer = false;
+        check("außerhalb der Ereignisebene kein Neu, aber Start", !map_context_actions(s).neu &&
+              map_context_actions(s).start);
+    }
+    {
+        const MapContextActions a = map_context_actions(MapContextState{});
+        check("weder Marker noch Boden: alles aus",
+              !a.edit && !a.copy && !a.del && !a.neu && !a.paste && !a.start);
+    }
+}
+
 void icon_alpha_tests() {
     using namespace rune::editor;
     std::printf("== Toolbar-Icons transparent (Etappe 31) ==\n");
@@ -4202,6 +4269,7 @@ int main(int argc, char** argv) {
     map_tree_icons_tests();
     icon_alpha_tests();
     brush_tools_tests();
+    event_clipboard_tests();
     sky_tests();
     script_editor_tests();
     event_layout_tests(wurzel);

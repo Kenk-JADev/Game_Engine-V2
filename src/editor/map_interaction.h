@@ -211,4 +211,34 @@ inline bool project_start_marker(const JsonValue& system, const std::string& map
     return map_marker_number(*start, "x", x, true) && map_marker_number(*start, "z", z, true);
 }
 
+// B4: Rechtsklick-Kontextmenü auf der Karte. Portable Entscheidung, welche
+// Einträge aktiv sind - der Win32-Teil (editor_main.cpp) setzt sie nur um.
+// Ein Treffer auf einen Event-/NPC-Marker bietet Bearbeiten/Löschen (Kopieren
+// nur für Events, da die Ablage Event-JSON hält); ein Treffer auf freien Boden
+// bietet Neu (nur in der Ereignisebene), Einfügen (nur mit gefüllter Ablage)
+// und die Spieler-Startposition.
+struct MapContextState {
+    bool marker_hit = false;        // Event-/NPC-Marker unter dem Cursor
+    bool marker_is_event = false;   // Event (nicht NPC/Schild)
+    bool ground = false;            // gültige Bodenposition
+    bool events_layer = false;      // Editor in der Ereignisebene
+    bool clipboard_has_event = false;
+};
+
+struct MapContextActions {
+    bool edit = false, copy = false, del = false;
+    bool neu = false, paste = false, start = false;
+};
+
+inline MapContextActions map_context_actions(const MapContextState& s) {
+    MapContextActions a;
+    a.edit = s.marker_hit;
+    a.copy = s.marker_hit && s.marker_is_event;
+    a.del = s.marker_hit;
+    a.neu = s.ground && s.events_layer;
+    a.paste = s.ground && s.clipboard_has_event;
+    a.start = s.ground;
+    return a;
+}
+
 } // namespace rune::editor

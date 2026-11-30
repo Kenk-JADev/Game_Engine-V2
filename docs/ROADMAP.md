@@ -570,8 +570,16 @@ die gewählte Form steht in `editor_settings.json`. Tests: `tools/json_test.cpp`
     `tools/json_test.cpp` (Anlegen/Patchen/Auflösen je Typ) und
     `tools/editor_workflow_test.cpp` (Regel-Abdeckung).
   - **Event-Bedienung auf der Karte:** Doppelklick auf freies Feld = neues Event
-    (✅), Ziehen verschiebt (✅), **Rechtsklick-Kontextmenü** (Bearbeiten/Neu/
-    Kopieren/Einfügen/Löschen/Startposition) vervollständigen.
+    (✅), Ziehen verschiebt (✅), **Rechtsklick-Kontextmenü** ✅ (Bearbeiten/Neu/
+    Kopieren/Einfügen/Löschen/Startposition).
+    **B4-Teilschritt (Kontextmenü):** Rechtsklick auf einen Event-/NPC-Marker
+    (oder die Ereignisebene auf freiem Boden) öffnet ein eigenes Menü. Die
+    aktiven Einträge entscheidet portabel `map_context_actions`
+    (`map_interaction.h`); Kopieren/Einfügen nutzen eine tiefe Event-Zwischen-
+    ablage (`event_clipboard.h`, `event_paste_prepare`: neue ID, freier Name,
+    Zielposition, Seiten/Befehle bleiben). Löschen und Einfügen je ein Undo-
+    Schritt; das Ziel wird nach der Menüwahl erneut geprüft. Tests:
+    `tools/json_test.cpp` (Ablage tief, Einfügen, Kontext-Entscheidung).
   - Befehlsliste: Suchen/Filter, Umsortieren per Drag, Mehrfachauswahl,
     Kopieren/Einfügen von Befehlen und ganzen Events.
   - Seitenvorschau (Bedingungen als lesbare Zeile), Trigger-Icon je Seite.

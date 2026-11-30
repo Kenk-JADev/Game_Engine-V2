@@ -61,6 +61,7 @@
 #include "editor/encounter_check.h"
 #include "editor/encounter_form.h"
 #include "editor/event_form.h"
+#include "editor/event_clipboard.h"   // B4: Rechtsklick-Kopieren/Einfügen
 #include "editor/event_view_win.h"
 #include "editor/event_rules.h"
 #include "editor/listbox_win.h"
@@ -189,6 +190,10 @@ enum {
     ID_CTX_DUP        = 3122,
     ID_CTX_DEL        = 3123,
     ID_CTX_PLAYER_START = 3124,
+    ID_CTX_EDIT       = 3125,   // B4: Event-Kontextmenü
+    ID_CTX_COPY       = 3126,
+    ID_CTX_PASTE      = 3127,
+    ID_CTX_NEW        = 3128,
     // Kontextmenü des Kartenbaums (postet als WM_COMMAND an main_proc)
     IDM_TREE_PROPS    = 3110,
     IDM_TREE_NEW      = 3111,
@@ -409,6 +414,8 @@ struct Editor {
     std::vector<int> obj_order;    // Etappe 19c: Listenzeile -> Index in objects
     HMENU ctx_obj = nullptr;       // Objektliste
     HMENU ctx_view = nullptr;      // Kartenfläche: Spielerstart und Objektaktionen
+    HMENU ctx_event = nullptr;     // B4: Kartenfläche: Event-/NPC-Aktionen
+    rune::editor::EventClipboard event_clipboard;   // B4: kopiertes Event
     MapMarkerSelection marker_selection;
     bool project_start_visible = false;
     double project_start_x = 0, project_start_z = 0;
@@ -648,6 +655,8 @@ void open_event_at(int index);
 void close_event_editor();
 bool event_editor_open();
 void ev_new_event();   // Etappe 33: Doppelklick auf freien Boden im Modus Events
+// B4: Rechtsklick-Kontextmenü für Event-/NPC-Marker (Definition bei den Event-Funktionen).
+void show_marker_context(HWND h, POINT screen, const MapMarker* marker, bool ground, const math::Vec3& hit);
 bool event_editor_focused();
 bool event_editor_pending();
 bool resolve_event_edits();
@@ -4349,9 +4358,18 @@ void show_view_context(HWND h, POINT screen) {
     RECT rc{}; GetClientRect(h, &rc);
     const bool in_view = client.x >= 0 && client.y >= 0 && client.x < rc.right && client.y < rc.bottom;
     math::Vec3 hit{};
-    const bool ground = in_view && terrain_hit(g.cam_pos, view_ray(h, client.x, client.y), hit) &&
+    const math::Vec3 dir = view_ray(h, client.x, client.y);
+    const bool ground = in_view && terrain_hit(g.cam_pos, dir, hit) &&
         g.terrain && g.terrain->ready() && std::fabs(hit.x) <= g.terrain->width() * 0.5f &&
         std::fabs(hit.z) <= g.terrain->height() * 0.5f;
+    // B4: Ein Treffer auf einen Event-/NPC-Marker - oder die Ereignisebene auf
+    // freiem Boden - öffnet das Event-Kontextmenü statt des Objektmenüs.
+    MapMarker marker;
+    const bool marker_hit = in_view && view_marker_hit(dir, marker);
+    if (marker_hit || (g.layer == EditorLayer::Events && ground)) {
+        show_marker_context(h, screen, marker_hit ? &marker : nullptr, ground, hit);
+        return;
+    }
     EnableMenuItem(g.ctx_view, ID_CTX_PLAYER_START, MF_BYCOMMAND | (ground ? MF_ENABLED : MF_GRAYED));
     EnableMenuItem(g.ctx_view, ID_CTX_PLACE, MF_BYCOMMAND | (ground ? MF_ENABLED : MF_GRAYED));
     for (const int id : {ID_CTX_FOCUS, ID_CTX_DUP, ID_CTX_DEL})
@@ -7409,6 +7427,7 @@ LRESULT CALLBACK main_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
             // nicht mehr. Die Dialogschrift g.font gehört weiterhin dem Editor.
             if (g.main_font) { DeleteObject(g.main_font); g.main_font = nullptr; }
             if (g.ctx_view) { DestroyMenu(g.ctx_view); g.ctx_view = nullptr; }
+            if (g.ctx_event) { DestroyMenu(g.ctx_event); g.ctx_event = nullptr; }
             if (g.ctx_obj) { DestroyMenu(g.ctx_obj); g.ctx_obj = nullptr; }
             if (g_toolbar_images) { ImageList_Destroy(g_toolbar_images); g_toolbar_images = nullptr; }
             g_toolbar = nullptr;
@@ -10728,6 +10747,132 @@ bool event_editor_focused() {
 // Etappe 34: Marker-Ziehen ist gesperrt, solange F5 auf einer Kartenkopie arbeitet.
 bool placement_dialog_open() { return g_pl.win != nullptr; }
 
+// ------------------------------------------------------------
+//  B4: Rechtsklick-Kontextmenü für Event-/NPC-Marker auf der Karte.
+//  Die Entscheidung, welche Einträge aktiv sind, liegt portabel in
+//  map_context_actions (map_interaction.h); hier nur die Win32-Umsetzung.
+// ------------------------------------------------------------
+
+// Neues Event an der getroffenen Bodenstelle (wie der Doppelklick in der
+// Ereignisebene): F6 öffnen, Hover setzen, den getesteten Weg gehen.
+void context_new_event_at(const math::Vec3& hit) {
+    if (g.layer != EditorLayer::Events) return;
+    cancel_object_drag();
+    if (!event_editor_open()) open_event_editor();
+    if (!event_editor_open()) return;   // Dialog verweigert (z. B. offene Rückfrage)
+    g.hover_pos = hit;
+    g.hover_valid = true;
+    ev_new_event();
+    status_mode(L"Neues Event angelegt — im Event-Editor bearbeiten");
+}
+
+// Event aus der Zwischenablage an der Bodenstelle einfügen: neue ID, freier
+// Name, Zielposition; Seiten/Befehle bleiben. Ein Undo-Schritt für alles.
+void context_paste_event_at(const math::Vec3& hit) {
+    if (!g.event_clipboard.has_value()) return;
+    if (!resolve_event_editor()) return;   // offene F6-Eingaben erst klären
+    if (!g.map_root.is_obj() || !event_unique(g.map_root, "events")) {
+        status_mode(L"events ist mehrfach vorhanden — Einfügen nicht möglich"); return;
+    }
+    JsonValue* events = g.map_root.find("events");
+    if (events && !events->is_arr()) {
+        status_mode(L"events ist keine Liste — Einfügen nicht möglich"); return;
+    }
+    const double grid = std::isfinite(g.grid) && g.grid > 0 ? g.grid : 1.0;
+    const double x = std::round(static_cast<double>(hit.x) / grid) * grid;
+    const double z = std::round(static_cast<double>(hit.z) / grid) * grid;
+    const int id = event_next_id(g.map_root);
+    if (id <= 0) { status_mode(L"Keine freie Event-ID gefunden"); return; }
+    const EventEdit edit = event_paste_prepare(g.event_clipboard.event, id, &g.map_root, x, z);
+    if (!edit.ok) { status_mode(L"Einfügen fehlgeschlagen — die Ablage ist ungültig"); return; }
+    push_undo();
+    if (!events) {
+        events = &g.map_root.set("events", JsonValue::make_arr());
+        g.objects = g.map_root.find("objects");
+    }
+    events->arr.push_back(edit.value);
+    g.dirty = true;
+    if (!event_editor_open()) open_event_editor();
+    if (event_editor_open()) {
+        g_ev.sel_event = static_cast<int>(events->arr.size()) - 1;
+        g_ev.sel_page = 0; g_ev.sel_cmd = -1;
+        ev_refresh();
+    }
+    update_title();
+    status_mode(L"Event aus der Zwischenablage eingefügt (Strg+Z nimmt es zurück)");
+}
+
+// Marker (Event/NPC/Schild) mit Rückfrage und einem Undo-Schritt löschen.
+void context_delete_marker(MapMarkerKind kind, std::size_t index) {
+    if (!map_marker_item(g.map_root, kind, index)) return;
+    if (!resolve_event_editor()) return;   // offene F6-Eingaben erst klären
+    if (!map_marker_item(g.map_root, kind, index)) return;   // noch vorhanden?
+    const wchar_t* what = kind == MapMarkerKind::Npc ? L"Diesen NPC/dieses Schild" : L"Dieses Event";
+    const std::wstring message = std::wstring(what) +
+        L" wirklich löschen?\r\nAuch enthaltene Befehle, Zweige und Zusatzdaten gehen verloren. Strg+Z nimmt es zurück.";
+    if (data_prompt(g.main, message.c_str(), L"Löschen bestätigen",
+                    MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2) != IDYES) return;
+    // F6 schließen, damit seine Auswahl nicht auf ein gelöschtes Event zeigt.
+    if (event_editor_open()) close_event_editor();
+    JsonValue* arr = g.map_root.find(kind == MapMarkerKind::Npc ? "npcs" : "events");
+    if (!arr || !arr->is_arr() || index >= arr->arr.size()) return;
+    push_undo();
+    arr->arr.erase(arr->arr.begin() + static_cast<std::ptrdiff_t>(index));
+    g.marker_selection = {};
+    g.dirty = true;
+    sync_object_list();
+    update_title();
+    status_mode(kind == MapMarkerKind::Npc ? L"NPC/Schild gelöscht (Strg+Z nimmt es zurück)"
+                                           : L"Event gelöscht (Strg+Z nimmt es zurück)");
+}
+
+void show_marker_context(HWND h, POINT screen, const MapMarker* marker, bool ground, const math::Vec3& hit) {
+    if (!g.ctx_event || g.data_prompt_active || g.props_dlg) return;
+    MapMarkerSelection sel;
+    if (marker) {
+        sel = map_marker_select(g.map_root, marker->kind, marker->index, g.map_epoch);
+        g.marker_selection = sel;
+    }
+    MapContextState st;
+    st.marker_hit = marker != nullptr;
+    st.marker_is_event = marker && marker->kind == MapMarkerKind::Event;
+    st.ground = ground;
+    st.events_layer = g.layer == EditorLayer::Events;
+    st.clipboard_has_event = g.event_clipboard.has_value();
+    const MapContextActions a = map_context_actions(st);
+    EnableMenuItem(g.ctx_event, ID_CTX_EDIT, MF_BYCOMMAND | (a.edit ? MF_ENABLED : MF_GRAYED));
+    EnableMenuItem(g.ctx_event, ID_CTX_COPY, MF_BYCOMMAND | (a.copy ? MF_ENABLED : MF_GRAYED));
+    EnableMenuItem(g.ctx_event, ID_CTX_DEL, MF_BYCOMMAND | (a.del ? MF_ENABLED : MF_GRAYED));
+    EnableMenuItem(g.ctx_event, ID_CTX_NEW, MF_BYCOMMAND | (a.neu ? MF_ENABLED : MF_GRAYED));
+    EnableMenuItem(g.ctx_event, ID_CTX_PASTE, MF_BYCOMMAND | (a.paste ? MF_ENABLED : MF_GRAYED));
+    EnableMenuItem(g.ctx_event, ID_CTX_PLAYER_START, MF_BYCOMMAND | (a.start ? MF_ENABLED : MF_GRAYED));
+    const std::uint64_t epoch = g.map_epoch, project = g.project_epoch;
+    const UINT cmd = TrackPopupMenu(g.ctx_event, TPM_RIGHTBUTTON | TPM_RETURNCMD | TPM_NONOTIFY,
+                                    screen.x, screen.y, 0, g.main, nullptr);
+    if (!cmd || epoch != g.map_epoch || project != g.project_epoch || g.data_prompt_active || g.props_dlg) return;
+    // Marker-Aktionen prüfen das Ziel nach der Menü-Auswahl erneut (die Karte
+    // kann sich während des Menüs geändert haben).
+    if (cmd == ID_CTX_EDIT || cmd == ID_CTX_COPY || cmd == ID_CTX_DEL) {
+        if (!marker || !map_marker_same(sel, g.map_root, marker->kind, marker->index, g.map_epoch)) return;
+    }
+    if (cmd == ID_CTX_EDIT) {
+        open_marker_editor(marker->kind == MapMarkerKind::Npc ? EventNpcKind::Npc : EventNpcKind::Event,
+                           marker->index);
+    } else if (cmd == ID_CTX_COPY) {
+        const JsonValue* item = map_marker_item(g.map_root, marker->kind, marker->index);
+        if (item && event_clipboard_copy(g.event_clipboard, *item))
+            status_mode(L"Event kopiert — Rechtsklick auf freien Boden zum Einfügen");
+    } else if (cmd == ID_CTX_DEL) {
+        context_delete_marker(marker->kind, marker->index);
+    } else if (cmd == ID_CTX_NEW && ground) {
+        context_new_event_at(hit);
+    } else if (cmd == ID_CTX_PASTE && ground) {
+        context_paste_event_at(hit);
+    } else if (cmd == ID_CTX_PLAYER_START && ground) {
+        set_project_start_at(hit);
+    }
+}
+
 // RGSS-/Ruby-Projektscripts, Zeilennummern und sichere Dateitransaktionen.
 #include "editor/script_dialog_win.h"
 
@@ -12452,6 +12597,17 @@ int main(int argc, char** argv) {
     AppendMenuW(g.ctx_view, MF_STRING, ID_CTX_FOCUS, L"Kamera auf ausgewähltes Objekt richten");
     AppendMenuW(g.ctx_view, MF_STRING, ID_CTX_DUP, L"Objekt duplizieren");
     AppendMenuW(g.ctx_view, MF_STRING, ID_CTX_DEL, L"Objekt löschen");
+    // B4: Event-/NPC-Kontextmenü. Die aktiven Einträge entscheidet zur Laufzeit
+    // map_context_actions; Kopieren/Einfügen nutzen die Event-Zwischenablage.
+    g.ctx_event = CreatePopupMenu();
+    AppendMenuW(g.ctx_event, MF_STRING, ID_CTX_EDIT, L"Bearbeiten");
+    AppendMenuW(g.ctx_event, MF_STRING, ID_CTX_COPY, L"Event kopieren");
+    AppendMenuW(g.ctx_event, MF_STRING, ID_CTX_DEL, L"Löschen");
+    AppendMenuW(g.ctx_event, MF_SEPARATOR, 0, nullptr);
+    AppendMenuW(g.ctx_event, MF_STRING, ID_CTX_NEW, L"Neues Event hier");
+    AppendMenuW(g.ctx_event, MF_STRING, ID_CTX_PASTE, L"Event hier einfügen");
+    AppendMenuW(g.ctx_event, MF_SEPARATOR, 0, nullptr);
+    AppendMenuW(g.ctx_event, MF_STRING, ID_CTX_PLAYER_START, L"Spieler-Startposition hier setzen");
 
     // Hauptfenster
     WNDCLASSW wc{};
