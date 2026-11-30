@@ -22,6 +22,7 @@
 #include "editor/database_form.h"
 #include "editor/database_catalog.h"
 #include "editor/tileset_layout.h"
+#include "editor/script_layout.h"
 #include "editor/database_layout.h"
 #include "editor/encounter_check.h"
 #include "editor/encounter_form.h"
@@ -1628,6 +1629,55 @@ void tileset_layout_tests() {
     check("außerhalb wird abgelehnt", !tileset_control_fits(TILESET_CLIENT_WIDTH + 1, 10));
     check("unterhalb wird abgelehnt", !tileset_control_fits(10, TILESET_CLIENT_HEIGHT + 1));
     check("negative Kanten abgelehnt", !tileset_control_fits(-1, 10) && !tileset_control_fits(10, -1));
+}
+
+void script_layout_tests() {
+    using namespace rune::editor;
+    std::printf("== Editor: F11 Script-Layout (Reflow statt Scrollen) ==\n");
+    // Alle Rechtecke müssen in die Clientfläche passen — bei Mindestgröße und
+    // bei 100/125/150/200 % DPI. Das ist die Zusage "nichts abgeschnitten".
+    const auto all_fit = [](const ScriptLayout& L, int w, int h) {
+        const ScriptRect every[] = {
+            L.list_label, L.list, L.neu, L.del, L.close,
+            L.name_label, L.name, L.autoload, L.code_label, L.gutter, L.code,
+            L.find_label, L.find, L.find_next,
+            L.replace_label, L.replace, L.replace_one, L.replace_all,
+            L.status, L.cursor, L.apply, L.check, L.save, L.reload
+        };
+        for (const ScriptRect& r : every) if (!script_rect_fits(r, w, h)) return false;
+        return true;
+    };
+    bool min_ok = true, design_ok = true;
+    for (unsigned dpi : { 96u, 120u, 144u, 192u }) {
+        // Mindestgröße laut WM_GETMINMAXINFO, abzüglich Rahmen/Titelleiste.
+        const int mw = main_layout_scale(SCRIPT_MIN_WIDTH - 16, dpi);
+        const int mh = main_layout_scale(SCRIPT_MIN_HEIGHT - 39, dpi);
+        if (!all_fit(script_layout_compute(mw, mh, dpi, main_layout_scale(40, dpi)), mw, mh)) min_ok = false;
+        // Entwurfsgröße 1080x700, ebenfalls abzüglich Rahmen/Titelleiste.
+        const int dw = main_layout_scale(1080 - 16, dpi);
+        const int dh = main_layout_scale(700 - 39, dpi);
+        if (!all_fit(script_layout_compute(dw, dh, dpi, main_layout_scale(40, dpi)), dw, dh)) design_ok = false;
+    }
+    check("Mindestgröße: nichts abgeschnitten (100..200 %)", min_ok);
+    check("Entwurfsgröße: nichts abgeschnitten (100..200 %)", design_ok);
+
+    const ScriptLayout L = script_layout_compute(1064, 661, 96, 40);
+    check("Codefenster wächst mit dem Fenster", L.code.h > 300);
+    check("Zeilennummern links vom Code", L.gutter.right() == L.code.x);
+    check("Code und Zeilennummern gleich hoch", L.gutter.h == L.code.h);
+    // Die Zeilennummernspalte darf den Code nicht auffressen.
+    const ScriptLayout wide = script_layout_compute(1064, 661, 96, 100000);
+    check("Zeilennummern auf Drittel begrenzt", wide.gutter_used <= 1064 / 3);
+    check("Code bleibt neben breiter Nummernspalte nutzbar", wide.code.w > 200);
+    // Untere Knöpfe teilen die Breite und überlappen nicht.
+    check("Knöpfe überlappen nicht", L.apply.right() <= L.check.x && L.check.right() <= L.save.x &&
+          L.save.right() <= L.reload.x);
+    check("Suchen liegt über Ersetzen", L.find.bottom() <= L.replace.y);
+    check("Ersetzen liegt über der Statuszeile", L.replace.bottom() <= L.status.y);
+    // Auch eine winzige Fläche liefert gültige (nicht negative) Größen.
+    const ScriptLayout tiny = script_layout_compute(1, 1, 96, 40);
+    check("winzige Fläche: keine Größe unter 1", tiny.code.w >= 1 && tiny.code.h >= 1 &&
+          tiny.list.w >= 1 && tiny.apply.w >= 1);
 }
 
 void database_layout_tests() {
@@ -4777,6 +4827,7 @@ int main(int argc, char** argv) {
     database_duplicate_tests();
     database_numbered_tests();
     tileset_layout_tests();
+    script_layout_tests();
     database_layout_tests();
     map_document_tests(wurzel);
     object_props_tests(wurzel);

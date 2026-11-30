@@ -636,51 +636,40 @@ LRESULT CALLBACK sc_code_subclass(HWND h, UINT msg, WPARAM wp, LPARAM lp, UINT_P
 void sc_layout() {
     if (!g_sc.win || !g_sc.ready) return;
     RECT rc{}; GetClientRect(g_sc.win, &rc);
-    const auto s = [](int n) { return main_layout_scale(n, g_sc.dpi); };
-    const int width = std::max(1, static_cast<int>(rc.right));
-    const int height = std::max(1, static_cast<int>(rc.bottom));
-    const int margin = s(12), gap = s(12);
-    const int left = std::clamp(width / 4, s(150), s(260));
-    const int right_x = margin + left + gap;
-    const int right_w = std::max(s(80), width - right_x - margin);
-    const auto move = [](HWND h, int x, int y, int w, int hgt) {
-        if (h) MoveWindow(h, x, y, std::max(1, w), std::max(1, hgt), TRUE);
-    };
-    move(GetDlgItem(g_sc.win, IDSC_LIST_LABEL), margin, s(10), left, s(21));
-    move(g_sc.list, margin, s(34), left, std::max(s(30), height - s(150)));
-    const int left_y = height - s(108);
-    const int half = (left - s(8)) / 2;
-    move(GetDlgItem(g_sc.win, IDSC_NEW), margin, left_y, half, s(30));
-    move(GetDlgItem(g_sc.win, IDSC_DEL), margin + half + s(8), left_y, half, s(30));
-    move(GetDlgItem(g_sc.win, IDSC_CLOSE), margin, height - s(69), left, s(30));
-    move(GetDlgItem(g_sc.win, IDSC_NAME_LABEL), right_x, s(12), s(56), s(21));
-    move(g_sc.name, right_x + s(58), s(8), std::max(s(80), right_w - s(58)), s(27));
-    move(g_sc.autoload, right_x, s(43), right_w, s(25));
-    move(GetDlgItem(g_sc.win, IDSC_CODE_LABEL), right_x, s(75), right_w, s(21));
-    const int code_y = s(99), code_h = std::max(s(25), height - code_y - s(162));
+    // B5: die gesamte Rechteck-Rechnung steht portabel in script_layout.h und
+    // ist kopflos geprüft (keine abgeschnittenen Controls bei 100..200 % DPI).
+    // F11 fliesst um statt zu scrollen — für einen Code-Editor besser.
     g_sc.last_gutter_width = sc_gutter_width();
-    const int gutter = std::min(g_sc.last_gutter_width, std::max(1, right_w / 3));
-    move(g_sc.gutter, right_x, code_y, gutter, code_h);
-    move(g_sc.code, right_x + gutter, code_y, right_w - gutter, code_h);
+    const ScriptLayout L = script_layout_compute(
+        static_cast<int>(rc.right), static_cast<int>(rc.bottom), g_sc.dpi, g_sc.last_gutter_width);
+    const auto move = [](HWND h, const ScriptRect& r) {
+        if (h) MoveWindow(h, r.x, r.y, r.w, r.h, TRUE);
+    };
+    move(GetDlgItem(g_sc.win, IDSC_LIST_LABEL), L.list_label);
+    move(g_sc.list, L.list);
+    move(GetDlgItem(g_sc.win, IDSC_NEW), L.neu);
+    move(GetDlgItem(g_sc.win, IDSC_DEL), L.del);
+    move(GetDlgItem(g_sc.win, IDSC_CLOSE), L.close);
+    move(GetDlgItem(g_sc.win, IDSC_NAME_LABEL), L.name_label);
+    move(g_sc.name, L.name);
+    move(g_sc.autoload, L.autoload);
+    move(GetDlgItem(g_sc.win, IDSC_CODE_LABEL), L.code_label);
+    move(g_sc.gutter, L.gutter);
+    move(g_sc.code, L.code);
     // Etappe 36: XP-artige Suche/Ersetzen direkt unter dem Codefenster.
-    const int find_y = height - s(160), replace_y = height - s(130);
-    move(GetDlgItem(g_sc.win, IDSC_FIND_LABEL), right_x, find_y + s(3), s(50), s(21));
-    move(GetDlgItem(g_sc.win, IDSC_FIND), right_x + s(52), find_y,
-         std::max(s(50), right_w - s(190)), s(25));
-    move(GetDlgItem(g_sc.win, IDSC_FIND_NEXT), right_x + right_w - s(130), find_y, s(130), s(25));
-    move(GetDlgItem(g_sc.win, IDSC_REPLACE_LABEL), right_x, replace_y + s(3), s(70), s(21));
-    move(GetDlgItem(g_sc.win, IDSC_REPLACE), right_x + s(72), replace_y,
-         std::max(s(50), right_w - s(270)), s(25));
-    move(GetDlgItem(g_sc.win, IDSC_REPLACE_ONE), right_x + right_w - s(190), replace_y, s(90), s(25));
-    move(GetDlgItem(g_sc.win, IDSC_REPLACE_ALL), right_x + right_w - s(94), replace_y, s(86), s(25));
-    const int status_y = height - s(94);
-    move(g_sc.status, right_x, status_y, std::max(s(50), right_w - s(165)), s(21));
-    move(g_sc.cursor, right_x + std::max(0, right_w - s(160)), status_y, std::min(right_w, s(160)), s(21));
-    const int button_y = height - s(65), bw = std::max(1, (right_w - s(18)) / 4);
-    move(GetDlgItem(g_sc.win, IDSC_APPLY), right_x, button_y, bw, s(32));
-    move(GetDlgItem(g_sc.win, IDSC_CHECK), right_x + bw + s(6), button_y, bw, s(32));
-    move(GetDlgItem(g_sc.win, IDSC_SAVE), right_x + 2 * (bw + s(6)), button_y, bw, s(32));
-    move(GetDlgItem(g_sc.win, IDSC_RELOAD), right_x + 3 * (bw + s(6)), button_y, bw, s(32));
+    move(GetDlgItem(g_sc.win, IDSC_FIND_LABEL), L.find_label);
+    move(GetDlgItem(g_sc.win, IDSC_FIND), L.find);
+    move(GetDlgItem(g_sc.win, IDSC_FIND_NEXT), L.find_next);
+    move(GetDlgItem(g_sc.win, IDSC_REPLACE_LABEL), L.replace_label);
+    move(GetDlgItem(g_sc.win, IDSC_REPLACE), L.replace);
+    move(GetDlgItem(g_sc.win, IDSC_REPLACE_ONE), L.replace_one);
+    move(GetDlgItem(g_sc.win, IDSC_REPLACE_ALL), L.replace_all);
+    move(g_sc.status, L.status);
+    move(g_sc.cursor, L.cursor);
+    move(GetDlgItem(g_sc.win, IDSC_APPLY), L.apply);
+    move(GetDlgItem(g_sc.win, IDSC_CHECK), L.check);
+    move(GetDlgItem(g_sc.win, IDSC_SAVE), L.save);
+    move(GetDlgItem(g_sc.win, IDSC_RELOAD), L.reload);
     InvalidateRect(g_sc.gutter, nullptr, FALSE);
 }
 

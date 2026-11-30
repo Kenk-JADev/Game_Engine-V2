@@ -627,7 +627,12 @@ die gewählte Form steht in `editor_settings.json`. Tests: `tools/json_test.cpp`
     674 px schnitt die rechte Spalte ab (die Flächenliste endet bei x=700) — jetzt
     trägt der Dialog seine Inhaltsfläche 712×450 (`tileset_layout.h`, kopflos
     geprüft) und scrollt/resized samt DPI-Wechsel und Tabulator-Navigation.
-    ⚠️ F2/F11 stehen noch aus.
+    ✅ **F11 (Script-Editor)** ist resizable und DPI-sicher, **fließt aber um statt
+    zu scrollen** (für einen Code-Editor besser: die Codefläche wächst mit). Die
+    gesamte Rechteck-Rechnung steht jetzt portabel in `script_layout.h` und ist
+    kopflos geprüft: bei Mindestgröße und bei 100/125/150/200 % DPI schneidet kein
+    Control ab, Zeilennummern bleiben auf ein Drittel begrenzt, die unteren Knöpfe
+    überlappen nicht. ⚠️ F2 steht noch aus.
   - ✅ **Registerkarten Schalter/Variablen**: zwei zusätzliche Register HINTER den
     13 XP-Bereichen (XP-Reihenfolge und -Katalog bleiben unverändert) listen alle
     999 Nummern zum Umbenennen. Der Name ist die Adresse der Engine, darum wird
@@ -719,7 +724,8 @@ genau die Knöpfe, die man erreichen will. Tests: `tools/json_test.cpp`
 
 - **DPI & Skalierung:** alle Dialoge nach `main_layout_scale`/`ui_px`, keine
   abgeschnittenen Controls bei 100/125/150/200 %; gemeinsame Dialograhmen
-  (Mindestgröße, Scrollen, Fokus-Nachführung) — ✅ F6, F9 und F7, ⚠️ F2/F11 offen.
+  (Mindestgröße, Scrollen, Fokus-Nachführung) — ✅ F6, F9, F7 und F11
+  (F11 per Reflow statt Scrollleisten, portabel geprüft), ⚠️ F2 offen.
 - **Undo/Redo durchgängig:** über Splats/Höhe/NPCs/Events/Befehle/Datenbank
   (heute Karte 50 Schritte); sichtbarer Verlauf, Strg+Z/Y überall.
 - **Benutzereinstellungen:** ✅ Layout, zuletzt geöffnetes Projekt (Verlauf mit

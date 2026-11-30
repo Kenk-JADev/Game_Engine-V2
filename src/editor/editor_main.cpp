@@ -67,6 +67,7 @@
 #include "editor/event_command_list_editor.h" // B4: grafische Listen-Editoren (Zeilenmodell)
 #include "editor/event_view_win.h"
 #include "editor/tileset_layout.h"   // B5: Inhaltsfläche des Tileset-Dialogs (F7)
+#include "editor/script_layout.h"    // B5: Reflow-Layout des Script-Editors (F11)
 #include "editor/event_rules.h"
 #include "editor/listbox_win.h"
 #include "editor/map_tree.h"
