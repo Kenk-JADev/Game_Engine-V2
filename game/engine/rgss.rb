@@ -46,6 +46,7 @@
 
 require 'json'
 require 'passage'   # Etappe 19k.3: Block-Zonen + Hindernisse (eine Quelle)
+require 'rgss_data' # A1/S3: RPG::*-Datenmodell + Table/Color + JSON->XP-Adapter
 
 module RGSS
   VERSION = 'RGSS1-kompatibel (Rune3D 0.8)'.freeze
@@ -688,32 +689,43 @@ module RGSS
 
   # ------------------------------------------------------------- $data_*
 
-  # Datenbank als RGSS-Globale (Etappe 19h). XP nutzt Integer-Indizes in
-  # Arrays; Rune3D hat String-IDs - deshalb Hashes mit 'id'/'name'-Schlüsseln.
+  # Datenbank als RGSS-Globale (ROADMAP A1 / Stufe S3). XP nutzt Integer-
+  # Indizes in Arrays ($data_actors[1]) und Objekte mit Methoden (actor.name).
+  # Der Adapter RPG.from_database übersetzt die Rune3D-Datenbank (JSON,
+  # String-IDs) verlustfrei in dieses Modell; Index 0 bleibt wie in XP nil.
+  # Die Quelldaten (Database.database/system) bleiben dabei unangetastet.
   def self.load_data_globals
     # ::Database - sonst sucht Ruby die Konstante im RGSS-Modul (NameError).
-    db = ::Database.database
-    $data_actors = liste_als_hash(db['actors'])
-    $data_items  = liste_als_hash(db['items'])
-    $data_skills = liste_als_hash(db['skills'])   # 20a: Fertigkeiten
-    $data_states = liste_als_hash(db['states'])   # 20a: Zustände
-    # 20c: Gemeinsame Events - per Name (der Befehl 117 nennt keinen Index).
-    $data_common_events = ::Database.common_events.each_with_object({}) do |h, ziel|
-      ziel[h['name'].to_s] = h unless h['name'].to_s.empty?
-    end
-    $data_weapons = {}   # Datenbank kennt noch keine Waffen (Backlog)
-    $data_armors = {}    # ... und keine Rüstungen (Backlog)
-    $data_system = ::Database.system
+    ergebnis = ::RPG.from_database(::Database.database, ::Database.system)
+    daten = ergebnis[:data]
+    @data_index = ergebnis[:index]
+    $data_actors        = daten[:actors]
+    $data_classes       = daten[:classes]
+    $data_items         = daten[:items]
+    $data_skills        = daten[:skills]
+    $data_states        = daten[:states]
+    $data_weapons       = daten[:weapons]
+    $data_armors        = daten[:armors]
+    $data_enemies       = daten[:enemies]
+    $data_troops        = daten[:troops]
+    $data_animations    = daten[:animations]
+    $data_tilesets      = daten[:tilesets]
+    $data_common_events = daten[:common_events]
+    $data_system        = daten[:system]
   end
 
-  def self.liste_als_hash(liste)
-    (liste || []).each_with_object({}) do |h, ziel|
-      next unless h.is_a?(Hash)
-      id = h['id'].to_s
-      ziel[id] = h unless id.empty?
-    end
+  # ID<->Index-Brücke: Rune3D nennt Daten beim Namen/bei der String-ID, XP
+  # beim Integer-Index. data_id(:skills, 'kraftschlag') #=> 1. nil, wenn es
+  # den Eintrag nicht gibt. Die Tabelle wird bei load_data_globals gebaut.
+  def self.data_index
+    @data_index ||= {}
   end
-  private_class_method :liste_als_hash
+
+  def self.data_id(sammlung, schluessel)
+    return schluessel if schluessel.is_a?(Integer)
+
+    data_index[sammlung.to_sym]&.[](schluessel.to_s)
+  end
 
   # Alle $game_*-Globalen bei Game.setup (Start/F5) neu besetzen. Die
   # Wrapper delegieren live; enter_map braucht kein erneutes setup.

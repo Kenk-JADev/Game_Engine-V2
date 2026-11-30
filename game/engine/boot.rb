@@ -54,6 +54,7 @@ require 'temp_actions'   # Etappe 20d: $game_temp-Aufträge (LOGIK E.3)
 require 'event_runtime'  # Etappe 48: die 30 neuen XP-Befehle (Registry-Brücke)
 require 'interpreter'
 require 'scripts'
+require 'rgss_data'  # A1/S3: RPG::*-Datenmodell + Table/Color + JSON->XP-Adapter
 require 'rgss'       # Etappe 19e: RPG-Maker-XP-Schicht ($game_*, Graphics, ...)
 require 'graphics'   # Etappe 19h: Sprite/Window/Viewport/$scene (RGSS-Vertiefung)
 require 'pick'

@@ -131,15 +131,21 @@ check('$game_temp: XP-Standardwerte (000 - Game_Temp.rb)') do
     $game_temp.num_input_digits_max.zero? && $game_temp.in_battle == false &&
     $game_temp.gameover == false && $game_temp.to_title == false
 end
-check('$data_actors aus database.json (Hash mit String-IDs)') do
-  $data_actors.key?('arik') && $data_actors['arik']['name'] == 'Arik' &&
-    $data_actors.size == 2
+check('$data_actors: XP-Array (RPG::Actor, Index 0 = nil)') do
+  $data_actors.is_a?(Array) && $data_actors[0].nil? &&
+    $data_actors[1].is_a?(RPG::Actor) && $data_actors[1].name == 'Arik' &&
+    $data_actors.size == 3
 end
-check('$data_items aus database.json') { $data_items.key?('heiltrank') }
-check('$data_weapons/$data_armors leer (Datenbank kennt sie noch nicht)') do
-  $data_weapons == {} && $data_armors == {}
+check('$data_items: XP-Array (RPG::Item)') do
+  $data_items[1].is_a?(RPG::Item) && $data_items[1].name == 'Heiltrank'
 end
-check('$data_system = system.json') { $data_system.is_a?(Hash) && !$data_system.empty? }
+check('$data_weapons/$data_armors aus der Datenbank (XP-Array)') do
+  $data_weapons[1].is_a?(RPG::Weapon) && $data_weapons[1].name == 'Rune Blade' &&
+    $data_armors[1].is_a?(RPG::Armor) && $data_armors[1].name == 'Warded Cloak'
+end
+check('$data_system: RPG::System mit Startparty') do
+  $data_system.is_a?(RPG::System) && $data_system.party_members == [1, 2]
+end
 check('$scene startet leer') { $scene.nil? }
 
 puts '== $game_player.passable? (Etappe 19h: echt) =='

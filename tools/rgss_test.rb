@@ -349,11 +349,14 @@ check('$game_player: direction/steps wie XP') do
   $game_player.increase_steps
   d == 6 && $game_player.steps == s0 + 1
 end
-check('$data_actors: Hash mit String-IDs aus database.json') do
-  $data_actors.key?('arik') && $data_actors.size == 2
+check('$data_actors: XP-Array mit Integer-Index (Index 0 = nil)') do
+  $data_actors.is_a?(Array) && $data_actors[0].nil? &&
+    $data_actors[1].is_a?(RPG::Actor) && $data_actors[1].name == 'Arik' &&
+    $data_actors.size == 3
 end
-check('$data_items/$data_system besetzt') do
-  $data_items.key?('heiltrank') && $data_system.is_a?(Hash)
+check('$data_items/$data_system im XP-Modell') do
+  $data_items[1].is_a?(RPG::Item) && $data_items[1].name == 'Heiltrank' &&
+    $data_system.is_a?(RPG::System) && $data_system.party_members == [1, 2]
 end
 check('passable?: flach in der Karte -> true') { $game_player.passable?(5.0, 5.0) }
 check('passable?: Richtung 6 über die Kartengrenze -> false') do

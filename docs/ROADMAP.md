@@ -78,19 +78,44 @@ Die Abschnitte A1–A9 beschreiben, **was die Defaultscripts vom C++-Backend und
 von den Daten brauchen**, um bis auf diese 3D-Umschreibungen unverändert zu
 laufen. Bewusste 3D-Abweichungen stehen in A10.
 
-## A1. Datenmodell `$data_*` und `RPG::*` — Priorität: Hoch
+## A1. Datenmodell `$data_*` und `RPG::*` — Priorität: Hoch — ✅ umgesetzt
 
-| Bereich | Stand heute | Lücke | Ausbau |
-|---|---|---|---|
-| `$data_actors/items/skills/states` | ✅ Hash über String-IDs | XP nutzt Integer-Indizes in Arrays | Index-Adapter: `$data_actors[1]` liefert wie XP den ersten Eintrag (ID↔Index-Brücke), damit Originalskripte nicht brechen |
-| `$data_weapons/$data_armors` | ⚠️ in `rgss.rb` noch `{}` (leer), obwohl die Datenbank Waffen/Rüstungen hat | Skripte sehen keine Waffen/Rüstungen | `load_data_globals` füllt beide aus `Database.database` (wie actors/items) |
-| `$data_classes/$data_enemies/$data_troops` | ❌ nicht als RGSS-Globale | Klassen-/Gegner-/Truppen-Skripte laufen ins Leere | Globale ergänzen (Daten sind in der Datenbank vorhanden) |
-| `$data_animations/$data_tilesets` | ❌ | Animations-/Tileset-Skripte ohne Daten | Globale ergänzen, sobald Animationen/Tilesets Spielwirkung haben (A6, B7) |
-| `RPG::Actor/Weapon/Armor/Class/Skill/...` | ❌ nur rohe Hashes | XP-Skripte erwarten Objekte mit Methoden (`actor.name`, `weapon.atk`, `skill.mp_cost`) | `RPG::*`-Datenklassen als Adapter über JSON (Stufe S3): Laden/Speichern verlustfrei, Felder als Methoden, String-IDs↔Index |
-| `$data_system` | ✅ Einzeldatensatz | Startparty/Titel-/Kampfmusik/SE werden nicht überall ausgewertet | Systemwerte an Szenen/Audio anbinden (Startparty, Titel-BGM, Kampf-BGM/ME) |
+**Stand:** Das kanonische RGSS1-Datenmodell ist vorhanden
+(`game/engine/rgss_data.rb`): `RPG::Actor/Class/Item/Skill/Weapon/Armor/Enemy/
+Troop/State/Animation/Tileset/CommonEvent/Event/System` mit allen XP-Standard-
+werten und Unterobjekten (`Class::Learning`, `Troop::Member/Page`,
+`Enemy::Action`, `System::Words`, `Event::Page`, `MoveRoute/MoveCommand`,
+`AudioFile`). Dazu die Werttypen `Table` (Parameter-/Element-/State-Ranks) und
+`Color`.
 
-**Dateien:** `game/engine/rgss.rb` (`load_data_globals`), `game/engine/rpg/`
-(typisierte Schicht als Zielmodell), `game/data/database.json`.
+`load_data_globals` (`rgss.rb`) baut daraus **XP-Arrays mit Integer-Index**
+(Index 0 = `nil`): `$data_actors[1]` ist ein `RPG::Actor`, `$data_system` ein
+`RPG::System`. Der Adapter `RPG.from_database` übersetzt die Rune3D-Datenbank
+(JSON, String-IDs) **verlustfrei** in XP-Felder und löst Querverweise
+(Skill-/State-/Gegner-/Klassen-Namen) über eine Name↔Index-Brücke
+(`RGSS.data_id`). Fehlende Heldenklassen werden nur in der XP-Sicht ergänzt.
+
+| Bereich | Stand |
+|---|---|
+| `$data_actors/classes/items/skills/states/weapons/armors/enemies/troops` | ✅ XP-Array, `RPG::*`-Objekte |
+| `$data_animations/$data_tilesets/$data_common_events` | ✅ XP-Array (Daten in `database.json`) |
+| `$data_system` | ✅ `RPG::System` (Startparty, Words, SE, Schalter/Variablen) |
+| `RPG::*`-Datenklassen + `Table`/`Color` | ✅ kanonische XP-Standardwerte |
+| Name↔Index-Brücke | ✅ `RGSS.data_id(:skills, 'kraftschlag') #=> 1` |
+
+**Nachweis:** `tools/rgss_data_test.rb` (38 Prüfungen) baut u. a. mit den
+**echten Defaultscripts** `Game_Battler`/`Game_Actor` einen Helden aus `$data_*`
+auf (maxhp, gelernte Fertigkeiten). `rgss_test`/`graphics_test` sind auf das
+XP-Array-Modell umgestellt.
+
+**Bewusst offen (Folgestufen):** exakte Level-/EXP-Kurven und Kampf-Feinheiten
+(A5/A6), Befehlslisten der Common Events als `RPG::EventCommand` (A8),
+Spielwirkung von Animationen/Tilesets (A6/B7), Anbindung der System-SE/BGM an
+die Szenen (A3/A8).
+
+**Dateien:** `game/engine/rgss_data.rb` (neu), `game/engine/rgss.rb`
+(`load_data_globals`), `game/engine/boot.rb`, `game/data/database.json`
+(+ `system`/`animations`/`tilesets`, synchron in `projekte/dorf`).
 
 ## A2. Spielobjekte `$game_*` — Priorität: Mittel
 
@@ -414,10 +439,11 @@ Bedienung wird XP-ähnlicher, nicht 2D nachgebaut.
 # Prioritäten-Vorschlag (Reihenfolge)
 
 **Zuerst (Hoch, großer Hebel) — Zielarchitektur A0 verwirklichen:**
-1. A1 `$data_*` vervollständigen + `RPG::*`-Adapter (S3) — Fundament für die
-   Defaultscripts.
+1. ✅ A1 `$data_*` vervollständigen + `RPG::*`-Adapter (S3) — Fundament für die
+   Defaultscripts (umgesetzt: `rgss_data.rb`, XP-Arrays, Name↔Index-Brücke).
 2. A3 RGSS-Grafik als echte C++-Bindung (Bitmap/Sprite/Window, S4/S7) +
-   Color/Tone/Rect/Font — damit die Default-`Window_*`/`Sprite_*` laufen.
+   Tone/Rect/Font (`Color`/`Table` stehen schon aus A1) — damit die
+   Default-`Window_*`/`Sprite_*` laufen.
 3. A8 Boot-Umstellung: Defaultscripts als echtes Spielsystem (B-1…B-5),
    beginnend mit `Game_*` (005–022) und `Interpreter 1–7`; Engine-Module
    werden zur 3D-Anbindung. **Das ist der zentrale Wechsel weg vom
