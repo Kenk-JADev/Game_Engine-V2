@@ -613,8 +613,11 @@ die gewählte Form steht in `editor_settings.json`. Tests: `tools/json_test.cpp`
     (`event_view_win.h`); ⚠️ F2/F7/F11 stehen noch aus.
   - **Registerkarte Schalter/Variablen**: zentrale Liste aller 999 Nummern zum
     Umbenennen (`NumberedRegistry` ist vorhanden).
-  - **Auswahlfelder als Dropdowns** (statt Textfeld mit Werteliste) für
-    Art/Ziel/Platz/Klasse, mit gültigen Werten aus der Datenbank.
+  - ✅ **Auswahlfelder als Dropdowns** (statt Textfeld mit Werteliste) für
+    Art/Ziel/Platz/Klasse: Choice-Felder nutzen ein editierbares ComboBox
+    (CBS_DROPDOWN) mit den gültigen Werten aus dem Katalog; der Textfluss
+    (Lesen/Schreiben/Prüfen) bleibt unverändert, unbekannte Altwerte bleiben
+    erhalten. Werteliste steckt im Dropdown, nicht mehr in der Beschriftung.
   - ✅ **„Change Maximum"** für Listengrößen (XP-Verhalten): Knopf „Anzahl…"
     setzt die Liste auf eine feste Zahl (0–9999); Wachsen legt Vorgaben-Einträge
     mit freien IDs an, Schrumpfen entfernt die letzten nach Rückfrage. Portabel

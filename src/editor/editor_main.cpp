@@ -11890,7 +11890,9 @@ struct DatabaseDlgState {
     HWND tabs = nullptr;
     HWND list = nullptr;
     HWND ed_gold = nullptr;
-    HWND ed[DB_MAX_ROWS] = {};    // Formularfelder
+    HWND ed[DB_MAX_ROWS] = {};    // Formularfelder (Text/Zahl/IDs)
+    HWND cb[DB_MAX_ROWS] = {};    // B5: Dropdown für Auswahlfelder (Choice)
+    bool field_choice[DB_MAX_ROWS] = {};   // Zeile ist ein Auswahlfeld -> cb statt ed
     HWND lbl[DB_MAX_ROWS] = {};   // zugehörige Labels
     HWND big = nullptr;           // JSON-Mehrzeiler
     HWND lbl_big = nullptr;
@@ -12022,6 +12024,25 @@ void db_show(HWND control, bool visible) {
     if (control) ShowWindow(control, visible ? SW_SHOW : SW_HIDE);
 }
 
+// B5: Auswahlfelder (Choice) nutzen ein editierbares Dropdown (CBS_DROPDOWN).
+// Der Edit-Teil bleibt wie ein Edit-Feld lesbar/schreibbar, deshalb läuft der
+// gesamte Textfluss (db_text/ev_set_text/field_editable) unverändert weiter.
+HWND db_field_ctl(int i) {
+    return g_db.field_choice[i] && g_db.cb[i] ? g_db.cb[i] : g_db.ed[i];
+}
+
+// Dropdown-Liste mit den erlaubten Werten füllen. Der aktuelle Text steht im
+// Edit-Teil (auch ein unbekannter Altwert bleibt so erhalten); die Liste bietet
+// nur gültige Werte zur Auswahl.
+void db_combo_fill(HWND cb, const std::vector<std::string>& choices) {
+    if (!cb) return;
+    SendMessageW(cb, CB_RESETCONTENT, 0, 0);
+    for (const std::string& c : choices) {
+        const std::wstring w = utf8_to_wide(c);
+        SendMessageW(cb, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(w.c_str()));
+    }
+}
+
 // Formular je Register beschriften und platzieren. Das JSON-Feld bekommt
 // die große Fläche unter den Spalten, alle anderen Felder zwei Spalten.
 void db_form_layout() {
@@ -12037,20 +12058,29 @@ void db_form_layout() {
         if (!used) {
             db_show(g_db.lbl[i], false);
             db_show(g_db.ed[i], false);
+            db_show(g_db.cb[i], false);
             EnableWindow(g_db.ed[i], FALSE);
+            EnableWindow(g_db.cb[i], FALSE);
+            g_db.field_choice[i] = false;
             continue;
         }
         const DatabaseFieldSpec& spec = specs[static_cast<size_t>(i)];
+        const bool choice = spec.kind == DatabaseFieldKind::Choice && !spec.choices.empty();
+        g_db.field_choice[i] = choice;
         const DatabaseRect& label_rect = layout.label[slot];
         const DatabaseRect& field_rect = layout.field[slot];
         db_place(g_db.lbl[i], label_rect);
+        // B5: Auswahlfelder als Dropdown. Die aufgeklappte Liste braucht mehr
+        // Höhe; der Edit-Teil bleibt oben an der Feldposition.
+        const DatabaseRect combo_rect{ field_rect.x, field_rect.y, field_rect.w, field_rect.h + 132 };
         db_place(g_db.ed[i], field_rect);
+        db_place(g_db.cb[i], combo_rect);
         db_show(g_db.lbl[i], true);
-        db_show(g_db.ed[i], true);
-        std::wstring label = utf8_to_wide(spec.label ? spec.label : spec.key);
-        if (spec.kind == DatabaseFieldKind::Choice && !spec.choices.empty())
-            label += L" (" + utf8_to_wide(database_choice_list(spec)) + L")";
-        SetWindowTextW(g_db.lbl[i], label.c_str());
+        db_show(g_db.ed[i], !choice);
+        db_show(g_db.cb[i], choice);
+        if (choice) db_combo_fill(g_db.cb[i], spec.choices);
+        // Die Werteliste steckt jetzt im Dropdown, nicht mehr in der Beschriftung.
+        SetWindowTextW(g_db.lbl[i], utf8_to_wide(spec.label ? spec.label : spec.key).c_str());
         ++slot;
     }
 
@@ -12156,10 +12186,11 @@ void db_refresh_fields() {
             EnableWindow(g_db.big, g_db.field_editable[i] ? TRUE : FALSE);
             continue;
         }
-        ev_set_text(g_db.ed[i], text);
-        g_db.field_editable[i] = valid && used && database_single_line(text) && db_text(g_db.ed[i]) == text;
+        HWND field = db_field_ctl(i);   // B5: Dropdown für Choice, sonst Edit
+        ev_set_text(field, text);
+        g_db.field_editable[i] = valid && used && database_single_line(text) && db_text(field) == text;
         if (valid && used && !g_db.field_editable[i]) protected_field = true;
-        EnableWindow(g_db.ed[i], g_db.field_editable[i] ? TRUE : FALSE);
+        EnableWindow(field, g_db.field_editable[i] ? TRUE : FALSE);
     }
     EnableWindow(GetDlgItem(g_db.win, IDDB_DEL),
                  !db_is_object_area() && entry ? TRUE : FALSE);
@@ -12194,7 +12225,7 @@ DatabaseForm db_current_form() {
     if (g_db.gold_editable) current.gold = db_text(g_db.ed_gold);
     for (size_t i = 0; i < current.fields.size(); ++i) {
         if (!g_db.field_editable[i]) continue;
-        current.fields[i] = static_cast<int>(i) == g_db.big_row ? db_big_text() : db_text(g_db.ed[i]);
+        current.fields[i] = static_cast<int>(i) == g_db.big_row ? db_big_text() : db_text(db_field_ctl(static_cast<int>(i)));
     }
     return current;
 }
@@ -12222,7 +12253,7 @@ bool db_apply(bool include_entry = true) {
         else {
             for (size_t i = 0; i < specs.size(); ++i) {
                 if (edit.field != specs[i].key) continue;
-                SetFocus(static_cast<int>(i) == g_db.big_row ? g_db.big : g_db.ed[i]);
+                SetFocus(static_cast<int>(i) == g_db.big_row ? g_db.big : db_field_ctl(static_cast<int>(i)));
                 break;
             }
         }
@@ -12440,9 +12471,10 @@ LRESULT CALLBACK database_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
                 db_refresh();
                 return 0;
             }
-            if (code == EN_CHANGE && (id == IDDB_GOLD || id == IDDB_BIG ||
-                                      (id >= IDDB_F1 && id < IDDB_F1 + DB_MAX_ROWS))) {
-                db_status("Eingabe geändert - noch nicht gespeichert");
+            if ((code == EN_CHANGE || code == CBN_SELCHANGE || code == CBN_EDITCHANGE) &&
+                (id == IDDB_GOLD || id == IDDB_BIG ||
+                 (id >= IDDB_F1 && id < IDDB_F1 + DB_MAX_ROWS))) {
+                if (!g_db.syncing) db_status("Eingabe geändert - noch nicht gespeichert");
                 return 0;
             }
             if (code != BN_CLICKED) return 0;
@@ -12479,6 +12511,8 @@ LRESULT CALLBACK database_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
                 g_db.lbl_hint = nullptr;
                 for (int i = 0; i < DB_MAX_ROWS; ++i) {
                     g_db.ed[i] = nullptr;
+                    g_db.cb[i] = nullptr;
+                    g_db.field_choice[i] = false;
                     g_db.lbl[i] = nullptr;
                 }
                 g_db.lbl_status = nullptr;
@@ -12600,6 +12634,11 @@ void open_database_dialog() {
         g_db.lbl[i] = db_control(L"Static", L"", 0, l.x, l.y, l.w, l.h, IDDB_L1 + i);
         g_db.ed[i] = db_control(L"Edit", nullptr, WS_BORDER | ES_LEFT | ES_AUTOHSCROLL,
                                 f.x, f.y, f.w, f.h, IDDB_F1 + i);
+        // B5: Dropdown für Auswahlfelder (gleiche ID wie das Edit-Feld; nur eines
+        // ist je Register sichtbar). Editierbarer Typ erhält den Textfluss.
+        g_db.cb[i] = db_control(L"ComboBox", nullptr,
+                                CBS_DROPDOWN | WS_VSCROLL | WS_BORDER | WS_TABSTOP,
+                                f.x, f.y, f.w, f.h + 132, IDDB_F1 + i);
     }
 
     // Großes JSON-Feld für verschachtelte Daten (Befehle gemeinsamer Events).

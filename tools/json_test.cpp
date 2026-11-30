@@ -1527,6 +1527,16 @@ void database_resize_tests() {
     p = database_resize_list(actors, not_arr, 5);
     check("Nicht-Liste bleibt unberührt", !p.ok && not_arr.is_obj());
     check("Obergrenze ist 9999", DB_LIST_MAX == 9999);
+    // B5: Auswahlfelder (Choice) werden als Dropdown gezeigt — jedes braucht Werte.
+    bool choice_ready = true;
+    int choice_fields = 0;
+    for (int a = 0; a < DATABASE_AREA_COUNT; ++a)
+        for (const DatabaseFieldSpec& f : database_area_fields(a))
+            if (f.kind == DatabaseFieldKind::Choice) {
+                ++choice_fields;
+                if (f.choices.empty()) choice_ready = false;
+            }
+    check("Auswahlfelder bieten Dropdown-Werte", choice_ready && choice_fields >= 6);
 }
 
 void database_layout_tests() {
