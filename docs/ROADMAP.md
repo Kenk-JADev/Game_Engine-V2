@@ -580,8 +580,10 @@ die gewählte Form steht in `editor_settings.json`. Tests: `tools/json_test.cpp`
     Zielposition, Seiten/Befehle bleiben). Löschen und Einfügen je ein Undo-
     Schritt; das Ziel wird nach der Menüwahl erneut geprüft. Tests:
     `tools/json_test.cpp` (Ablage tief, Einfügen, Kontext-Entscheidung).
-  - Befehlsliste: Suchen/Filter, Umsortieren per Drag, Mehrfachauswahl,
-    Kopieren/Einfügen von Befehlen und ganzen Events.
+  - Befehlsliste: ✅ **Kopieren/Einfügen von Befehlen** (Rechtsklick, tiefe
+    Kopie inkl. Zweigen; `event_command_insert_copy` in `event_form.h`, kopflos
+    geprüft) und ganzen Events (siehe Kontextmenü). ⚠️ Suchen/Filter,
+    Umsortieren per Drag, Mehrfachauswahl stehen noch aus.
   - ✅ **Seitenvorschau** (Bedingungen als lesbare Zeile) mit Trigger je Seite:
     `event_page_preview.h` rendert Nummer, Trigger (Aktion/Berührung/Automatisch/
     Parallel) und Bedingungen (Schalter mit an/aus, Variable mit Vergleich und

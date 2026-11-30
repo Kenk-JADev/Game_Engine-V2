@@ -417,6 +417,7 @@ struct Editor {
     HMENU ctx_view = nullptr;      // Kartenfläche: Spielerstart und Objektaktionen
     HMENU ctx_event = nullptr;     // B4: Kartenfläche: Event-/NPC-Aktionen
     rune::editor::EventClipboard event_clipboard;   // B4: kopiertes Event
+    JsonValue command_clipboard;   // B4: kopierter Befehl (leeres Objekt = nichts)
     MapMarkerSelection marker_selection;
     bool project_start_visible = false;
     double project_start_x = 0, project_start_z = 0;
@@ -8749,6 +8750,8 @@ enum {
     IDEV_CTX_EDIT  = 5060,   // Etappe 45: Kontextmenü Befehl bearbeiten
     IDEV_CTX_DEL   = 5061,   // Etappe 45: Kontextmenü Befehl löschen
     IDEV_CTX_INS   = 5062,   // Etappe 45: Kontextmenü Befehl einfügen
+    IDEV_CTX_COPY  = 5063,   // B4: Befehl kopieren
+    IDEV_CTX_PASTE = 5064,   // B4: Befehl aus Zwischenablage einfügen
 };
 
 // Pfade statt langlebiger Zeiger: jede Strukturänderung löst die Referenz auf
@@ -10233,6 +10236,52 @@ void ev_delete_command() {
     ev_refresh_cmds(); ev_load_cmd_form();
 }
 
+// B4: Befehl in die Zwischenablage kopieren (tiefe Kopie, inkl. Zweigen).
+void ev_copy_command() {
+    if (!resolve_event_edits()) return;
+    if (g_ev.sel_cmd < 0 || static_cast<size_t>(g_ev.sel_cmd) >= g_ev.refs.size()) return;
+    const EventCmdRef ref = g_ev.refs[static_cast<size_t>(g_ev.sel_cmd)];
+    if (ref.header || ref.index < 0) return;
+    JsonValue* event = ev_selected_event();
+    if (!event || g_ev.sel_page < 0) return;
+    std::string error;
+    JsonValue* list = event_command_list_mutable(*event, static_cast<size_t>(g_ev.sel_page), ref.path, false, error);
+    if (!list || static_cast<size_t>(ref.index) >= list->arr.size()) return;
+    g.command_clipboard = list->arr[static_cast<size_t>(ref.index)];   // tiefe Kopie
+    status_mode(L"Befehl kopiert — Rechtsklick zum Einfügen");
+}
+
+// B4: Kopierten Befehl einfügen - nach dem ausgewählten Befehl, an den Anfang
+// eines Zweig-Kopfes, ohne Auswahl ans Ende der Seitenliste. Ein Undo-Schritt.
+void ev_paste_command() {
+    if (!g.command_clipboard.is_obj()) return;
+    if (!resolve_event_edits()) return;
+    JsonValue* event = ev_selected_event();
+    if (!event || g_ev.sel_page < 0) return;
+    EventCommandPath pfad;
+    size_t index = 0;
+    if (g_ev.sel_cmd >= 0 && static_cast<size_t>(g_ev.sel_cmd) < g_ev.refs.size()) {
+        const EventCmdRef& ref = g_ev.refs[static_cast<size_t>(g_ev.sel_cmd)];
+        if (ref.header) {
+            if (!ref.insertable) return;
+            pfad = ref.path;   // zeigt bereits in den Zweig
+            index = 0;
+        } else {
+            if (ref.index < 0) return;
+            pfad = ref.path;
+            index = static_cast<size_t>(ref.index) + 1;
+        }
+    } else {
+        std::string error;
+        JsonValue* list = event_command_list_mutable(*event, static_cast<size_t>(g_ev.sel_page), {}, false, error);
+        index = list ? list->arr.size() : 0;
+    }
+    EventEdit edit = event_command_insert_copy(*event, static_cast<size_t>(g_ev.sel_page), pfad, index, g.command_clipboard);
+    if (!ev_commit_structural(std::move(edit))) return;
+    ev_refresh_cmds(); ev_load_cmd_form();
+    status_mode(L"Befehl aus der Zwischenablage eingefügt (Strg+Z nimmt es zurück)");
+}
+
 bool ev_same_path(const EventCommandPath& a, const EventCommandPath& b) {
     if (a.size() != b.size()) return false;
     for (size_t i = 0; i < a.size(); ++i)
@@ -10412,6 +10461,8 @@ LRESULT CALLBACK event_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
                 return 0;
             }
             if (id == IDEV_CTX_DEL) { ev_delete_command(); return 0; }
+            if (id == IDEV_CTX_COPY) { ev_copy_command(); return 0; }
+            if (id == IDEV_CTX_PASTE) { ev_paste_command(); return 0; }
             if (id == IDEV_CTX_INS) {
                 EventCommandForm f;
                 f.type = static_cast<int>(SendMessageW(g_ev.cb_ce_type, CB_GETCURSEL, 0, 0));
@@ -10447,9 +10498,16 @@ LRESULT CALLBACK event_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
                     ev_queue_selection(2);
                     ev_flush_queued_selections();
                 }
+                // B4: Kopieren nur bei echtem Befehl, Einfügen nur mit Ablage.
+                const bool has_cmd = g_ev.sel_cmd >= 0 && static_cast<size_t>(g_ev.sel_cmd) < g_ev.refs.size() &&
+                                     !g_ev.refs[static_cast<size_t>(g_ev.sel_cmd)].header;
+                const bool has_clip = g.command_clipboard.is_obj();
                 HMENU menu = CreatePopupMenu();
                 AppendMenuW(menu, MF_STRING, IDEV_CTX_EDIT, L"Bearbeiten…");
                 AppendMenuW(menu, MF_STRING, IDEV_CTX_INS, L"Einfügen…");
+                AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+                AppendMenuW(menu, MF_STRING | (has_cmd ? 0 : MF_GRAYED), IDEV_CTX_COPY, L"Kopieren");
+                AppendMenuW(menu, MF_STRING | (has_clip ? 0 : MF_GRAYED), IDEV_CTX_PASTE, L"Aus Zwischenablage einfügen");
                 AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
                 AppendMenuW(menu, MF_STRING, IDEV_CTX_DEL, L"Löschen");
                 TrackPopupMenu(menu, TPM_RIGHTBUTTON, pt.x, pt.y, 0, h, nullptr);

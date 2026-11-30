@@ -3246,6 +3246,45 @@ void brush_tools_tests() {
           !map_marker_move(map, MapMarkerKind::Event, 5, 1.0, 1.0));
 }
 
+// == B4: Befehls-Zwischenablage (Kopieren/Einfügen in der Befehlsliste) ==
+void event_command_copy_tests() {
+    using namespace rune::editor;
+    JsonValue e = json_parse(R"({"pages":[{"commands":[{"cmd":"text","lines":["eins"]},{"cmd":"wait","seconds":1}]}]})");
+    const JsonValue kopiert = json_parse(R"({"cmd":"log","text":"Hallo","extra":5})");
+    // Einfügen an Index 1 schiebt den Rest nach hinten; Kopie ist tief.
+    EventEdit edit = event_command_insert_copy(e, 0, {}, 1, kopiert);
+    check("Befehl einfügen an Index 1", edit.ok && edit.value.find("pages")->arr[0].find("commands")->arr.size() == 3);
+    check("eingefügter Befehl steht an Index 1", edit.ok &&
+          edit.value.find("pages")->arr[0].find("commands")->arr[1].find("cmd")->str == "log");
+    check("Zusatzfelder des kopierten Befehls bleiben", edit.ok &&
+          edit.value.find("pages")->arr[0].find("commands")->arr[1].find("extra")->number() == 5);
+    check("ursprüngliche Befehle bleiben erhalten", edit.ok &&
+          edit.value.find("pages")->arr[0].find("commands")->arr[0].find("cmd")->str == "text" &&
+          edit.value.find("pages")->arr[0].find("commands")->arr[2].find("cmd")->str == "wait");
+    // Index jenseits der Liste wird ans Ende begrenzt.
+    edit = event_command_insert_copy(e, 0, {}, 99, kopiert);
+    check("Index jenseits der Liste wird ans Ende begrenzt", edit.ok &&
+          edit.value.find("pages")->arr[0].find("commands")->arr.size() == 3 &&
+          edit.value.find("pages")->arr[0].find("commands")->arr[2].find("cmd")->str == "log");
+    // Einfügen in einen Zweig (then) legt ihn bei Bedarf an.
+    JsonValue branch = json_parse(R"({"pages":[{"commands":[{"cmd":"if_switch","name":"a","value":true}]}]})");
+    EventCommandPath pfad; pfad.push_back({0, "then", 0});
+    edit = event_command_insert_copy(branch, 0, pfad, 0, kopiert);
+    check("Einfügen in then-Zweig legt ihn an", edit.ok &&
+          edit.value.find("pages")->arr[0].find("commands")->arr[0].find("then")->arr.size() == 1 &&
+          edit.value.find("pages")->arr[0].find("commands")->arr[0].find("then")->arr[0].find("cmd")->str == "log");
+    // Ungültige Kopie wird abgelehnt.
+    check("kein Objekt wird abgelehnt", !event_command_insert_copy(e, 0, {}, 0, json_parse("[1]")).ok);
+    check("Befehl ohne cmd wird abgelehnt", !event_command_insert_copy(e, 0, {}, 0, json_parse(R"({"x":1})")).ok);
+    check("leerer cmd-Typ wird abgelehnt", !event_command_insert_copy(e, 0, {}, 0, json_parse(R"({"cmd":""})")).ok);
+    // Tiefe Kopie: Original nachträglich ändern leckt nicht in das Ergebnis.
+    JsonValue mut = json_parse(R"({"cmd":"log","text":"original"})");
+    edit = event_command_insert_copy(e, 0, {}, 0, mut);
+    mut.find("text")->str = "geändert";
+    check("eingefügter Befehl ist eine tiefe Kopie", edit.ok &&
+          edit.value.find("pages")->arr[0].find("commands")->arr[0].find("text")->str == "original");
+}
+
 // == B4: Seitenvorschau (Trigger + Bedingungen als lesbare Zeile) ==
 void event_page_preview_tests() {
     using namespace rune::editor;
@@ -4326,6 +4365,7 @@ int main(int argc, char** argv) {
     map_tree_icons_tests();
     icon_alpha_tests();
     brush_tools_tests();
+    event_command_copy_tests();
     event_page_preview_tests();
     event_clipboard_tests();
     sky_tests();

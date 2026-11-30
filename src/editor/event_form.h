@@ -1957,6 +1957,27 @@ inline EventEdit event_command_remove_or_move(const JsonValue& old, size_t page,
     return r;
 }
 
+// B4: Kopierten Befehl an einer Position einfügen (Befehls-Zwischenablage).
+// `command` wird tief kopiert; der Pfad wird bei Bedarf angelegt (create).
+// Der Index wird auf die Listengröße begrenzt. Kein Typwechsel, keine Migration -
+// der Befehl wandert unverändert (inkl. Zweigen und Zusatzfeldern) in die Liste.
+inline EventEdit event_command_insert_copy(const JsonValue& old, size_t page, const EventCommandPath& path,
+                                           size_t index, const JsonValue& command) {
+    if (!command.is_obj())
+        return event_failure(old, "commands", "Die Zwischenablage enthält keinen gültigen Befehl.");
+    const JsonValue* cmd = command.find("cmd");
+    if (!cmd || !cmd->is_str() || cmd->str.empty())
+        return event_failure(old, "commands", "Der kopierte Befehl hat keinen Typ.");
+    EventEdit r; r.value = old;
+    std::string error;
+    JsonValue* list = event_command_list_mutable(r.value, page, path, true, error);
+    if (!list) return event_failure(old, "commands", error.empty() ? "Befehlsliste nicht gefunden." : error);
+    if (index > list->arr.size()) index = list->arr.size();
+    list->arr.insert(list->arr.begin() + static_cast<std::ptrdiff_t>(index), command);
+    r.changed = true;
+    return r;
+}
+
 // Die Laufzeit verwendet Namen für Spielstände und Self-Switches; NPCs
 // besitzen intern ebenfalls ein Event. Auch bei kaputten doppelten Schlüsseln
 // alle möglichen Namen beachten, statt nur den ersten Treffer anzusehen.
