@@ -514,8 +514,10 @@ class Interpreter
       when 'erase_picture'   # Etappe 20f (XP 235): Bild löschen
         Pictures.erase(cmd['number'])
       when 'shake'   # Etappe 20f (XP 225): Bildschirmwackeln über die Kamera
+        # C11: optionaler Rotationsanteil (0..1); ohne Angabe 0.5 (beides).
         ScreenFx.shake(power: cmd['power'] || 5, speed: cmd['speed'] || 5,
-                       frames: cmd['frames'] || 40)
+                       frames: cmd['frames'] || 40,
+                       rotation: cmd.key?('rotation') ? cmd['rotation'] : 0.5)
       when 'screen_tone'   # Etappe 20f (XP 223): Bildschirmton, frames = Übergang
         ScreenFx.tone(r: cmd['r'], g: cmd['g'], b: cmd['b'],
                       gray: cmd['gray'], frames: cmd['frames'])

@@ -627,6 +627,31 @@ VALUE rune_camera_shake(VALUE) {
     return rb_ary_new_from_args(2, DBL2NUM(x), DBL2NUM(y));
 }
 
+// C11: Rotations-Wackeln [pitch, yaw, roll] in Radiant. nil schaltet es ab.
+// Wirkt nur im Bildaufbau (camera.cpp); Picking/Spielerposition bleiben ruhig.
+VALUE rune_camera_shake_rotation_set(VALUE, VALUE v) {
+    if (!app().camera) return v;
+    if (NIL_P(v)) {
+        app().camera->shake_pitch = 0.0f;
+        app().camera->shake_yaw = 0.0f;
+        app().camera->shake_roll = 0.0f;
+        return Qnil;
+    }
+    if (!RB_TYPE_P(v, T_ARRAY) || RARRAY_LEN(v) != 3)
+        rb_raise(rb_eArgError, "Kamera-Rotationswackeln braucht [pitch, yaw, roll] in Radiant");
+    app().camera->shake_pitch = static_cast<float>(NUM2DBL(rb_ary_entry(v, 0)));
+    app().camera->shake_yaw = static_cast<float>(NUM2DBL(rb_ary_entry(v, 1)));
+    app().camera->shake_roll = static_cast<float>(NUM2DBL(rb_ary_entry(v, 2)));
+    return v;
+}
+
+VALUE rune_camera_shake_rotation(VALUE) {
+    const float p = app().camera ? app().camera->shake_pitch : 0.0f;
+    const float y = app().camera ? app().camera->shake_yaw : 0.0f;
+    const float r = app().camera ? app().camera->shake_roll : 0.0f;
+    return rb_ary_new_from_args(3, DBL2NUM(p), DBL2NUM(y), DBL2NUM(r));
+}
+
 // Etappe 48 (XP 203): freier Kamera-Versatz [x, z] in Weltmetern.
 VALUE rune_camera_scroll_set(VALUE, VALUE v) {
     if (!app().camera) return v;
@@ -1120,6 +1145,8 @@ void register_bindings() {
     rb_define_module_function(mCam, "ray", RUBY_METHOD_FUNC(rune_camera_ray), 2);
     rb_define_module_function(mCam, "shake", RUBY_METHOD_FUNC(rune_camera_shake), 0);
     rb_define_module_function(mCam, "shake=", RUBY_METHOD_FUNC(rune_camera_shake_set), 1);
+    rb_define_module_function(mCam, "shake_rotation", RUBY_METHOD_FUNC(rune_camera_shake_rotation), 0);
+    rb_define_module_function(mCam, "shake_rotation=", RUBY_METHOD_FUNC(rune_camera_shake_rotation_set), 1);
     rb_define_module_function(mCam, "scroll", RUBY_METHOD_FUNC(rune_camera_scroll), 0);
     rb_define_module_function(mCam, "scroll=", RUBY_METHOD_FUNC(rune_camera_scroll_set), 1);
 

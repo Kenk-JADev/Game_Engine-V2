@@ -99,18 +99,22 @@ module ScreenFx
     end
 
     # Bildschirmwackeln (XP 225): power/speed 1..9, Dauer in Frames.
-    # Rückgabe false, wenn ein Wert außerhalb 1..9 bzw. frames negativ ist.
-    def shake(power: 5, speed: 5, frames: 40)
+    # C11: zusätzliches Rotations-Wackeln (Pitch/Yaw/Roll). `rotation` 0..1
+    # bestimmt den Anteil (0 = nur positional, Standard 0.5). Rückgabe false,
+    # wenn ein Wert außerhalb 1..9 bzw. frames negativ ist.
+    def shake(power: 5, speed: 5, frames: 40, rotation: 0.5)
       staerke = power.to_i
       tempo = speed.to_i
       return false unless staerke.between?(MIN_SHAKE, MAX_SHAKE) &&
                           tempo.between?(MIN_SHAKE, MAX_SHAKE) && frames.to_i >= 0
 
+      rot = rotation.to_f.clamp(0.0, 1.0)
       dauer = dauer_sekunden(frames)
       dauer = 1.0 / frame_rate if dauer.zero?
       @shake = { power: staerke, speed: tempo, dauer: dauer, rest: dauer,
-                 phase: 0.0, x: 0.0, y: 0.0 }
-      Rune::Log.info("ScreenFx: Wackeln power=#{staerke} speed=#{tempo} (#{frames} Frames)")
+                 phase: 0.0, x: 0.0, y: 0.0, rotation: rot,
+                 pitch: 0.0, yaw: 0.0, roll: 0.0 }
+      Rune::Log.info("ScreenFx: Wackeln power=#{staerke} speed=#{tempo} rotation=#{rot} (#{frames} Frames)")
       true
     end
 
@@ -144,7 +148,15 @@ module ScreenFx
           @shake[:phase] += (@shake[:speed] + 1) * 0.9 * (dt * frame_rate)
           @shake[:x] = amplitude * Math.sin(@shake[:phase])
           @shake[:y] = amplitude * Math.cos(@shake[:phase]) * 0.5
-          setze_kamera_wackeln(@shake[:x], @shake[:y])
+          # C11: Rotations-Anteil in Radiant, gegenphasig je Achse, damit das
+          # Bild taumelt statt nur zu zittern. Max ~3 Grad bei Stärke 9.
+          rot_amp = amplitude * (@shake[:rotation] || 0.0) * 5.0
+          ph = @shake[:phase]
+          @shake[:pitch] = rot_amp * Math.sin(ph * 1.3)
+          @shake[:yaw] = rot_amp * Math.cos(ph * 0.9)
+          @shake[:roll] = rot_amp * Math.sin(ph * 0.7) * 0.5
+          setze_kamera_wackeln(@shake[:x], @shake[:y],
+                               @shake[:pitch], @shake[:yaw], @shake[:roll])
         end
       end
     end
@@ -214,11 +226,14 @@ module ScreenFx
     end
 
     # Kamera-Versatz setzen, wenn die Engine ihn anbietet (kopflose Tests
-    # ersetzen Rune::Camera durch eine Attrappe).
-    def setze_kamera_wackeln(x, y)
-      return unless defined?(Rune::Camera) && Rune::Camera.respond_to?(:shake=)
+    # ersetzen Rune::Camera durch eine Attrappe). C11: zusätzlich Rotation.
+    def setze_kamera_wackeln(x, y, pitch = 0.0, yaw = 0.0, roll = 0.0)
+      if defined?(Rune::Camera) && Rune::Camera.respond_to?(:shake=)
+        Rune::Camera.shake = [x, y]
+      end
+      return unless defined?(Rune::Camera) && Rune::Camera.respond_to?(:shake_rotation=)
 
-      Rune::Camera.shake = [x, y]
+      Rune::Camera.shake_rotation = [pitch, yaw, roll]
     end
 
     def dauer_sekunden(frames)

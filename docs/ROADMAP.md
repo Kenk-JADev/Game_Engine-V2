@@ -696,6 +696,33 @@ genau die Knöpfe, die man erreichen will. Tests: `tools/json_test.cpp`
 
 ---
 
+# Teil C — Grafikpaket (Renderer-Erweiterungen)
+
+Vom Nutzer gewünschte Grafik-Features. Umsetzung als **opt-in** Post-Processing
+und Shader-Erweiterungen im D3D11-Renderer (`src/gfx/renderer.*`); Standard
+bleibt aus, damit das bisherige Bild unverändert bleibt. Portable Rechenlogik
+(Einstellungen, Kurven, Shake) kommt in eigene Header und wird kopflos geprüft;
+der D3D-Teil wird über den Windows-CI-Job verifiziert.
+
+| # | Feature | Stand | Ansatz |
+|---|---------|-------|--------|
+| C1 | Skybox mit Rotation | ⚠️ offen | Himmel-Shader: Rotation der Blickrichtung/Sonnenebene |
+| C2 | Anti-Aliasing (SMAA) | ⚠️ offen | Post-Pass SMAA 1x (Kanten-/Blend-Gewichte) |
+| C3 | Ambient Occlusion (umschaltbar) | ⚠️ offen | SSAO aus Tiefe, Toggle |
+| C4 | Texture Filtering mit Levels | ⚠️ offen | Sampler: point/bilinear/trilinear/anisotrop + Mip-Level |
+| C5 | Models und Scenery | ⚠️ offen | Mesh-/Prefab-Pipeline über push_box hinaus |
+| C6 | Reflections (z. B. Wasser) | ⚠️ offen | planare Reflexion / Spiegel-Target |
+| C7 | Bloom | ⚠️ offen | Bright-Pass + Blur + additive Komposition |
+| C8 | Outline | ⚠️ offen | Post-Kantenerkennung (Tiefe/Normale) |
+| C9 | Vignette | ⚠️ offen | Kompositions-Shader (Randabdunklung) |
+| C10 | Color Correction | ⚠️ offen | Komposition: Lift/Gamma/Gain, Sättigung, Kontrast |
+| C11 | Camera Shake (rotational + positional) | ✅ umgesetzt | Kamera Roll/Pitch/Yaw-Shake (`camera.*`), `Rune::Camera.shake_rotation`, ScreenFx `rotation:` |
+| C12 | Depth of Field | ⚠️ offen | Post-Unschärfe nach Tiefe (CoC) |
+| C13 | Wolken | ✅ vorhanden | `world/sky_settings.h` + Himmel-Shader (Etappe 35); Ausbau geplant |
+
+**Reihenfolge:** Post-Framework (C7/C9/C10 gemeinsam) → C11 → C1/C13 → C4 →
+C2/C8/C12/C3 → C6 → C5. Jede Stufe eigener Commit + CI-Lauf.
+
 # Prioritäten-Vorschlag (Reihenfolge)
 
 **Zuerst (Hoch, großer Hebel) — Zielarchitektur A0 verwirklichen:**

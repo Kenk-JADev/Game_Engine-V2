@@ -32,10 +32,12 @@ module Rune
   end
 
   # Kamera-Attrappe: das Wackeln setzt nur den Versatz, gezeichnet wird in C++.
+  # C11: zusätzlich Rotationswackeln [pitch, yaw, roll].
   module Camera
     @shake = [0.0, 0.0]
+    @shake_rotation = [0.0, 0.0, 0.0]
     class << self
-      attr_accessor :shake
+      attr_accessor :shake, :shake_rotation
     end
   end
 
@@ -177,6 +179,45 @@ check('reset räumt Ton und Blitz ab') do
   ScreenFx.reset
   ScreenFx.tone_aktuell.nil? && ScreenFx.flash_aktuell.nil? && !ScreenFx.aktiv?
 end
+
+puts '== C11: Rotationswackeln =='
+ScreenFx.reset
+check('shake setzt Rotationsanteil (Standard 0.5)') do
+  ScreenFx.shake(power: 6, speed: 5, frames: 40)
+  ScreenFx.shake_aktuell[:rotation] == 0.5
+end
+check('Wackeln erzeugt Rotation ungleich null') do
+  frames(5)
+  s = ScreenFx.shake_aktuell
+  s[:pitch].abs > 0.0 || s[:yaw].abs > 0.0 || s[:roll].abs > 0.0
+end
+check('Kamera-Attrappe erhält Rotationswerte') do
+  r = Rune::Camera.shake_rotation
+  r.is_a?(Array) && r.size == 3 && r.any? { |v| v.abs > 0.0 }
+end
+check('Rotation bleibt klein (<= ~0.05 rad bei Stärke 6)') do
+  s = ScreenFx.shake_aktuell
+  [s[:pitch], s[:yaw], s[:roll]].all? { |v| v.abs <= 0.06 }
+end
+check('rotation: 0 schaltet Rotationswackeln ab') do
+  ScreenFx.reset
+  ScreenFx.shake(power: 6, speed: 5, frames: 40, rotation: 0)
+  frames(5)
+  s = ScreenFx.shake_aktuell
+  s[:pitch].zero? && s[:yaw].zero? && s[:roll].zero?
+end
+check('rotation wird auf 0..1 geklemmt') do
+  ScreenFx.reset
+  ScreenFx.shake(power: 5, speed: 5, frames: 20, rotation: 5)
+  ScreenFx.shake_aktuell[:rotation] == 1.0
+end
+check('nach Ende ist Rotation zurückgesetzt') do
+  ScreenFx.reset
+  ScreenFx.shake(power: 5, speed: 5, frames: 4)
+  frames(6)
+  Rune::Camera.shake_rotation == [0.0, 0.0, 0.0]
+end
+ScreenFx.reset
 
 puts '== Interpreter =='
 ScreenFx.reset

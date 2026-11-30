@@ -86,6 +86,11 @@ Mat4 Camera::view_proj(int fb_width, int fb_height) const {    const float aspec
     } else {
         view = look_at_lh(eye, add(Vec3{target.x + scroll_x, target.y + eye_height, target.z + scroll_z}, wackeln), up);
     }
+    // C11: Rotations-Wackeln dreht den Blick um das Auge (Ursprung im View-Space).
+    // Eine reine Rotation in View-Space nach dem View-Transform ist genau ein
+    // Kamera-Schwenken/-Rollen, ohne die Position zu verschieben.
+    if (shake_pitch != 0.0f || shake_yaw != 0.0f || shake_roll != 0.0f)
+        view = mul(view, rotation_roll_pitch_yaw(shake_pitch, shake_yaw, shake_roll));
     return mul(view, proj);
 }
 
