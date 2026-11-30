@@ -682,10 +682,19 @@ genau die Knöpfe, die man erreichen will. Tests: `tools/json_test.cpp`
 ## B6. Script-Editor (F11) — Priorität: Mittel
 
 - **Heute:** nummerierte Liste, Suche/Ersetzen, Rechtsklick, RGSS-Code;
-  **keine Syntaxfarben**.
+  **Syntaxfarben** für Schlüsselwörter, Kommentare, Strings, Zahlen, Symbole,
+  Konstanten sowie globale/Instanz-Variablen.
 - **Ausbau:**
-  - **Syntax-Highlighting** für `def`/`if`/`class`/Kommentare/Strings/Zahlen
-    (geplant als Stufe 44).
+  - **Syntax-Highlighting** (✅): portabler Tokenizer in `script_syntax.h`,
+    Umsetzung im Codebereich über RichEdit (`Msftedit.dll`). Fehlt die DLL,
+    bleibt er ein schlichtes `Edit` — dann ohne Farben, aber voll bedienbar.
+    Rein darstellend: der Text wird nie verändert, und die Auswahl bleibt stehen.
+    Die Byte-Bereiche des Tokenizers werden nach UTF-16 umgesetzt, damit Umlaute
+    und Surrogatpaare die Farben nicht verschieben. Bewusst gefärbt wird beim
+    Laden/Wechseln/Neuladen eines Scripts, nicht bei jedem Tastendruck — das
+    Einfärben erzeugt Undo-Schritte, und ein Undo darf nie eine Farbe statt der
+    eigenen Eingabe zurücknehmen. Skripte über 256 KiB bleiben ungefärbt.
+    Offen: Regex-Literale, Heredocs und `%w[]` werden nicht eigens erkannt.
   - Zeilennummern-Spalte (✅), aktuelle Zeile/Spalte, Fehlerzeile markieren.
   - **Suchen/Ersetzen über alle Skripte**, Sprung zur Fehlerzeile aus dem
     Backtrace-Fenster.

@@ -30,6 +30,7 @@ struct ScriptDlgState {
     int sel = -1, last_gutter_width = 0;
     bool loaded = false, baseline_present = false, dirty = false, touched = false;
     bool syncing = false, ready = false, select_queued = false, select_delayed = false;
+    bool rich = false;   // B6: Codebereich ist ein RichEdit (Syntaxfarben möglich)
 };
 static ScriptDlgState g_sc;
 
@@ -155,6 +156,79 @@ bool sc_display_text(HWND control, const std::string& original, bool editable, b
     return editable;
 }
 
+// B6: RichEdit-Klasse laden. Fehlt Msftedit.dll, bleibt der Codebereich ein
+// schlichtes Edit: dann gibt es keine Farben, aber der Editor arbeitet normal.
+bool sc_richedit_available() {
+    static int state = 0;   // 0 = unversucht, 1 = verfügbar, -1 = nicht
+    if (state == 0) state = LoadLibraryW(L"Msftedit.dll") ? 1 : -1;
+    return state == 1;
+}
+
+const wchar_t* sc_code_class() {
+    return sc_richedit_available() ? MSFTEDIT_CLASS : L"Edit";
+}
+
+// B6: Syntaxfarben setzen. Rein darstellend — der Text wird nicht verändert.
+// Bewusst nur beim Laden/Wechseln/Neuladen eines Scripts: das Einfärben erzeugt
+// in RichEdit Undo-Schritte, und ein Undo darf nie eine Farbe statt der eigenen
+// Eingabe zurücknehmen. Beim Laden ist der Undo-Puffer ohnehin frisch.
+void sc_highlight() {
+    if (!g_sc.code || !g_sc.rich) return;
+    const int length = GetWindowTextLengthW(g_sc.code);
+    if (length <= 0) return;
+    if (!script_highlight_worthwhile(static_cast<std::size_t>(length) * 3u)) return;
+    std::wstring text(static_cast<std::size_t>(length) + 1, L'\0');
+    const int copied = GetWindowTextW(g_sc.code, text.data(), length + 1);
+    if (copied <= 0) return;
+    text.resize(static_cast<std::size_t>(copied));
+
+    // RichEdit zählt UTF-16-Einheiten, der Tokenizer UTF-8-Bytes.
+    std::u16string units(text.begin(), text.end());
+    const std::string utf8 = wide_to_utf8(text);
+    if (!script_highlight_worthwhile(utf8.size())) return;
+    const std::vector<ScriptToken> tokens = script_tokens_utf16(units, script_tokenize(utf8));
+
+    DWORD start = 0, end = 0;
+    SendMessageW(g_sc.code, EM_GETSEL, reinterpret_cast<WPARAM>(&start), reinterpret_cast<LPARAM>(&end));
+    const LRESULT first_line = SendMessageW(g_sc.code, EM_GETFIRSTVISIBLELINE, 0, 0);
+    SendMessageW(g_sc.code, WM_SETREDRAW, FALSE, 0);
+
+    // Grundfarbe für alles: schlichte Bereiche brauchen danach keinen eigenen
+    // Aufruf mehr — das spart bei grossen Scripts die meisten Nachrichten.
+    CHARFORMAT2W base{};
+    base.cbSize = sizeof(base);
+    base.dwMask = CFM_COLOR;
+    base.crTextColor = static_cast<COLORREF>(script_colorref(ScriptTokenKind::Plain));
+    SendMessageW(g_sc.code, EM_SETCHARFORMAT, SCF_ALL, reinterpret_cast<LPARAM>(&base));
+
+    CHARFORMAT2W fmt{};
+    fmt.cbSize = sizeof(fmt);
+    fmt.dwMask = CFM_COLOR;
+    for (std::size_t i = 0; i < tokens.size(); ++i) {
+        const ScriptToken& token = tokens[i];
+        if (token.length == 0 || token.kind == ScriptTokenKind::Plain) continue;
+        // Gleichartige, direkt anschliessende Bereiche in einem Rutsch färben.
+        std::size_t stop = token.start + token.length;
+        while (i + 1 < tokens.size() && tokens[i + 1].kind == token.kind &&
+               tokens[i + 1].start == stop) {
+            stop = tokens[i + 1].start + tokens[i + 1].length;
+            ++i;
+        }
+        CHARRANGE range{ static_cast<LONG>(token.start), static_cast<LONG>(stop) };
+        SendMessageW(g_sc.code, EM_EXSETSEL, 0, reinterpret_cast<LPARAM>(&range));
+        fmt.crTextColor = static_cast<COLORREF>(script_colorref(token.kind));
+        SendMessageW(g_sc.code, EM_SETCHARFORMAT, SCF_SELECTION, reinterpret_cast<LPARAM>(&fmt));
+    }
+    SendMessageW(g_sc.code, EM_SETSEL, static_cast<WPARAM>(start), static_cast<LPARAM>(end));
+    // Die Auswahl wandert beim Färben mit; Ausgangszeile wiederherstellen.
+    const LRESULT now_line = SendMessageW(g_sc.code, EM_GETFIRSTVISIBLELINE, 0, 0);
+    if (now_line != first_line)
+        SendMessageW(g_sc.code, EM_LINESCROLL, 0, static_cast<LPARAM>(first_line - now_line));
+    SendMessageW(g_sc.code, EM_EMPTYUNDOBUFFER, 0, 0);
+    SendMessageW(g_sc.code, WM_SETREDRAW, TRUE, 0);
+    InvalidateRect(g_sc.code, nullptr, TRUE);
+}
+
 void sc_refresh_fields() {
     if (!g_sc.name || !g_sc.code) return;
     ScriptSyncGuard guard;
@@ -178,6 +252,7 @@ void sc_refresh_fields() {
     sc_title();
     sc_layout();
     sc_cursor_update();
+    sc_highlight();   // B6: Farben frisch setzen (Text wurde gerade geladen)
 }
 
 bool sc_read_form(ScriptForm& result) {
@@ -439,12 +514,32 @@ LRESULT CALLBACK sc_gutter_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
             SetBkMode(dc, TRANSPARENT);
             for (int line = first; line < lines && line < first + rc.bottom / height + 3; ++line) {
                 const LRESULT index = SendMessageW(g_sc.code, EM_LINEINDEX, static_cast<WPARAM>(line), 0);
-                const LRESULT pos = index < 0 ? -1 : SendMessageW(g_sc.code, EM_POSFROMCHAR, static_cast<WPARAM>(index), 0);
                 int y = main_layout_scale(2, g_sc.dpi) + (line - first) * height;
-                if (pos != -1) {
-                    // EM_POSFROMCHAR liefert Edit-Clientkoordinaten. Die eigene
-                    // Randspalte beginnt außerhalb des Edit-Rahmens.
-                    POINT origin{0, static_cast<short>(HIWORD(pos))};
+                // EM_POSFROMCHAR hat zwei verschiedene Signaturen: das schlichte
+                // Edit nimmt den Index in wParam und packt x/y ins Ergebnis,
+                // RichEdit erwartet einen POINTL-Zeiger in wParam und den Index
+                // in lParam. Die Zeilennummern müssen bei beiden mitwandern.
+                POINT origin{0, 0};
+                bool positioned = false;
+                if (index >= 0) {
+                    if (g_sc.rich) {
+                        POINTL rich{};
+                        SendMessageW(g_sc.code, EM_POSFROMCHAR, reinterpret_cast<WPARAM>(&rich),
+                                     static_cast<LPARAM>(index));
+                        origin.x = rich.x; origin.y = rich.y;
+                        positioned = true;
+                    } else {
+                        const LRESULT pos = SendMessageW(g_sc.code, EM_POSFROMCHAR, static_cast<WPARAM>(index), 0);
+                        if (pos != -1) {
+                            origin.x = static_cast<short>(LOWORD(pos));
+                            origin.y = static_cast<short>(HIWORD(pos));
+                            positioned = true;
+                        }
+                    }
+                }
+                if (positioned) {
+                    // Clientkoordinaten des Codebereichs; die eigene Randspalte
+                    // beginnt außerhalb seines Rahmens.
                     MapWindowPoints(g_sc.code, h, &origin, 1);
                     y = origin.y;
                 }
@@ -673,9 +768,26 @@ void sc_layout() {
     InvalidateRect(g_sc.gutter, nullptr, FALSE);
 }
 
+// RichEdit ignoriert WM_SETFONT: die Schrift muss als Zeichenformat gesetzt
+// werden. Ohne das stünde der Code in der Standardschrift und die Zeilennummern
+// der Randspalte liefen aus dem Takt.
+void sc_code_font_apply() {
+    if (!g_sc.code || !g_sc.rich) return;
+    CHARFORMAT2W fmt{};
+    fmt.cbSize = sizeof(fmt);
+    fmt.dwMask = CFM_FACE | CFM_SIZE | CFM_CHARSET | CFM_BOLD | CFM_ITALIC;
+    fmt.yHeight = std::max(1, main_layout_scale(15, g_sc.dpi)) * 20;   // Twips
+    fmt.bCharSet = DEFAULT_CHARSET;
+    fmt.bPitchAndFamily = FIXED_PITCH | FF_MODERN;
+    fmt.dwEffects = 0;
+    std::wcsncpy(fmt.szFaceName, L"Consolas", LF_FACESIZE - 1);
+    SendMessageW(g_sc.code, EM_SETCHARFORMAT, SCF_ALL, reinterpret_cast<LPARAM>(&fmt));
+}
+
 BOOL CALLBACK sc_update_child_font(HWND child, LPARAM) {
     HFONT font = child == g_sc.code || child == g_sc.gutter ? g_sc.code_font : g_sc.ui_font;
     SendMessageW(child, WM_SETFONT, reinterpret_cast<WPARAM>(font ? font : g.font), TRUE);
+    if (child == g_sc.code) sc_code_font_apply();
     return TRUE;
 }
 
@@ -861,7 +973,9 @@ void open_script_editor() {
         WS_TABSTOP | BS_AUTOCHECKBOX, IDSC_AUTOLOAD);
     sc_control(L"Static", L"Ruby / RGSS   ·   Strg+F: suchen   ·   Strg+H: ersetzen   ·   F3: weiter   ·   Tab: ein-/ausrücken   ·   Strg+S: speichern", 0, IDSC_CODE_LABEL);
     g_sc.gutter = sc_control(gutter.lpszClassName, nullptr, 0, IDSC_GUTTER);
-    g_sc.code = sc_control(L"Edit", nullptr, WS_TABSTOP | WS_BORDER | WS_VSCROLL | WS_HSCROLL |
+    const wchar_t* code_class = sc_code_class();
+    g_sc.rich = sc_richedit_available();
+    g_sc.code = sc_control(code_class, nullptr, WS_TABSTOP | WS_BORDER | WS_VSCROLL | WS_HSCROLL |
         ES_LEFT | ES_MULTILINE | ES_AUTOVSCROLL | ES_AUTOHSCROLL | ES_WANTRETURN, IDSC_CODE);
     sc_control(L"Static", L"Suchen", 0, IDSC_FIND_LABEL);
     HWND find_edit = sc_control(L"Edit", nullptr,
@@ -888,8 +1002,19 @@ void open_script_editor() {
         return;
     }
     SendMessageW(g_sc.name, EM_SETLIMITTEXT, static_cast<WPARAM>(SC_TEXT_LIMIT), 0);
-    SendMessageW(g_sc.code, EM_SETLIMITTEXT, static_cast<WPARAM>(SC_TEXT_LIMIT), 0);
+    // RichEdit startet bei 32 KiB — dieselbe Grenze wie das Namensfeld setzen.
+    SendMessageW(g_sc.code, g_sc.rich ? EM_EXLIMITTEXT : EM_SETLIMITTEXT,
+                 0, static_cast<LPARAM>(SC_TEXT_LIMIT));
+    if (g_sc.rich) {
+        // Ein Script ist Quelltext: keine automatischen Hyperlinks.
+        // Bewusst NICHT TM_PLAINTEXT — das würde die Zeichenformate (Farben)
+        // verwerfen. Rich-Text bleibt nötig, der Text selbst bleibt unangetastet.
+        SendMessageW(g_sc.code, EM_AUTOURLDETECT, FALSE, 0);
+        SendMessageW(g_sc.code, EM_SETTEXTMODE, TM_RICHTEXT | TM_MULTILEVELUNDO, 0);
+        SendMessageW(g_sc.code, EM_SETBKGNDCOLOR, 0, static_cast<LPARAM>(RGB(255, 255, 255)));
+    }
     SendMessageW(g_sc.code, WM_SETFONT, reinterpret_cast<WPARAM>(g_sc.code_font ? g_sc.code_font : g.font), TRUE);
+    sc_code_font_apply();
     g_sc.ready = true;
     const bool loaded = sc_load_file();
     sc_refresh_list();

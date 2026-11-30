@@ -27,6 +27,7 @@
 #include <windowsx.h>
 #include <wincodec.h>
 #include <shellapi.h>
+#include <richedit.h>   // B6: Syntaxfarben im Script-Editor (RichEdit)
 
 #include <algorithm>
 #include <cctype>
@@ -68,6 +69,7 @@
 #include "editor/event_view_win.h"
 #include "editor/tileset_layout.h"   // B5: Inhaltsfläche des Tileset-Dialogs (F7)
 #include "editor/script_layout.h"    // B5: Reflow-Layout des Script-Editors (F11)
+#include "editor/script_syntax.h"    // B6: RGSS-Tokenizer und Palette
 #include "editor/map_dialog_layout.h" // B5: Inhaltsflächen F2 / Neue Karte
 #include "editor/event_rules.h"
 #include "editor/listbox_win.h"
