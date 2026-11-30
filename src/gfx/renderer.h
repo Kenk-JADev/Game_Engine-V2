@@ -31,6 +31,17 @@ struct DrawCmd {
     float      tile;  // Kachelgrösse in Metern (<=0: UV wie geliefert)
 };
 
+// C5: eine platzierte Modell-Instanz (Mesh-ID + Welt-Transform).
+struct MeshCmd {
+    int        mesh;  // Index in die Mesh-Liste
+    math::Vec3 pos;
+    math::Vec3 size;
+    math::Vec3 rot;
+    math::Vec4 color;
+    int        tex;
+    float      tile;
+};
+
 // Direct3D-11-Renderer: sammelt Box-Draws während eines Frames und zeichnet sie
 // danach in einem Rutsch (Ruby füllt die Draw-List).
 class Renderer {
@@ -44,6 +55,14 @@ public:
     void push_box(const math::Vec3& pos, const math::Vec3& size,
                   const math::Vec3& rot, uint32_t rgb,
                   int tex = -1, float tile = 0.0f);
+
+    // C5: Models/Scenery. Registriert ein Mesh (MeshVertex + uint32-Indizes)
+    // und liefert eine ID; push_mesh platziert eine Instanz pro Frame.
+    int  add_mesh(const std::vector<MeshVertex>& verts, const std::vector<uint32_t>& indices);
+    void clear_meshes();
+    void push_mesh(int mesh, const math::Vec3& pos, const math::Vec3& size,
+                   const math::Vec3& rot, uint32_t rgb, int tex = -1, float tile = 0.0f);
+    int  mesh_count() const { return static_cast<int>(m_meshes.size()); }
 
     // RGBA-Pixel (4 Bytes pro Pixel, zeilenweise, oben links) als Textur anmelden.
     // Rückgabe: Index für push_box, -1 bei Fehler.
@@ -226,6 +245,11 @@ private:
 
     ID3D11Buffer*            m_terrain_vb = nullptr;
     ID3D11Buffer*            m_terrain_ib = nullptr;
+
+    // C5: registrierte Meshes + platzierte Instanzen dieses Frames.
+    struct GpuMesh { ID3D11Buffer* vb = nullptr; ID3D11Buffer* ib = nullptr; int count = 0; };
+    std::vector<GpuMesh>     m_meshes;
+    std::vector<MeshCmd>     m_mesh_cmds;
 
     Ui                       m_ui;
     std::string              m_shot_path;

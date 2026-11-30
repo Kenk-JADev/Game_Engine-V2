@@ -19,6 +19,7 @@
 #include "core/log.h"
 #include "core/project_assets_win.h"
 #include "core/sound.h"
+#include "gfx/model_loader.h"
 
 // In der DLL exportiert, aber nicht in ruby.h deklariert.
 // Führt die eingebauten Ruby-Skripte aus (Integer#times, Array#last, ...).
@@ -183,6 +184,52 @@ VALUE rune_gfx_box(int argc, VALUE* argv, VALUE) {
     if (argc > 11 && !NIL_P(argv[11])) tile = static_cast<float>(NUM2DBL(argv[11]));
 
     app().renderer->push_box(pos, size, rot, static_cast<uint32_t>(NUM2UINT(argv[6])), tex, tile);
+    return Qnil;
+}
+
+// C5: OBJ-Text parsen und als Mesh registrieren. Rune::Gfx.parse_model(obj_text)
+// liefert die Mesh-ID (oder -1 bei Fehler). Die Datei liest das Spiel-Skript.
+VALUE rune_gfx_parse_model(VALUE, VALUE text) {
+    if (!app().renderer) return INT2NUM(-1);
+    Check_Type(text, T_STRING);
+    const std::string src(RSTRING_PTR(text), static_cast<size_t>(RSTRING_LEN(text)));
+    gfx::ModelData data;
+    std::string err;
+    if (!gfx::parse_obj(src, data, err)) {
+        vm_warn_safely("[ruby] Modell konnte nicht geparst werden: " + err);
+        return INT2NUM(-1);
+    }
+    const int id = app().renderer->add_mesh(data.verts, data.indices);
+    if (id < 0) vm_warn_safely("[ruby] Modell-Mesh konnte nicht registriert werden");
+    return INT2NUM(id);
+}
+
+// C5: Modell-Instanz platzieren. Rune::Gfx.model(id, x,y,z, sx,sy,sz, farbe,
+// rx,ry,rz, texname, kachel). Aufbau wie box, nur mit Mesh-ID vorn.
+VALUE rune_gfx_model(int argc, VALUE* argv, VALUE) {
+    if (argc < 8) rb_raise(rb_eArgError, "model braucht mind. 8 Argumente (id, pos3, size3, farbe)");
+    if (!app().renderer) return Qnil;
+    const int id = NUM2INT(argv[0]);
+    const math::Vec3 pos{static_cast<float>(NUM2DBL(argv[1])),
+                         static_cast<float>(NUM2DBL(argv[2])),
+                         static_cast<float>(NUM2DBL(argv[3]))};
+    const math::Vec3 size{static_cast<float>(NUM2DBL(argv[4])),
+                          static_cast<float>(NUM2DBL(argv[5])),
+                          static_cast<float>(NUM2DBL(argv[6]))};
+    math::Vec3 rot{};
+    if (argc > 8 && !NIL_P(argv[8])) rot.x = static_cast<float>(NUM2DBL(argv[8]));
+    if (argc > 9 && !NIL_P(argv[9])) rot.y = static_cast<float>(NUM2DBL(argv[9]));
+    if (argc > 10 && !NIL_P(argv[10])) rot.z = static_cast<float>(NUM2DBL(argv[10]));
+    int tex = -1;
+    float tile = 0.0f;
+    if (argc > 11 && !NIL_P(argv[11])) tex = app().renderer->texture_index(to_std(argv[11]));
+    if (argc > 12 && !NIL_P(argv[12])) tile = static_cast<float>(NUM2DBL(argv[12]));
+    app().renderer->push_mesh(id, pos, size, rot, static_cast<uint32_t>(NUM2UINT(argv[7])), tex, tile);
+    return Qnil;
+}
+
+VALUE rune_gfx_clear_models(VALUE) {
+    if (app().renderer) app().renderer->clear_meshes();
     return Qnil;
 }
 
@@ -1234,6 +1281,9 @@ void register_bindings() {
     VALUE mGfx = rb_define_module_under(mRune, "Gfx");
     rb_define_module_function(mGfx, "clear_color=", RUBY_METHOD_FUNC(rune_gfx_clear_color_set), 1);
     rb_define_module_function(mGfx, "box", RUBY_METHOD_FUNC(rune_gfx_box), -1);
+    rb_define_module_function(mGfx, "parse_model", RUBY_METHOD_FUNC(rune_gfx_parse_model), 1);
+    rb_define_module_function(mGfx, "model", RUBY_METHOD_FUNC(rune_gfx_model), -1);
+    rb_define_module_function(mGfx, "clear_models", RUBY_METHOD_FUNC(rune_gfx_clear_models), 0);
     rb_define_module_function(mGfx, "texture", RUBY_METHOD_FUNC(rune_gfx_texture), 4);
     rb_define_module_function(mGfx, "begin_project_textures", RUBY_METHOD_FUNC(rune_gfx_begin_project_textures), 0);
     rb_define_module_function(mGfx, "end_project_textures", RUBY_METHOD_FUNC(rune_gfx_end_project_textures), 0);

@@ -1355,6 +1355,7 @@ void Renderer::begin_frame(const Mat4& view_proj, const Vec3& eye) {
 
     apply_pipeline();
     m_cmds.clear();
+    m_mesh_cmds.clear();
     m_ui.clear();
 }
 
@@ -1702,6 +1703,65 @@ void Renderer::clear_terrain() {
     if (m_terrain_vb) { m_terrain_vb->Release(); m_terrain_vb = nullptr; }
 }
 
+// C5: registriert ein Mesh und liefert seine ID (oder -1 bei Fehler).
+int Renderer::add_mesh(const std::vector<MeshVertex>& verts, const std::vector<uint32_t>& indices) {
+    if (!m_device || verts.empty() || indices.empty()) return -1;
+    if (verts.size() > std::numeric_limits<UINT>::max() / sizeof(MeshVertex) ||
+        indices.size() > std::numeric_limits<UINT>::max() / sizeof(uint32_t) ||
+        indices.size() > static_cast<size_t>(std::numeric_limits<int>::max())) {
+        log_error_safely("Modell-Mesh ist für den Renderer zu groß");
+        return -1;
+    }
+    GpuMesh mesh;
+    D3D11_BUFFER_DESC bd{};
+    bd.Usage = D3D11_USAGE_IMMUTABLE;
+    bd.BindFlags = D3D11_BIND_VERTEX_BUFFER;
+    bd.ByteWidth = static_cast<UINT>(sizeof(MeshVertex) * verts.size());
+    D3D11_SUBRESOURCE_DATA vd{};
+    vd.pSysMem = verts.data();
+    if (FAILED(m_device->CreateBuffer(&bd, &vd, &mesh.vb)) || !mesh.vb) {
+        if (mesh.vb) mesh.vb->Release();
+        log_error_safely("Modell-Vertexbuffer konnte nicht erstellt werden");
+        return -1;
+    }
+    D3D11_BUFFER_DESC ibd{};
+    ibd.Usage = D3D11_USAGE_IMMUTABLE;
+    ibd.BindFlags = D3D11_BIND_INDEX_BUFFER;
+    ibd.ByteWidth = static_cast<UINT>(sizeof(uint32_t) * indices.size());
+    D3D11_SUBRESOURCE_DATA id{};
+    id.pSysMem = indices.data();
+    if (FAILED(m_device->CreateBuffer(&ibd, &id, &mesh.ib)) || !mesh.ib) {
+        if (mesh.ib) mesh.ib->Release();
+        mesh.vb->Release();
+        log_error_safely("Modell-Indexbuffer konnte nicht erstellt werden");
+        return -1;
+    }
+    mesh.count = static_cast<int>(indices.size());
+    m_meshes.push_back(mesh);
+    return static_cast<int>(m_meshes.size()) - 1;
+}
+
+void Renderer::clear_meshes() {
+    for (GpuMesh& m : m_meshes) {
+        if (m.ib) m.ib->Release();
+        if (m.vb) m.vb->Release();
+    }
+    m_meshes.clear();
+    m_mesh_cmds.clear();
+}
+
+void Renderer::push_mesh(int mesh, const Vec3& pos, const Vec3& size, const Vec3& rot,
+                         uint32_t rgb, int tex, float tile) {
+    if (mesh < 0 || mesh >= static_cast<int>(m_meshes.size())) return;
+    MeshCmd cmd{};
+    cmd.mesh = mesh;
+    cmd.pos = pos; cmd.size = size; cmd.rot = rot;
+    cmd.color = Vec4{((rgb >> 16) & 0xFF) / 255.0f, ((rgb >> 8) & 0xFF) / 255.0f,
+                     (rgb & 0xFF) / 255.0f, 1.0f};
+    cmd.tex = tex; cmd.tile = tile;
+    m_mesh_cmds.push_back(cmd);
+}
+
 bool Renderer::save_screenshot(const std::string& path) {
     if (!m_swap || !m_device || !m_context) return false;
 
@@ -1950,6 +2010,43 @@ void Renderer::end_frame() {
         m_context->IASetIndexBuffer(m_ib, DXGI_FORMAT_R16_UINT, 0);
     }
 
+    // C5: Modell-Instanzen (eigenes Mesh pro ID, Welt-Transform wie Boxen).
+    if (!m_mesh_cmds.empty()) {
+        const UINT mstride = sizeof(MeshVertex);
+        const UINT moffset = 0;
+        int mesh_bound_tex = -2;
+        for (const MeshCmd& cmd : m_mesh_cmds) {
+            if (cmd.mesh < 0 || cmd.mesh >= static_cast<int>(m_meshes.size())) continue;
+            const GpuMesh& gm = m_meshes[cmd.mesh];
+            if (!gm.vb || !gm.ib || gm.count <= 0) continue;
+            m_context->IASetVertexBuffers(0, 1, &gm.vb, &mstride, &moffset);
+            m_context->IASetIndexBuffer(gm.ib, DXGI_FORMAT_R32_UINT, 0);
+            const Mat4 world = mul(mul(scaling(cmd.size.x, cmd.size.y, cmd.size.z),
+                                       rotation_roll_pitch_yaw(cmd.rot.x, cmd.rot.y, cmd.rot.z)),
+                                   translation(cmd.pos.x, cmd.pos.y, cmd.pos.z));
+            D3D11_MAPPED_SUBRESOURCE mapped{};
+            if (FAILED(m_context->Map(m_object_cb, 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped))) continue;
+            ObjectCB cb;
+            std::memcpy(cb.world, world.m, sizeof(cb.world));
+            cb.color[0] = cmd.color.x; cb.color[1] = cmd.color.y;
+            cb.color[2] = cmd.color.z; cb.color[3] = cmd.color.w;
+            cb.size[0] = cmd.size.x; cb.size[1] = cmd.size.y; cb.size[2] = cmd.size.z; cb.size[3] = 0.0f;
+            cb.params[0] = static_cast<float>(cmd.tex); cb.params[1] = cmd.tile;
+            cb.params[2] = cb.params[3] = 0.0f;
+            std::memcpy(mapped.pData, &cb, sizeof(cb));
+            m_context->Unmap(m_object_cb, 0);
+            if (cmd.tex >= 0 && cmd.tex < static_cast<int>(m_tex_srvs.size()) && cmd.tex != mesh_bound_tex) {
+                ID3D11ShaderResourceView* srv = m_tex_srvs[cmd.tex];
+                m_context->PSSetShaderResources(0, 1, &srv);
+                mesh_bound_tex = cmd.tex;
+            }
+            m_context->DrawIndexed(static_cast<UINT>(gm.count), 0, 0);
+        }
+        // Box-Puffer wieder binden.
+        m_context->IASetVertexBuffers(0, 1, &m_vb, &mstride, &moffset);
+        m_context->IASetIndexBuffer(m_ib, DXGI_FORMAT_R16_UINT, 0);
+    }
+
     int bound_tex = -2;  // ungültig, damit der erste Draw bindet
     for (const DrawCmd& cmd : m_cmds) {
         const Mat4 world = mul(mul(scaling(cmd.size.x, cmd.size.y, cmd.size.z),
@@ -2006,6 +2103,7 @@ void Renderer::shutdown() {
     release_post();
     m_ui.shutdown();
     clear_terrain();
+    clear_meshes();
     if (m_shadow_srv) { m_shadow_srv->Release(); m_shadow_srv = nullptr; }
     if (m_shadow_dsv) { m_shadow_dsv->Release(); m_shadow_dsv = nullptr; }
     if (m_shadow_tex) { m_shadow_tex->Release(); m_shadow_tex = nullptr; }

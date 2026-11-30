@@ -29,6 +29,7 @@
 #include "editor/event_page_preview.h"
 #include "gfx/post_settings.h"
 #include "gfx/texture_filter.h"
+#include "gfx/model_loader.h"
 #include "editor/event_layout.h"
 #include "editor/event_view_win.h"
 #include "editor/listbox_win.h"
@@ -3346,6 +3347,41 @@ void texture_filter_tests() {
     check("Filter-Gleichheit", kept == texture_filter_sanitized(ok));
 }
 
+// == C5: OBJ-Modell-Loader ==
+void model_loader_tests() {
+    using namespace rune::gfx;
+    ModelData m; std::string err;
+    // Einfaches Dreieck mit Normalen + UV.
+    const char* tri =
+        "# kommentar\n"
+        "v 0 0 0\nv 1 0 0\nv 0 1 0\n"
+        "vn 0 0 1\nvt 0 0\nvt 1 0\nvt 0 1\n"
+        "f 1/1/1 2/2/1 3/3/1\n";
+    check("OBJ-Dreieck parsebar", parse_obj(tri, m, err) && m.verts.size() == 3 && m.indices.size() == 3);
+    check("OBJ-Position übernommen", m.verts.size() == 3 && m.verts[1].pos.x == 1.0f && m.verts[2].pos.y == 1.0f);
+    check("OBJ-Normale übernommen", m.verts.size() == 3 && m.verts[0].nrm.z == 1.0f);
+    check("OBJ-UV übernommen", m.verts.size() == 3 && m.verts[1].uv[0] == 1.0f);
+    // Quad -> Fan-Triangulation (2 Dreiecke, 4 Vertices).
+    const char* quad = "v 0 0 0\nv 1 0 0\nv 1 1 0\nv 0 1 0\nf 1 2 3 4\n";
+    check("OBJ-Quad trianguliert", parse_obj(quad, m, err) && m.verts.size() == 4 && m.indices.size() == 6);
+    check("OBJ-Quad Fan-Indizes", m.indices.size() == 6 && m.indices[0] == 0 && m.indices[1] == 1 &&
+          m.indices[2] == 2 && m.indices[3] == 0 && m.indices[4] == 2 && m.indices[5] == 3);
+    // Fehlende Normalen -> Flächennormale berechnet (Quad in XY -> +Z).
+    check("OBJ-Flächennormale berechnet", m.verts.size() == 4 && m.verts[0].nrm.z > 0.99f);
+    // v//vn Format + negative (relative) Indizes.
+    const char* rel = "v 0 0 0\nv 1 0 0\nv 0 1 0\nvn 0 0 1\nf -3//-1 -2//-1 -1//-1\n";
+    check("OBJ relative Indizes + v//vn", parse_obj(rel, m, err) && m.verts.size() == 3 && m.verts[0].nrm.z == 1.0f);
+    // Ungültiger Index -> Fehler.
+    check("OBJ Index ausserhalb -> Fehler", !parse_obj("v 0 0 0\nf 1 2 3\n", m, err) && !err.empty());
+    // Keine Faces -> Fehler.
+    check("OBJ ohne Faces -> Fehler", !parse_obj("v 0 0 0\nv 1 0 0\n", m, err));
+    // Ungültige Zahl -> Fehler.
+    check("OBJ ungültige Zahl -> Fehler", !parse_obj("v x 0 0\nf 1 1 1\n", m, err));
+    // Unbekannte Zeilen werden ignoriert.
+    const char* misc = "o cube\ng grp\ns off\nmtllib x.mtl\nusemtl mat\nv 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n";
+    check("OBJ unbekannte Zeilen ignoriert", parse_obj(misc, m, err) && m.indices.size() == 3);
+}
+
 // == B4: Befehls-Zwischenablage (Kopieren/Einfügen in der Befehlsliste) ==
 void event_command_copy_tests() {
     using namespace rune::editor;
@@ -4467,6 +4503,7 @@ int main(int argc, char** argv) {
     brush_tools_tests();
     post_settings_tests();
     texture_filter_tests();
+    model_loader_tests();
     event_command_copy_tests();
     event_page_preview_tests();
     event_clipboard_tests();
