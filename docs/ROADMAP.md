@@ -188,19 +188,31 @@ eigene Skripte und ein vollständiges Spielgefühl entstehen, fehlen:
 
 | Szene | Stand heute | Ausbau |
 |---|---|---|
-| `Scene_Item` | ⚠️ im Menü integriert | eigenständige, per Skript überschreibbare Szene |
-| `Scene_Skill` | ⚠️ nur Ansehen | Fertigkeiten außerhalb des Kampfes anwenden (Heilung) |
-| `Scene_Equip` | ❌ | Ausrüstung anlegen/wechseln (braucht A1/A6-Waffen/Rüstungen) |
-| `Scene_Status` | ⚠️ HP/MP/Level | Detailwerte (ATK/DEF/EVA/EXP-Balken), Gesichter als Bilddateien |
+| `Scene_Item` | ✅ eigenständige Szene | — | `Scene_Item < Scene_Selectable`: Gegenstandsliste → Zielwahl, Wirkung über `Party.use_item`; Esc steigt eine Ebene zurück |
+| `Scene_Skill` | ✅ Fertigkeiten im Menü nutzbar | — | Held → Fertigkeit → Ziel; XP-`occasion` (0 nie/1 immer/2 Menü/3 Kampf) entscheidet, Heilung/Buff wirken über Party |
+| `Scene_Equip` | ✅ Ausrüstung anlegen/wechseln | — | Held → Slot → Stück über `Party.change_equipment`; dasselbe Stück noch einmal wählen legt ab |
+| `Scene_Status` | ✅ Detailwerte + EXP-Balken | Gesichter als Bilddateien (face_key wird gezeichnet, wenn vorhanden) | ATK/DEF/SPI/AGI mit Ausrüstung, Treffer/Ausweichen aus `Combat`, EXP-Balken, Zustände, Links/Rechts blättert |
 | `Scene_Shop` | ⚠️ als `UI.shop`-Fenster | eigene Szene, per Skript erweiterbar |
 | `Scene_Name` | ⚠️ als `UI.name_input` | eigene Szene; Umlaute/Unicode in der Namenseingabe |
 | `Scene_End` | ❌ | Beenden-Dialog (New Game/Continue/Shutdown wie Titel) |
 | `Scene_Debug` | ❌ | Debug-Szene (Schalter/Variablen/Items testen) — großer DX-Gewinn |
 | `Scene_Battle` | ⚠️ Grundgerüst | siehe A6 |
-| Menü-Gedächtnis | ⚠️ startet immer bei 0 | `@@menu_index`/letzten Menüpunkt merken |
+| Menü-Gedächtnis | ✅ `@@menu_index` | — | `Scene_Menu.menu_index` merkt den Cursor; Schnellmenü (Esc) und `Scene_Menu` teilen sich den Speicher |
 
 **Dateien:** `game/engine/scene_*.rb`, `game/main.rb` (`menu_items`),
 `game/engine/ui.rb`, `game/engine/shop.rb`, `game/engine/name_input.rb`.
+
+**A5-Teilschritt (Kern-Szenen):** Neue Basis `Scene_Selectable < Scene_Base`
+liefert Listenführung (Cursor mit Umbruch), Bestätigen/Zurück, Einfrieren der
+Welt und einen gemeinsamen Zeichenrahmen. Darauf stehen `Scene_Item`,
+`Scene_Skill`, `Scene_Status`, `Scene_Equip` und `Scene_Menu` — alle als
+Top-Level-Klassen, die Projekt-Skripte überschreiben oder über `$scene`
+setzen dürfen. `main.rb` erkennt eine Menü-Szene über `Game.menu_szene?`,
+hält die Simulation an, gibt ihr den Frame (vor der Esc-Menüprüfung, damit
+Esc die Szene erreicht) und zeichnet sie über das eingefrorene Bild. Das
+Schnellmenü behält seine Unterfenster und bekommt den Punkt **Ausrüstung**,
+der `Scene_Equip` öffnet; `@@menu_index` wird mit `Scene_Menu` geteilt.
+Tests: `tools/scenes_test.rb`.
 
 ## A6. Kampf — Priorität: Hoch
 

@@ -66,6 +66,12 @@ module Backend
 
     # ---- Übergangsgerüst: Spiellogik, die das XP-Defaultscript trägt ----
     'battle'            => :uebergang, # Kampf-Simulation -> XP Scene_Battle (081-084)
+    'scene_selectable'  => :uebergang, # A5: Menü-Szenen-Basis -> XP Window_Selectable
+    'scene_item'        => :uebergang, # A5: Scene_Item -> XP 045-047
+    'scene_skill'       => :uebergang, # A5: Scene_Skill -> XP 048-051
+    'scene_status'      => :uebergang, # A5: Scene_Status -> XP 056-058
+    'scene_equip'       => :uebergang, # A5: Scene_Equip -> XP 052-055
+    'scene_menu'        => :uebergang, # A5: Scene_Menu -> XP 040-044
     'common_events'     => :uebergang, # gemeinsame Events -> XP Game_CommonEvent (021)
     'effects'           => :uebergang, # Effekt-Befehle -> XP-Interpreter
     'event'             => :uebergang, # Event -> XP Game_Event (017)

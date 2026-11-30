@@ -605,10 +605,18 @@ end
   # 20b: Befehlsliste wie XP (Scene_Menu): Item/Skill/Status zuerst, danach
   # Speichern/Laden und die Rückwege. Esc im Unterfenster geht eine Ebene
   # zurück, erst im Hauptmenü schließt es.
+  # A5: Steht eine eigenständige Menü-Szene über der Welt? Sie hält die
+  # Simulation an und zeichnet über das eingefrorene Bild.
+  def self.menu_szene?
+    defined?(Scene_Selectable) && $scene.is_a?(Scene_Selectable)
+  end
+
   def self.menu_items
     items = [{ 'label' => 'Gegenstand', 'act' => [:item] },
              { 'label' => 'Fertigkeit', 'act' => [:skill] },
              { 'label' => 'Status', 'act' => [:status] }]
+    # A5: Ausrüstung als eigene, per Skript überschreibbare Szene.
+    items << { 'label' => 'Ausrüstung', 'act' => [:equip] } if defined?(Scene_Equip)
     1.upto(3) do |s|
       info = Project.save_info($project_name, s)
       label = if info
@@ -655,7 +663,8 @@ end
 
   def self.open_menu
     menu_reset!
-    @menu_sel = 0
+    # A5 (XP @@menu_index): den zuletzt gewählten Menüpunkt wiederherstellen.
+    @menu_sel = defined?(Scene_Menu) ? Scene_Menu.menu_index : 0
     # V: beim Öffnen cachen - vorher las update+draw pro Frame bis zu
     # 12 Save-JSONs (save_info je Slot, doppelt). Menü-Labels ändern sich
     # nur durch Speichern/Laden; beides schliesst das Menü (neuer Cache).
@@ -668,6 +677,7 @@ end
   end
 
   def self.close_menu
+    Scene_Menu.menu_index = @menu_sel if defined?(Scene_Menu) && @menu_sel
     menu_reset!
     # Steht noch ein Text/Wahl/Zahl offen, hält die Pause (F5) - der
     # nächste Frame rechnet ohnehin neu.
@@ -689,6 +699,7 @@ end
     items.each_with_index do |it, i|
       menu_action(it) if i < 9 && Rune::Input.pressed?((i + 1).to_s)
     end
+    Scene_Menu.menu_index = @menu_sel if defined?(Scene_Menu)
     menu_action(items[@menu_sel]) if Rune::Input.pressed?(:enter)
   end
 
@@ -868,6 +879,10 @@ end
       @menu_hero = 0
       @menu_msg = nil
       Rune::Sound.play('klick', 0.5)
+    when :equip
+      # A5: eigenständige Szene statt Unterfenster - Skripte dürfen sie ersetzen.
+      close_menu
+      $scene = Scene_Equip.new if defined?(Scene_Equip)
     when :resume then close_menu
     when :save
       if save_game(it['act'][1])
@@ -1262,6 +1277,15 @@ end
       Rune::Simulation.paused = true
       NameInput.close if UI.name_input(NameInput)
       Rune::Simulation.paused = false
+      return
+    end
+
+    # A5: Eine Menü-Szene (Scene_Menu/Item/Skill/Equip/Status ...) ist modal
+    # wie das Esc-Menü. Sie bekommt den Frame selbst und behandelt Esc
+    # (eine Ebene zurück), bevor das Schnellmenü Esc sehen könnte.
+    if menu_szene?
+      Rune::Simulation.paused = true
+      Graphics.scene_update unless main_fiber   # $scene.main (ruft Graphics.update)
       return
     end
 
@@ -1713,6 +1737,8 @@ end
     if @menu
       UI.abdunkeln(Rune::Window.width)
       draw_menu
+    elsif menu_szene? && $scene.respond_to?(:draw)
+      $scene.draw
     end
   end
 end

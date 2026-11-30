@@ -76,6 +76,12 @@ require 'scene_map'     # Etappe 39: XP-Hauptschleife im Spiel
 require 'scene_title'   # AB: Startbildschirm Scene_Title statt Launcher
 require 'scene_file'    # AB: Scene_File (Continue -> Slot-Wähler + Vorschau)
 require 'scene_gameover' # Z4-K: Game-Over-Bildschirm (Taste -> Titel)
+require 'scene_selectable' # A5: Basis der Menü-Szenen (Listenführung/Welt.pause)
+require 'scene_item'    # A5: Scene_Item - Gegenstände außerhalb des Kampfes
+require 'scene_skill'   # A5: Scene_Skill - Fertigkeiten im Menü (Heilung)
+require 'scene_status'  # A5: Scene_Status - Detailwerte/EXP-Balken/Gesicht
+require 'scene_equip'   # A5: Scene_Equip - Ausrüstung anlegen/wechseln
+require 'scene_menu'    # A5: Scene_Menu - Hauptmenü mit @@menu_index
 
 Rune::Log.info("Bootstrap fertig, lade game/main.rb")
 load File.join(Rune::ROOT, 'game', 'main.rb')
