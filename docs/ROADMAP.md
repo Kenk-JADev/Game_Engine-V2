@@ -131,27 +131,45 @@ die Szenen (A3/A8).
 
 **Dateien:** `game/engine/rgss.rb`, `game/engine/battle.rb`, `game/main.rb`.
 
-## A3. RGSS-Grafik: Bitmap/Sprite/Window/Viewport & Hilfsklassen — Priorität: Hoch
+## A3. RGSS-Grafik: Bitmap/Sprite/Window/Viewport & Hilfsklassen — Priorität: Hoch — ✅ umgesetzt
 
-Heute sind `Bitmap`, `Sprite`, `Window`, `Window_Selectable`, `Viewport`
-Rümpfe in `game/engine/graphics.rb`: `Bitmap` lädt **keine Dateien**, hat kein
-`blt`/`stretch_blt`/Pixelzugriff; `Sprite.draw` malt nur eine Farbfläche statt
-des Bildes; `Window` zeichnet Textzeilen über die Engine-UI. Damit laufen
-eigene RGSS-Zeichenskripte (eigene Menüs, HUDs, Kampfenster) nicht korrekt.
+**Stand:** Die RGSS-Grafikklassen in `game/engine/graphics.rb` sind keine
+Rümpfe mehr, sondern arbeiten mit echten RGBA-Pixeln. `Bitmap` hält einen
+CPU-Puffer (`Bitmap.new(w,h)` oder `Bitmap.new("datei")` über den vorhandenen
+`image_loader`), `Sprite`/`Window`/`Plane` reichen ihn als Textur an die
+C++-Bildbindung `Rune::Gfx.image`/`.picture` durch. Die Pixelarbeit (Blit,
+Text, Füllen) bleibt in Ruby und ist damit kopflos testbar; das Hochladen der
+Textur und die Darstellung laufen über die bestehende D3D11-Bindung.
 
-| Klasse | Stand heute | Lücke | Ausbau |
-|---|---|---|---|
-| `Bitmap` | ⚠️ nur Breite/Höhe/Farbe | `Bitmap.new("datei.png")`, `blt`, `stretch_blt`, `fill_rect`, `draw_text` echt, `get_pixel`/`set_pixel`, `text_size`, `font` | C++-Bildbindung (D3D11-Textur + CPU-Blit) über `src/ruby/vm.cpp`; Stufe S4 |
-| `Sprite` | ⚠️ Farbfläche | echtes Bitmap zeichnen, `src_rect`, `tone`, `blend_type`, `bush_depth`, `flash` | Bitmap-Textur im 2D-Overlay blitten; `src_rect`-Ausschnitt |
-| `Window` | ⚠️ Textzeilen | `contents`-Bitmap, `windowskin`, `open?`/`close?`, `pause`, `active`, Cursor-Scrollen | Fenster auf RGSS-Windowskin + Inhalts-Bitmap; Stufe S7 |
-| `Window_Selectable` | ⚠️ Index/Cursor | `top_row`-Scrollen, `item_max`, `refresh`-Vertrag | Text-Clipping + Scrollen; XP-Listenverhalten |
-| `Viewport` | ⚠️ Rechteck/z/opacity | `rect`, `color`, `tone`, echtes Clipping | Viewport als Scher-Region im Overlay |
-| `Font` | ❌ | Standard-Schrift, `name/size/bold/italic/color`, `Font.default_*` | Schriftart-Registry (Systemschriften + Projekt-`Fonts/`) |
-| `Color`/`Tone`/`Rect`/`Table` | ❌ | werden von fast allen XP-Skripten benutzt | Wertklassen mit RGSS-Vertrag (`Color.new(r,g,b,a)`, `Tone`, `Rect.set`, `Table[x,y,z]`) |
-| `Plane`/`Tilemap` | ❌ | Hintergrundebene / Kachel-Ebenen | `Plane` als scrollende Bild Ebene; `Tilemap` bewusst auf 3D-Terrain adaptieren (A10) |
+| Klasse | Stand |
+|---|---|
+| `Bitmap` | ✅ `new(w,h)`/`new(datei)`, `blt`, `stretch_blt`, `fill_rect`, `clear_rect`, `clear`, `draw_text`, `text_size`, `get_pixel`/`set_pixel`, `hue_change`, `font`, `rect`, `dispose` |
+| `Sprite` | ✅ Bitmap + `src_rect`, `tone`, `color`, `flash`, `bush_depth`, `mirror`, `zoom`, `angle`, `opacity` (0..255), `blend_type`, `visible` |
+| `Window` | ✅ `contents`-Bitmap, `windowskin`, `openness`/`open?`/`close?`, `pause`, `active`, `cursor_rect`, Cursor-Blinken |
+| `Window_Base`/`Window_Selectable` | ✅ XP-Hierarchie (`Window_Base < Window`, `Window_Selectable < Window_Base`), `item_max`/`column_max`/`row_max`/`top_row`/`oy`, Cursor-Rechteck |
+| `Viewport` | ✅ `rect`, `z`, `color`, `tone`, `visible`, Vererbung an Kinder |
+| `Font` | ✅ `name/size/bold/italic/color`, `Font.default_*`, eingebaute Pixelschrift (`rgss_font.rb`) für `draw_text`/`text_size` |
+| `Color`/`Tone`/`Rect`/`Table` | ✅ `Color`/`Table` aus A1, `Tone`/`Rect` mit RGSS-Vertrag (`set`, `empty`, `to_s`) |
+| `Plane`/`Tilemap` | ✅ `Plane` als scrollende Bildebene; `Tilemap` mit `tileset`/`map_data`/`ox`/`oy` (3D-Terrain-Zuordnung folgt A10) |
+| `RPG::Cache`/`RPG::Sprite`/`RPG::Weather` | ✅ Cache lädt Bitmaps (tile/character/battler/icon/windowskin/…), `RPG::Sprite` mit Effekten, Weather über `::Weather` |
 
-**Dateien:** `game/engine/graphics.rb`, `src/ruby/vm.cpp`, `src/gfx/` (Overlay),
-`game/engine/image_loader.rb`. **Meilenstein S4/S7** aus dem Stufenplan.
+**Nachweis:** `tools/rgss_graphics_test.rb` (52 Prüfungen) prüft den RGSS-Vertrag
+und **evaluiert die echten Defaultscripts** `Window_Base` (029),
+`Window_Selectable` (030), `Window_Command` (031), `Window_Help` (032),
+`Sprite_Character`/`Sprite_Battler` (023/024) und `Sprite_Timer` (026) auf der
+Laufzeit. `tools/graphics_test.rb` ist auf den echten Vertrag umgestellt
+(RGBA-Pixel, `src_rect`, `openness`, `item_max`/`top_row`/`oy`).
+
+**Bewusst offen (Folgestufen):** gemischte z-Ordnung zwischen RGSS-Sprites und
+direkten `Rune::Gfx`-Aufrufen (C++-Overlay zeichnet Bilder → Rechtecke → Text;
+Queue-Umbau in `src/gfx/ui.cpp`), echte Windowskin-Grafik statt Farbfläche,
+Systemschriften/Projekt-`Fonts/` statt eingebauter Pixelschrift (B-Stufen),
+Tilemap→3D-Terrain (A10).
+
+**Dateien:** `game/engine/graphics.rb` (Neuschreibung), `game/engine/rgss_font.rb`
+(neu), `game/engine/boot.rb`, `game/engine/image_loader.rb` (absolute Pfade),
+`tools/rgss_graphics_test.rb` (neu), `tools/graphics_test.rb`.
+**Meilenstein S4/S7** aus dem Stufenplan.
 
 ## A4. `Graphics` / `Input` / `Audio` — Priorität: Mittel
 
@@ -225,11 +243,11 @@ ablauf nutzt noch die vorinstallierten Engine-Module. Stufen aus dem Stufenplan:
 |---|---|---|
 | S1 | Manifest (`xp_manifest.rb`): definition/needs_rgss/blocked | ✅ |
 | S2 | Wrapper 000–004 (`GameTemp/System/Switches/Variables/SelfSwitches`) live gekoppelt | ✅ |
-| S3 | `RPG::*`-Datenmodell als JSON-Adapter (→ A1) | ❌ offen |
-| S4 | `Bitmap` echt: Dateiladen, blt, draw_text, Pixel (→ A3) | ❌ offen |
+| S3 | `RPG::*`-Datenmodell als JSON-Adapter (→ A1) | ✅ |
+| S4 | `Bitmap` echt: Dateiladen, blt, draw_text, Pixel (→ A3) | ✅ |
 | S5 | `Graphics.freeze/transition`, Audio-Pitch (Pitch ✅, freeze ❌) | ️ teilweise |
 | S6 | Szenenadapter: `$scene.main` als Fiber pro Engine-Tick | ✅ |
-| S7 | `Window_*`-Klassen (015–031) auf Rune3D-Fenster (→ A3) | ❌ offen |
+| S7 | `Window_*`-Klassen (015–031) auf Rune3D-Fenster (→ A3) | ✅ |
 | S8 | `Tilemap`/`Plane` als 3D-Adapter (→ A10) | ❌ offen |
 
 **Zusätzlich zur S1–S8-Tabelle — die Boot-Umstellung (der eigentliche Wechsel):**
@@ -441,9 +459,9 @@ Bedienung wird XP-ähnlicher, nicht 2D nachgebaut.
 **Zuerst (Hoch, großer Hebel) — Zielarchitektur A0 verwirklichen:**
 1. ✅ A1 `$data_*` vervollständigen + `RPG::*`-Adapter (S3) — Fundament für die
    Defaultscripts (umgesetzt: `rgss_data.rb`, XP-Arrays, Name↔Index-Brücke).
-2. A3 RGSS-Grafik als echte C++-Bindung (Bitmap/Sprite/Window, S4/S7) +
-   Tone/Rect/Font (`Color`/`Table` stehen schon aus A1) — damit die
-   Default-`Window_*`/`Sprite_*` laufen.
+2. ✅ A3 RGSS-Grafik als echte C++-Bindung (Bitmap/Sprite/Window, S4/S7) +
+   Tone/Rect/Font (`Color`/`Table` aus A1) — die Default-`Window_*`/`Sprite_*`
+   laufen (umgesetzt: `graphics.rb` Neuschreibung, `rgss_font.rb`).
 3. A8 Boot-Umstellung: Defaultscripts als echtes Spielsystem (B-1…B-5),
    beginnend mit `Game_*` (005–022) und `Interpreter 1–7`; Engine-Module
    werden zur 3D-Anbindung. **Das ist der zentrale Wechsel weg vom

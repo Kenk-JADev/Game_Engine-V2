@@ -95,8 +95,9 @@ module ImageLoader
         end
         roh
       elsif defined?(Rune::ROOT) && Rune::ROOT
-        # Externe Werkzeuge und Tests ohne Brücke lesen relativ zur Wurzel.
-        voll = File.join(Rune::ROOT, pfad.to_s)
+        # Externe Werkzeuge und Tests ohne Brücke lesen relativ zur Wurzel;
+        # absolute Pfade (z. B. Temp-Dateien) werden direkt gelesen.
+        voll = File.absolute_path?(pfad) ? pfad : File.join(Rune::ROOT, pfad.to_s)
         File.exist?(voll) ? File.binread(voll) : nil
       end
     end

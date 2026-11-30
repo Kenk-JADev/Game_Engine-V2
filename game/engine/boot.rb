@@ -56,7 +56,8 @@ require 'interpreter'
 require 'scripts'
 require 'rgss_data'  # A1/S3: RPG::*-Datenmodell + Table/Color + JSON->XP-Adapter
 require 'rgss'       # Etappe 19e: RPG-Maker-XP-Schicht ($game_*, Graphics, ...)
-require 'graphics'   # Etappe 19h: Sprite/Window/Viewport/$scene (RGSS-Vertiefung)
+require 'rgss_font'  # A3: eingebaute Pixelschrift für Bitmap#draw_text/text_size
+require 'graphics'   # A3: echte RGSS-Grafik (Bitmap/Sprite/Window/Viewport/Font)
 require 'pick'
 require 'prefabs'
 require 'map_objects'
