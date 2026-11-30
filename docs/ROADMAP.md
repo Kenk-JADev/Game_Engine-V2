@@ -624,8 +624,15 @@ die gewählte Form steht in `editor_settings.json`. Tests: `tools/json_test.cpp`
 - **Ausbau:**
   - ✅ **Scrollbarer, resizable F9-Dialog** über dasselbe Framework wie F6
     (`event_view_win.h`); ⚠️ F2/F7/F11 stehen noch aus.
-  - **Registerkarte Schalter/Variablen**: zentrale Liste aller 999 Nummern zum
-    Umbenennen (`NumberedRegistry` ist vorhanden).
+  - ✅ **Registerkarten Schalter/Variablen**: zwei zusätzliche Register HINTER den
+    13 XP-Bereichen (XP-Reihenfolge und -Katalog bleiben unverändert) listen alle
+    999 Nummern zum Umbenennen. Der Name ist die Adresse der Engine, darum wird
+    ein doppelter Name abgelehnt statt stillschweigend aliased; leerer Name macht
+    die Nummer wieder unbenannt. Feste Größe: Neu/Löschen/Kopieren/„Anzahl…" sind
+    gesperrt. Persistenz bleibt `database.json["switches"/"variables"]` — ein
+    unbenanntes Register erzeugt keinen neuen Schlüssel, nicht darstellbare
+    Altdaten bleiben stehen. Portabel `database_numbered_rename` /
+    `database_numbered_named_count` (`database_catalog.h`), 20 kopflose Tests.
   - ✅ **Auswahlfelder als Dropdowns** (statt Textfeld mit Werteliste) für
     Art/Ziel/Platz/Klasse: Choice-Felder nutzen ein editierbares ComboBox
     (CBS_DROPDOWN) mit den gültigen Werten aus dem Katalog; der Textfluss

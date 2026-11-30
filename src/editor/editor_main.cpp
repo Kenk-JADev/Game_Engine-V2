@@ -11928,7 +11928,9 @@ struct DatabaseDlgState {
     HWND lbl_hint = nullptr;
     HWND lbl_status = nullptr;
     JsonValue root;      // komplette database.json
-    int  tab = 0;        // Registerindex (Reihenfolge wie XP)
+    // B5: Zusatzregister Schalter/Variablen (999 Nummern, nur Namen).
+    NumberedRegistry switches, variables;
+    int  tab = 0;        // Registerindex (Reihenfolge wie XP, dann Schalter/Variablen)
     int  sel = -1;
     int  big_row = -1;   // Zeile des JSON-Felds im aktuellen Register
     bool dirty = false;
@@ -11951,11 +11953,20 @@ std::string db_path() {
 
 // Register -> Schlüssel in database.json (Liste oder beim System ein Objekt).
 const char* db_tab_key(int tab) {
+    if (database_numbered_tab(tab)) return database_numbered_key(tab);
     return database_area(tab).key;
 }
 
 bool db_is_object_area() {
     return database_area(g_db.tab).kind == DatabaseAreaKind::Object;
+}
+
+// B5: Schalter/Variablen haben eine feste Nummernliste (1..999) und pflegen nur
+// Namen. Sie nutzen nicht den Eintrags-/ID-Pfad der zwölf XP-Listen.
+bool db_is_numbered_area() { return database_numbered_tab(g_db.tab); }
+
+NumberedRegistry& db_numbered() {
+    return g_db.tab == DB_TAB_VARIABLES ? g_db.variables : g_db.switches;
 }
 
 // Das bloße Öffnen/Wechseln eines Registers darf fehlende oder fehlerhafte
@@ -11966,6 +11977,8 @@ JsonValue* db_array(const char* key) {
 }
 
 JsonValue* db_entry() {
+    // B5: Schalter/Variablen haben keinen JSON-Eintrag; sie pflegen nur Namen.
+    if (db_is_numbered_area()) return nullptr;
     // System ist ein einzelnes Objekt; es gibt keine Auswahl und keine Liste.
     if (db_is_object_area()) return g_db.root.find(db_tab_key(g_db.tab));
     JsonValue* a = db_array(db_tab_key(g_db.tab));
@@ -11974,6 +11987,8 @@ JsonValue* db_entry() {
 }
 
 std::vector<DatabaseFieldSpec> db_specs() {
+    // B5: nummerierte Register haben genau ein Feld — den Namen der Nummer.
+    if (db_is_numbered_area()) return { database_text("name", "Name") };
     return database_area_fields(g_db.tab);
 }
 
@@ -12021,6 +12036,9 @@ bool db_load() {
     }
     // Eine noch nicht vorhandene Datei entsteht erst durch explizites Speichern.
     g_db.root = std::move(loaded);
+    // B5: Schalter/Variablen-Namen mitladen (fehlende Schlüssel => leer).
+    g_db.switches = NumberedRegistry::from_json(g_db.root.find("switches"));
+    g_db.variables = NumberedRegistry::from_json(g_db.root.find("variables"));
     g_db.disk_present = snapshot.present;
     g_db.disk_text = std::move(snapshot.bytes);
     g_db.dirty = false;
@@ -12124,28 +12142,48 @@ void db_form_layout() {
     }
 
     db_place(g_db.lbl_hint, layout.hint);
-    const DatabaseArea& area = database_area(g_db.tab);
-    std::wstring hint = utf8_to_wide(area.hint);
-    hint += L"\r\n";
-    hint += area.engine == DatabaseEngineState::Wired
-        ? L"Engine: Das Spiel liest diese Daten."
-        : L"Engine: noch ohne Wirkung - Daten werden vorbereitet und vollständig gespeichert.";
-    if (object_area)
-        hint += L"\r\nSystem ist ein einzelner Datensatz: keine Liste, kein Neu/Löschen.";
+    const bool numbered = db_is_numbered_area();
+    std::wstring hint;
+    if (numbered) {
+        // B5: Schalter/Variablen — feste Nummernliste, der Name ist die Adresse.
+        hint = utf8_to_wide(database_numbered_hint(g_db.tab));
+        hint += L"\r\nEngine: Das Spiel liest diese Namen.";
+        hint += L"\r\nFeste Nummern 1..999: kein Neu/Löschen/Kopieren. Leerer Name = unbenannt.";
+    } else {
+        const DatabaseArea& area = database_area(g_db.tab);
+        hint = utf8_to_wide(area.hint);
+        hint += L"\r\n";
+        hint += area.engine == DatabaseEngineState::Wired
+            ? L"Engine: Das Spiel liest diese Daten."
+            : L"Engine: noch ohne Wirkung - Daten werden vorbereitet und vollständig gespeichert.";
+        if (object_area)
+            hint += L"\r\nSystem ist ein einzelner Datensatz: keine Liste, kein Neu/Löschen.";
+    }
     SetWindowTextW(g_db.lbl_hint, hint.c_str());
 
     // System hat keine Liste; die Knöpfe bleiben sichtbar, aber gesperrt.
+    // B5: nummerierte Register haben eine feste Größe — Neu/Löschen/Anzahl gesperrt.
+    const BOOL list_ok = object_area ? FALSE : TRUE;
+    const BOOL size_ok = (object_area || numbered) ? FALSE : TRUE;
     db_show(g_db.list, !object_area);
-    EnableWindow(g_db.list, object_area ? FALSE : TRUE);
-    EnableWindow(GetDlgItem(g_db.win, IDDB_NEW), object_area ? FALSE : TRUE);
-    EnableWindow(GetDlgItem(g_db.win, IDDB_DEL), object_area ? FALSE : TRUE);
-    EnableWindow(GetDlgItem(g_db.win, IDDB_MAX), object_area ? FALSE : TRUE);
+    EnableWindow(g_db.list, list_ok);
+    EnableWindow(GetDlgItem(g_db.win, IDDB_NEW), size_ok);
+    EnableWindow(GetDlgItem(g_db.win, IDDB_DEL), size_ok);
+    EnableWindow(GetDlgItem(g_db.win, IDDB_MAX), size_ok);
     db_layout_apply();   // B5: neue Positionen setzen und Scrollleisten stellen
 }
 
 // Kopfzeile: Registername, Anzahl Einträge, Speicherstand.
 void db_refresh_info() {
     if (!g_db.lbl_info) return;
+    // B5: Schalter/Variablen — feste 999 Nummern, davon N benannt.
+    if (db_is_numbered_area()) {
+        std::wstring text = utf8_to_wide(database_numbered_label(g_db.tab));
+        text += L" - " + std::to_wstring(EC_NUMBERED_MAX) + L" Nummern, " +
+                std::to_wstring(database_numbered_named_count(db_numbered())) + L" benannt";
+        SetWindowTextW(g_db.lbl_info, text.c_str());
+        return;
+    }
     const DatabaseArea& area = database_area(g_db.tab);
     std::wstring text = utf8_to_wide(area.label);
     if (db_is_object_area()) {
@@ -12163,6 +12201,19 @@ void db_refresh_info() {
 void db_refresh_lists() {
     if (!g_db.win) return;
     SendMessageW(g_db.list, LB_RESETCONTENT, 0, 0);
+    // B5: Schalter/Variablen — alle 999 Nummern, Auswahl ist die Nummer-1.
+    if (db_is_numbered_area()) {
+        const NumberedRegistry& reg = db_numbered();
+        if (g_db.sel < 0 || g_db.sel >= EC_NUMBERED_MAX) g_db.sel = 0;
+        for (int n = 1; n <= EC_NUMBERED_MAX; ++n) {
+            const std::wstring label = utf8_to_wide(reg.label(n));
+            const int idx = static_cast<int>(SendMessageW(
+                g_db.list, LB_ADDSTRING, 0, reinterpret_cast<LPARAM>(label.c_str())));
+            if (idx >= 0) SendMessageW(g_db.list, LB_SETITEMDATA, idx, static_cast<LPARAM>(n - 1));
+        }
+        SendMessageW(g_db.list, LB_SETCURSEL, static_cast<WPARAM>(g_db.sel), 0);
+        return;
+    }
     if (db_is_object_area()) { g_db.sel = -1; return; }
     const JsonValue* arr = db_array(db_tab_key(g_db.tab));
     if (!arr) { g_db.sel = -1; return; }
@@ -12200,8 +12251,13 @@ void db_refresh_fields() {
     const JsonValue* entry = db_entry();
     // Beim System darf ein fehlendes oder kaputtes Objekt neu gefüllt werden;
     // database_system_prepare fragt vorher, ob Altdaten ersetzt werden.
-    const bool valid = db_is_object_area() || (entry && entry->is_obj());
+    // B5: Schalter/Variablen haben keinen JSON-Eintrag — ihr Name kommt aus dem
+    // Nummernregister und ist immer bearbeitbar.
+    const bool numbered = db_is_numbered_area();
+    const bool valid = numbered || db_is_object_area() || (entry && entry->is_obj());
     g_db.before = database_form_read(g_db.root, entry, specs);
+    if (numbered && !g_db.before.fields.empty())
+        g_db.before.fields[0] = db_numbered().name_of(g_db.sel + 1);
     bool protected_field = false;
     for (int i = 0; i < DB_MAX_ROWS; ++i) {
         const bool used = static_cast<size_t>(i) < specs.size();
@@ -12267,6 +12323,40 @@ bool db_pending() {
 // werden nur die geänderten Felder übernommen. Beim Löschen eines Eintrags
 // kann das Eintragsformular übersprungen werden, Gold bleibt aber erhalten.
 bool db_apply(bool include_entry = true) {
+    // B5: Schalter/Variablen pflegen nur den Namen einer Nummer. Gold bleibt ein
+    // unabhängiges Wurzelfeld und wird wie sonst geprüft und übernommen.
+    if (db_is_numbered_area()) {
+        DatabaseForm gold_before, gold_after;
+        gold_before.gold = g_db.before.gold;
+        gold_after.gold = g_db.gold_editable ? db_text(g_db.ed_gold) : g_db.before.gold;
+        // Leere Feldliste => es wird ausschließlich Gold geprüft/geschrieben.
+        const DatabaseEdit gedit = database_form_prepare(g_db.root, nullptr, {}, gold_before, gold_after);
+        if (!gedit.ok) {
+            data_prompt(g_db.win, utf8_to_wide(gedit.error).c_str(), L"Ungültige Eingabe", MB_OK | MB_ICONWARNING);
+            SetFocus(g_db.ed_gold);
+            return false;
+        }
+        if (gedit.replaces_invalid && data_prompt(
+                g_db.win,
+                L"Diese Änderung ersetzt fehlerhafte oder nicht eindeutig darstellbare Altdaten. Fortfahren?",
+                L"Datenbank", MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2) != IDYES) return false;
+        if (include_entry && !g_db.before.fields.empty() && g_db.field_editable[0]) {
+            const NumberedRenameResult r = database_numbered_rename(
+                db_numbered(), g_db.sel + 1, db_text(db_field_ctl(0)));
+            if (!r.ok) {
+                data_prompt(g_db.win, utf8_to_wide(r.error).c_str(), L"Ungültiger Name", MB_OK | MB_ICONWARNING);
+                SetFocus(db_field_ctl(0));
+                return false;
+            }
+            if (r.changed) g_db.dirty = true;
+        }
+        // Nur Gold wird geschrieben; entry_changed ist bei leerer Feldliste nie gesetzt.
+        if (!database_system_commit(g_db.root, db_tab_key(g_db.tab), gedit)) return false;
+        if (gedit.changed) g_db.dirty = true;
+        if (g_db.dirty) db_status("Geändert - noch nicht gespeichert");
+        g_db.before = db_current_form();
+        return true;
+    }
     const std::vector<DatabaseFieldSpec> specs = db_specs();
     const bool object_area = db_is_object_area();
     DatabaseForm after = db_current_form();
@@ -12308,7 +12398,7 @@ bool db_apply(bool include_entry = true) {
 }
 
 void db_add() {
-    if (db_is_object_area()) return;   // System ist ein einzelner Datensatz
+    if (db_is_object_area() || db_is_numbered_area()) return;   // System / feste Nummernliste
     if (!db_apply()) return;
     const char* key = db_tab_key(g_db.tab);
     JsonValue* arr = db_array(key);
@@ -12328,7 +12418,7 @@ void db_add() {
 }
 
 void db_delete() {
-    if (db_is_object_area()) return;   // System: nichts zu löschen
+    if (db_is_object_area() || db_is_numbered_area()) return;   // System / feste Nummernliste
     JsonValue* arr = db_array(db_tab_key(g_db.tab));
     if (!arr || g_db.sel < 0 || static_cast<size_t>(g_db.sel) >= arr->arr.size()) return;
     if (data_prompt(g_db.win, L"Diesen Eintrag und seine Zusatzdaten wirklich löschen?",
@@ -12347,7 +12437,7 @@ void db_delete() {
 
 // B5: Kopieren — dupliziert den gewählten Eintrag mit neuer freier ID (XP-artig).
 void db_copy() {
-    if (db_is_object_area()) return;   // System ist ein einzelner Datensatz
+    if (db_is_object_area() || db_is_numbered_area()) return;   // System / feste Nummernliste
     if (!db_apply()) return;
     JsonValue* arr = db_array(db_tab_key(g_db.tab));
     JsonValue copy;
@@ -12371,7 +12461,7 @@ void db_focus_first_field() {
 // B5: „Change Maximum" — setzt die Liste auf eine feste Anzahl (XP-Verhalten).
 // Wachsen legt Vorgaben-Einträge an, Schrumpfen entfernt die letzten (mit Rückfrage).
 void db_change_maximum() {
-    if (db_is_object_area()) return;
+    if (db_is_object_area() || db_is_numbered_area()) return;
     if (!db_apply()) return;
     const char* key = db_tab_key(g_db.tab);
     JsonValue* arr = db_array(key);
@@ -12405,6 +12495,16 @@ void db_change_maximum() {
 
 bool db_save() {
     if (!db_apply()) return false;
+    // B5: Schalter/Variablen-Namen zurückschreiben. Ein unbenanntes Register
+    // erzeugt keinen neuen Schlüssel; nicht darstellbare Altdaten bleiben stehen.
+    const auto write_numbered = [](const char* key, const NumberedRegistry& reg) {
+        const JsonValue* old = g_db.root.find(key);
+        if (old && !old->is_obj() && !old->is_arr()) return;
+        if (!old && database_numbered_named_count(reg) == 0) return;
+        g_db.root.set(key, reg.to_json());
+    };
+    write_numbered("switches", g_db.switches);
+    write_numbered("variables", g_db.variables);
     if (!database_document_utf8(g_db.root) || !database_document_serializable(g_db.root) ||
         database_document_duplicates(g_db.root)) {
         data_prompt(g_db.win, L"Die Datenbank enthält ungültiges Unicode, doppelte Schlüssel "
@@ -12487,7 +12587,7 @@ LRESULT CALLBACK database_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
             if (nm && nm->idFrom == IDDB_TABS && nm->code == TCN_SELCHANGE && g_db.tabs) {
                 if (g_db.syncing) return 0;
                 const int wanted = TabCtrl_GetCurSel(g_db.tabs);
-                if (wanted < 0 || wanted >= DATABASE_AREA_COUNT || wanted == g_db.tab) return 0;
+                if (wanted < 0 || wanted >= DB_TAB_COUNT || wanted == g_db.tab) return 0;
                 // Erst das offene Formular übernehmen; scheitert es, bleibt
                 // das alte Register sichtbar und die Eingaben stehen weiter da.
                 if (!db_apply()) {
@@ -12497,8 +12597,12 @@ LRESULT CALLBACK database_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
                     return 0;
                 }
                 g_db.tab = wanted;
-                const JsonValue* array = db_is_object_area() ? nullptr : db_array(db_tab_key(wanted));
-                g_db.sel = array && !array->arr.empty() ? 0 : -1;
+                if (db_is_numbered_area()) {
+                    g_db.sel = 0;   // B5: die 999 Nummern sind immer vorhanden
+                } else {
+                    const JsonValue* array = db_is_object_area() ? nullptr : db_array(db_tab_key(wanted));
+                    g_db.sel = array && !array->arr.empty() ? 0 : -1;
+                }
                 db_refresh();
                 return 0;
             }
@@ -12558,7 +12662,8 @@ LRESULT CALLBACK database_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         case WM_CONTEXTMENU: {
             // B5: Rechtsklick auf die Eintrags-Liste => Neu/Kopieren/Löschen.
             if (g.data_prompt_active || (g.props_dlg && g.dlg_mode != 1)) return 0;
-            if (reinterpret_cast<HWND>(wp) == g_db.list && g_db.list && !db_is_object_area()) {
+            if (reinterpret_cast<HWND>(wp) == g_db.list && g_db.list &&
+                !db_is_object_area() && !db_is_numbered_area()) {
                 POINT pt{ GET_X_LPARAM(lp), GET_Y_LPARAM(lp) };
                 POINT cp = pt; ScreenToClient(g_db.list, &cp);
                 const LRESULT hit = SendMessageW(g_db.list, LB_ITEMFROMPOINT, 0, MAKELPARAM(cp.x, cp.y));
@@ -12685,8 +12790,10 @@ void open_database_dialog() {
     // wenig Breite (oder hoher DPI) in mehrere Zeilen um statt zu schneiden.
     g_db.tabs = db_control(WC_TABCONTROLW, nullptr, WS_CLIPSIBLINGS | TCS_MULTILINE | TCS_FOCUSNEVER,
                            layout.tabs.x, layout.tabs.y, layout.tabs.w, layout.tabs.h, IDDB_TABS);
-    for (int i = 0; i < DATABASE_AREA_COUNT; ++i) {
-        const std::wstring label = utf8_to_wide(database_area(i).label);
+    // B5: hinter den 13 XP-Bereichen folgen Schalter und Variablen (999 Nummern).
+    for (int i = 0; i < DB_TAB_COUNT; ++i) {
+        const std::wstring label = utf8_to_wide(database_numbered_tab(i)
+            ? database_numbered_label(i) : database_area(i).label);
         TCITEMW item{};
         item.mask = TCIF_TEXT;
         item.pszText = const_cast<wchar_t*>(label.c_str());

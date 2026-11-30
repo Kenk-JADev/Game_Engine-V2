@@ -1569,6 +1569,49 @@ void database_duplicate_tests() {
     check("Kopieren: Nicht-Objekt-Eintrag", !database_duplicate_entry(actors, &scalar, 0, untouched));
 }
 
+void database_numbered_tests() {
+    using namespace rune::editor;
+    std::printf("== Editor: F9 Register Schalter/Variablen (999 Nummern) ==\n");
+    // Die 13 XP-Register bleiben unverändert; die zwei neuen folgen danach.
+    check("XP-Katalog bleibt bei 13 Registern", DATABASE_AREA_COUNT == 13);
+    check("Schalter/Variablen liegen hinter XP", DB_TAB_SWITCHES == 13 && DB_TAB_VARIABLES == 14 && DB_TAB_COUNT == 15);
+    check("nummerierte Register erkannt", database_numbered_tab(13) && database_numbered_tab(14));
+    check("XP-Register sind nicht nummeriert", !database_numbered_tab(0) && !database_numbered_tab(12));
+    check("außerhalb kein nummeriertes Register", !database_numbered_tab(15) && !database_numbered_tab(-1));
+    check("Schlüssel der Register", std::string(database_numbered_key(13)) == "switches" &&
+          std::string(database_numbered_key(14)) == "variables");
+    check("Beschriftung der Register", std::string(database_numbered_label(13)) == "Schalter" &&
+          std::string(database_numbered_label(14)) == "Variablen");
+
+    NumberedRegistry reg;
+    check("leeres Register: 0 benannt", database_numbered_named_count(reg) == 0);
+    NumberedRenameResult r = database_numbered_rename(reg, 101, "Tor_Offen");
+    check("Umbenennen gelingt", r.ok && r.changed && reg.name_of(101) == "Tor_Offen");
+    check("benannt gezählt", database_numbered_named_count(reg) == 1);
+    r = database_numbered_rename(reg, 101, "Tor_Offen");
+    check("gleicher Name: keine Änderung", r.ok && !r.changed);
+    // Ein Name darf nur einer Nummer gehören (Engine adressiert über den Namen).
+    r = database_numbered_rename(reg, 202, "Tor_Offen");
+    check("doppelter Name abgelehnt", !r.ok && !r.changed && reg.name_of(202).empty());
+    check("Fehler nennt die belegte Nummer", r.error.find("101") != std::string::npos);
+    r = database_numbered_rename(reg, 202, "  Quest_Phase  ");
+    check("Name wird getrimmt", r.ok && r.changed && reg.name_of(202) == "Quest_Phase");
+    r = database_numbered_rename(reg, 202, "   ");
+    check("leerer Name macht unbenannt", r.ok && r.changed && reg.name_of(202).empty());
+    check("Zählung nach Löschen", database_numbered_named_count(reg) == 1);
+    r = database_numbered_rename(reg, 0, "X");
+    check("Nummer 0 ungültig", !r.ok);
+    r = database_numbered_rename(reg, 1000, "X");
+    check("Nummer 1000 ungültig", !r.ok);
+    r = database_numbered_rename(reg, 5, "a\nb");
+    check("mehrzeiliger Name abgelehnt", !r.ok && reg.name_of(5).empty());
+    // Roundtrip über die Persistenz (Objekt id->Name).
+    const JsonValue saved = reg.to_json();
+    NumberedRegistry back = NumberedRegistry::from_json(&saved);
+    check("Roundtrip erhält Namen", back.name_of(101) == "Tor_Offen" &&
+          database_numbered_named_count(back) == 1);
+}
+
 void database_layout_tests() {
     using namespace rune::editor;
     std::printf("== Editor: F9-Geometrie (Etappe 41) ==\n");
@@ -4714,6 +4757,7 @@ int main(int argc, char** argv) {
     database_area_form_tests();
     database_resize_tests();
     database_duplicate_tests();
+    database_numbered_tests();
     database_layout_tests();
     map_document_tests(wurzel);
     object_props_tests(wurzel);

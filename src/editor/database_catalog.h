@@ -18,6 +18,7 @@
 // ============================================================================
 
 #include "editor/database_form.h"
+#include "editor/event_numbered_registry.h"
 
 #include <string>
 #include <vector>
@@ -77,6 +78,72 @@ inline int database_area_index(const std::string& key) {
     for (int i = 0; i < DATABASE_AREA_COUNT; ++i)
         if (key == database_area(i).key) return i;
     return -1;
+}
+
+// --- B5: Zusatzregister Schalter/Variablen ---------------------------------
+// XP adressiert Schalter und Variablen über NUMMERN (1..999), nicht über freie
+// IDs. Der Editor pflegt dazu je Nummer einen Namen (NumberedRegistry); die
+// Engine arbeitet weiter mit Namen. Diese beiden Register stehen HINTER den
+// 13 XP-Bereichen — Reihenfolge und Inhalt des XP-Katalogs bleiben unverändert.
+// Sie haben eine feste Größe: kein Neu/Löschen/Kopieren/„Change Maximum".
+constexpr int DB_TAB_SWITCHES  = DATABASE_AREA_COUNT;
+constexpr int DB_TAB_VARIABLES = DATABASE_AREA_COUNT + 1;
+constexpr int DB_TAB_COUNT     = DATABASE_AREA_COUNT + 2;
+
+inline bool database_numbered_tab(int tab) {
+    return tab == DB_TAB_SWITCHES || tab == DB_TAB_VARIABLES;
+}
+inline const char* database_numbered_key(int tab) {
+    return tab == DB_TAB_VARIABLES ? "variables" : "switches";
+}
+inline const char* database_numbered_label(int tab) {
+    return tab == DB_TAB_VARIABLES ? "Variablen" : "Schalter";
+}
+inline const char* database_numbered_hint(int tab) {
+    return tab == DB_TAB_VARIABLES
+        ? "Variablen werden über ihre Nummer (1..999) gewählt. Der Name ist die Adresse der Engine."
+        : "Schalter werden über ihre Nummer (1..999) gewählt. Der Name ist die Adresse der Engine.";
+}
+
+// Wie viele Nummern schon einen Namen tragen (für die Kopfzeile).
+inline int database_numbered_named_count(const NumberedRegistry& reg) {
+    int n = 0;
+    for (int i = 1; i <= EC_NUMBERED_MAX; ++i)
+        if (!reg.name_of(i).empty()) ++n;
+    return n;
+}
+
+struct NumberedRenameResult {
+    bool ok = false;
+    bool changed = false;
+    std::string error;
+};
+
+// B5: Namen einer Nummer setzen. Leerer Name macht die Nummer wieder unbenannt.
+// Ein Name darf nur EINER Nummer gehören: die Engine adressiert über den Namen,
+// und NumberedRegistry::number_of liefert sonst immer nur die erste Nummer.
+// Doppelte Namen werden darum abgelehnt statt stillschweigend aliased.
+inline NumberedRenameResult database_numbered_rename(NumberedRegistry& reg, int number,
+                                                     const std::string& raw) {
+    NumberedRenameResult r;
+    if (!reg.valid(number)) { r.error = "Ungültige Nummer."; return r; }
+    const std::string name = database_trim(raw);
+    if (name.empty()) {
+        r.ok = true;
+        r.changed = !reg.name_of(number).empty();
+        if (r.changed) reg.set_name(number, std::string());
+        return r;
+    }
+    if (!database_single_line(name)) { r.error = "Der Name muss einzeilig sein."; return r; }
+    const int other = reg.number_of(name);
+    if (other != 0 && other != number) {
+        r.error = "Der Name gehört bereits zu Nummer " + std::to_string(other) + ".";
+        return r;
+    }
+    r.ok = true;
+    r.changed = reg.name_of(number) != name;
+    if (r.changed) reg.set_name(number, name);
+    return r;
 }
 
 // --- Feldbausteine ---------------------------------------------------------
