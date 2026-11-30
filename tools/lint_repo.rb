@@ -39,7 +39,6 @@ MOJIBAKE_WHITELIST = %w[
   tools/scan_mojibake_bytes.rb
   tools/lint_repo.rb
   docs/BACKLOG.md
-  docs/HANDOFF_Naechste_KI.md
 ].freeze
 
 # CRLF ist nur hier erlaubt (Windows-Skripte und das Editor-Manifest).
@@ -223,7 +222,7 @@ end
 
 # ------------------------------------------------------------ 7. Grundausstattung
 puts '== Grundausstattung =='
-%w[README.md docs/BACKLOG.md docs/HANDOFF_Naechste_KI.md docs/architecture.md
+%w[README.md docs/BACKLOG.md docs/ROADMAP.md docs/architecture.md
    build.ps1 src/editor/RuneEditor.exe.manifest .github/workflows/ci.yml
    tools/test_all.rb tools/json_test.cpp].each do |p|
   if File.exist?(p)

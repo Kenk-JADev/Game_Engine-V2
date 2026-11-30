@@ -1,0 +1,384 @@
+# ROADMAP — Rune3D näher an RPG Maker XP bringen
+
+**Zweck dieses Dokuments:** eine einzige, verbindliche Übersicht darüber,
+**was sich verbessern lässt, was fehlt und was noch hinzugefügt wird**, damit
+
+1. die Engine **genau wie RPG Maker XP über Ruby-Code (RGSS)** benutzbar wird
+   (Teil A), und
+2. der **Windows-Editor** als Werkzeug für die Spielentwicklung **deutlich
+   einfacher und angenehmer** zu bedienen ist (Teil B).
+
+Dieses Dokument ersetzt die verstreuten Etappen- und Handoff-Notizen. Es ist
+nach vorn gerichtet: jeder Eintrag nennt den **Stand heute**, die **Lücke** und
+den **Ausbau**. Die Priorität (Hoch / Mittel / Niedrig) sagt, was zuerst kommt.
+Detailquellen bleiben `docs/XP_VERGLEICH.md` (Systemvergleich),
+`docs/XP_RECHERCHE.md` / `docs/XP_EDITOR_RECHERCHE.md` (XP-Originalverhalten),
+`docs/STUFENPLAN_EDITOR_UND_XP_SCRIPTS.md` (RGSS-Stufen S1–S8) und
+`docs/architecture.md`.
+
+**Statussymbole:** ✅ vorhanden · ⚠️ teilweise / anders · ❌ fehlt.
+
+**Grundstand heute:** 103 Event-Befehle in 11 Bereichen, alle an die Engine
+angebunden; F9 pflegt alle 13 XP-Datenbankregister; RGSS-Schicht für
+`$game_*`/`$data_*`/`Graphics`/`Input`/`Audio` vorhanden; XP-Defaultscripts als
+Manifest analysiert, aber **noch nicht als Spielablauf lauffähig**. Der Editor
+hat Hauptfenster, Kartenbaum, 3D-Viewport, F2–F11-Dialoge, Undo/Redo und
+Playtest mit Sperre.
+
+---
+
+# Teil A — Engine „genau wie RPG Maker XP" in Ruby (RGSS)
+
+Ziel: Ein XP-Nutzer soll seine gewohnten RGSS-Skripte (`$game_*`, `$data_*`,
+`RPG::*`, `Bitmap`/`Sprite`/`Window`, `Scene_*`, `Audio`/`Graphics`/`Input`)
+schreiben können und sie laufen — sinngemäß in 3D, wo XP 2D-Kacheln benutzt.
+Bewusste 3D-Abweichungen stehen am Ende (Abschnitt A10).
+
+## A1. Datenmodell `$data_*` und `RPG::*` — Priorität: Hoch
+
+| Bereich | Stand heute | Lücke | Ausbau |
+|---|---|---|---|
+| `$data_actors/items/skills/states` | ✅ Hash über String-IDs | XP nutzt Integer-Indizes in Arrays | Index-Adapter: `$data_actors[1]` liefert wie XP den ersten Eintrag (ID↔Index-Brücke), damit Originalskripte nicht brechen |
+| `$data_weapons/$data_armors` | ⚠️ in `rgss.rb` noch `{}` (leer), obwohl die Datenbank Waffen/Rüstungen hat | Skripte sehen keine Waffen/Rüstungen | `load_data_globals` füllt beide aus `Database.database` (wie actors/items) |
+| `$data_classes/$data_enemies/$data_troops` | ❌ nicht als RGSS-Globale | Klassen-/Gegner-/Truppen-Skripte laufen ins Leere | Globale ergänzen (Daten sind in der Datenbank vorhanden) |
+| `$data_animations/$data_tilesets` | ❌ | Animations-/Tileset-Skripte ohne Daten | Globale ergänzen, sobald Animationen/Tilesets Spielwirkung haben (A6, B7) |
+| `RPG::Actor/Weapon/Armor/Class/Skill/...` | ❌ nur rohe Hashes | XP-Skripte erwarten Objekte mit Methoden (`actor.name`, `weapon.atk`, `skill.mp_cost`) | `RPG::*`-Datenklassen als Adapter über JSON (Stufe S3): Laden/Speichern verlustfrei, Felder als Methoden, String-IDs↔Index |
+| `$data_system` | ✅ Einzeldatensatz | Startparty/Titel-/Kampfmusik/SE werden nicht überall ausgewertet | Systemwerte an Szenen/Audio anbinden (Startparty, Titel-BGM, Kampf-BGM/ME) |
+
+**Dateien:** `game/engine/rgss.rb` (`load_data_globals`), `game/engine/rpg/`
+(typisierte Schicht als Zielmodell), `game/data/database.json`.
+
+## A2. Spielobjekte `$game_*` — Priorität: Mittel
+
+| Bereich | Stand heute | Lücke | Ausbau |
+|---|---|---|---|
+| `$game_system/switches/variables/self_switches` | ✅ live gekoppelt | — | — |
+| `$game_party` | ✅ Gold/Items/Skills/Steps | `actors`-Array-Verhalten, `item_number`-Aliases | XP-Methodennamen vervollständigen (`gain_item`/`lose_item` sind da; `armor_number`/`weapon_number` ergänzen) |
+| `$game_player` | ✅ Position/Richtung/transparent/through | `moving?` immer false, `center` No-Op, `screen_x/y` fehlt | Bewegungsstatus echt, Bildschirmkoordinaten für Skripte |
+| `$game_map` | ✅ events/encounter_step/width/height | `tile_id`/`passable?` pro Kachel, `events`-Iteration wie XP | 3D-Passage auf XP-`passable?(x,y,d)` abbilden; `map_id`/`setup`-Verhalten |
+| `$game_screen` | ⚠️ Wetter/Tone | Flash/Shake/Pictures ohne RGSS-Wirkung | `start_flash`/`start_shake`/`pictures` an `ScreenFx`/`Pictures` koppeln |
+| `$game_temp` | ✅ Calling-Flags wirksam | `message_text`-Warteschlange wie XP | Nachrichten-Queue für Skripte, die Text direkt setzen |
+| `$game_troop`/`$game_battle` | ❌ | Kampf-Skripte erwarten diese Globalen | Kampfzustand als RGSS-Objekte exposing (Gegner, Runden, Ergebnis) |
+
+**Dateien:** `game/engine/rgss.rb`, `game/engine/battle.rb`, `game/main.rb`.
+
+## A3. RGSS-Grafik: Bitmap/Sprite/Window/Viewport & Hilfsklassen — Priorität: Hoch
+
+Heute sind `Bitmap`, `Sprite`, `Window`, `Window_Selectable`, `Viewport`
+Rümpfe in `game/engine/graphics.rb`: `Bitmap` lädt **keine Dateien**, hat kein
+`blt`/`stretch_blt`/Pixelzugriff; `Sprite.draw` malt nur eine Farbfläche statt
+des Bildes; `Window` zeichnet Textzeilen über die Engine-UI. Damit laufen
+eigene RGSS-Zeichenskripte (eigene Menüs, HUDs, Kampfenster) nicht korrekt.
+
+| Klasse | Stand heute | Lücke | Ausbau |
+|---|---|---|---|
+| `Bitmap` | ⚠️ nur Breite/Höhe/Farbe | `Bitmap.new("datei.png")`, `blt`, `stretch_blt`, `fill_rect`, `draw_text` echt, `get_pixel`/`set_pixel`, `text_size`, `font` | C++-Bildbindung (D3D11-Textur + CPU-Blit) über `src/ruby/vm.cpp`; Stufe S4 |
+| `Sprite` | ⚠️ Farbfläche | echtes Bitmap zeichnen, `src_rect`, `tone`, `blend_type`, `bush_depth`, `flash` | Bitmap-Textur im 2D-Overlay blitten; `src_rect`-Ausschnitt |
+| `Window` | ⚠️ Textzeilen | `contents`-Bitmap, `windowskin`, `open?`/`close?`, `pause`, `active`, Cursor-Scrollen | Fenster auf RGSS-Windowskin + Inhalts-Bitmap; Stufe S7 |
+| `Window_Selectable` | ⚠️ Index/Cursor | `top_row`-Scrollen, `item_max`, `refresh`-Vertrag | Text-Clipping + Scrollen; XP-Listenverhalten |
+| `Viewport` | ⚠️ Rechteck/z/opacity | `rect`, `color`, `tone`, echtes Clipping | Viewport als Scher-Region im Overlay |
+| `Font` | ❌ | Standard-Schrift, `name/size/bold/italic/color`, `Font.default_*` | Schriftart-Registry (Systemschriften + Projekt-`Fonts/`) |
+| `Color`/`Tone`/`Rect`/`Table` | ❌ | werden von fast allen XP-Skripten benutzt | Wertklassen mit RGSS-Vertrag (`Color.new(r,g,b,a)`, `Tone`, `Rect.set`, `Table[x,y,z]`) |
+| `Plane`/`Tilemap` | ❌ | Hintergrundebene / Kachel-Ebenen | `Plane` als scrollende Bild Ebene; `Tilemap` bewusst auf 3D-Terrain adaptieren (A10) |
+
+**Dateien:** `game/engine/graphics.rb`, `src/ruby/vm.cpp`, `src/gfx/` (Overlay),
+`game/engine/image_loader.rb`. **Meilenstein S4/S7** aus dem Stufenplan.
+
+## A4. `Graphics` / `Input` / `Audio` — Priorität: Mittel
+
+| Modul | Stand heute | Lücke | Ausbau |
+|---|---|---|---|
+| `Graphics` | ✅ frame_rate/count, fadeout/fadein, brightness | `freeze`/`transition` sind No-Op; `Graphics.width/height`, `play_movie` | freeze = Frame einfrieren, transition = Überblendung (Stufe S5); Auflösung als 640×480-Vertrag |
+| `Input` | ✅ Konstanten, trigger?/press?/repeat?/dir4 | `dir8`, `Input.update`-Vertrag, Tasten-Mapping | dir8 + vollständiges RGSS-Tastenmodell |
+| `Audio` | ✅ Datei (WAV/OGG/MP3), Pitch, fade, memorize/restore | `Audio.bgm_pos`/`se_pos` selten gebraucht | Rest-API nachziehen, wo Skripte sie erwarten |
+
+**Dateien:** `game/engine/rgss.rb` (Graphics/Input/Audio), `game/engine/audio_files.rb`.
+
+## A5. Szenen & Menü — Priorität: Hoch
+
+XP hat 16 Szenen; Rune3D hat Title/File/Map/Gameover und ein Esc-Menü. Damit
+eigene Skripte und ein vollständiges Spielgefühl entstehen, fehlen:
+
+| Szene | Stand heute | Ausbau |
+|---|---|---|
+| `Scene_Item` | ⚠️ im Menü integriert | eigenständige, per Skript überschreibbare Szene |
+| `Scene_Skill` | ⚠️ nur Ansehen | Fertigkeiten außerhalb des Kampfes anwenden (Heilung) |
+| `Scene_Equip` | ❌ | Ausrüstung anlegen/wechseln (braucht A1/A6-Waffen/Rüstungen) |
+| `Scene_Status` | ⚠️ HP/MP/Level | Detailwerte (ATK/DEF/EVA/EXP-Balken), Gesichter als Bilddateien |
+| `Scene_Shop` | ⚠️ als `UI.shop`-Fenster | eigene Szene, per Skript erweiterbar |
+| `Scene_Name` | ⚠️ als `UI.name_input` | eigene Szene; Umlaute/Unicode in der Namenseingabe |
+| `Scene_End` | ❌ | Beenden-Dialog (New Game/Continue/Shutdown wie Titel) |
+| `Scene_Debug` | ❌ | Debug-Szene (Schalter/Variablen/Items testen) — großer DX-Gewinn |
+| `Scene_Battle` | ⚠️ Grundgerüst | siehe A6 |
+| Menü-Gedächtnis | ⚠️ startet immer bei 0 | `@@menu_index`/letzten Menüpunkt merken |
+
+**Dateien:** `game/engine/scene_*.rb`, `game/main.rb` (`menu_items`),
+`game/engine/ui.rb`, `game/engine/shop.rb`, `game/engine/name_input.rb`.
+
+## A6. Kampf — Priorität: Hoch
+
+| Merkmal | Stand heute | Lücke | Ausbau |
+|---|---|---|---|
+| Befehle je Held | ⚠️ Angreifen/Fertigkeit/Item/Flucht | **Wache (Guard)** fehlt | Guard mit Schadensreduktion bis zur nächsten Runde |
+| Skills | ⚠️ MP/Power/Art/Ziel | Elemente, Erfolgsrate, Status-Plus/Minus vollständig | Element-Resistenzen, Trefferchance, Zustandschancen wie `$data_skills` |
+| Zustände | ⚠️ poison/regen/atk_up/def_up | Schlaf/Stille/Paralyse, `restriction`, Auto-Heilung, Slip-Damage | XP-`$data_states`-Vertrag (Sperr-Regeln, Rang, Heilchance) |
+| Parameter | ⚠️ Basiswerte direkt | Str/Dex/Agi/Int → Atk/Def/Hit/Eva; Ausrüstung wirkt | Klassentabellen + Ausrüstungs-Boni (braucht A1 Klassen) |
+| Gegner-KI | ⚠️ greift zufällig an | Aktionstabelle mit Bedingungen (HP-%, Runde, Zustand) | `$data_enemies`-Aktionen mit Bedingungen und Zielen |
+| Animationen | ❌ | Animation1/Animation2 je Battler | Treffer-/Skill-Animationen (Billboard + Partikel) |
+| Battleback/BGM/ME | ⚠️ Befehle da | 3D-Kampfumgebung + Kampf-Musik koppeln | Karte als Kulisse, Kampf-BGM/End-ME aus System |
+| Level-Up | ⚠️ prozentuales Wachstum | XP rechnet aus `RPG::Class`-Kurven | Klassen-Parameterkurven je Stufe (F9-Reiter) |
+
+**Dateien:** `game/engine/battle.rb`, `game/engine/party.rb` (`level_up!`),
+`game/engine/state.rb`, `game/data/database.json`.
+
+## A7. Event-Befehle — Restlücken — Priorität: Mittel
+
+Die 90 XP-Befehle sind vorhanden und wirken. Verbleibende Feinheiten:
+
+| Befehl | Stand heute | Lücke | Ausbau |
+|---|---|---|---|
+| Verzweigung (111) | ⚠️ 12 von 13 Arten | **Character**-Bedingung (Blickrichtung/Position eines Events) | 13. Art ergänzen |
+| Variable steuern (122) | ⚠️ const/random/self/variable/item | Quellen **Actor/Enemy/Character** | Operanden-Quellen ergänzen (Legacy-Interpreter + typisierte Schicht angleichen) |
+| Event positionieren (202) | ❌ | Event auf der Karte versetzen | Befehl + Editor-Fenster |
+| ConditionalBranch im Editor | ⚠️ flaches Fenster | legt beim Neueinfügen keine `then`/`else`-Arrays an; keine Bedingungs-Tabs | grafische Unions (siehe B4) |
+
+**Dateien:** `game/engine/event_runtime.rb`, `game/engine/interpreter.rb`
+(`QUELLEN`), `game/engine/rpg/event_commands/`, `docs/befehle.json`.
+
+## A8. XP-Defaultscripts lauffähig machen (S1–S8) — Priorität: Hoch
+
+Die 90 XP-Defaultscripts (`XP-Defaultscript/`) sind als Manifest analysiert.
+**Als Spielablauf läuft noch keine XP-Datei.** Stufen aus dem Stufenplan:
+
+| Stufe | Inhalt | Stand |
+|---|---|---|
+| S1 | Manifest (`xp_manifest.rb`): definition/needs_rgss/blocked | ✅ |
+| S2 | Wrapper 000–004 (`GameTemp/System/Switches/Variables/SelfSwitches`) live gekoppelt | ✅ |
+| S3 | `RPG::*`-Datenmodell als JSON-Adapter (→ A1) | ❌ offen |
+| S4 | `Bitmap` echt: Dateiladen, blt, draw_text, Pixel (→ A3) | ❌ offen |
+| S5 | `Graphics.freeze/transition`, Audio-Pitch (Pitch ✅, freeze ❌) | ️ teilweise |
+| S6 | Szenenadapter: `$scene.main` als Fiber pro Engine-Tick | ✅ |
+| S7 | `Window_*`-Klassen (015–031) auf Rune3D-Fenster (→ A3) | ❌ offen |
+| S8 | `Tilemap`/`Plane` als 3D-Adapter (→ A10) | ❌ offen |
+
+**Volle RGSS-Kompatibilität wird erst behauptet, wenn S1–S8 getestet sind.**
+Eigene, funktional gleichwertige Grundgerüste in XP-Reihenfolge/Architektur
+(statt wörtlicher Kopie der Originalquellen). `089 - Main` bleibt im Editor
+gesperrt, läuft aber als frame-sicherer Fiber-Einstieg.
+
+**Dateien:** `game/engine/xp_manifest.rb`, `game/engine/scripts.rb`,
+`game/engine/graphics.rb`, `tools/xp_contract_test.rb`, `tools/xp_scripts_test.rb`.
+
+## A9. Speichern/Laden & Dateischutz — Priorität: Mittel
+
+- Spielstände sichern `$game_*`/Party/Zustände; RGSS-Sprites/Fenster/$scene sind
+  flüchtig (korrekt). **Lücke:** Marshal-ähnliche `RPG::*`-Objekte im Savegame,
+  Gesichter in der Slot-Vorschau.
+- `Project.touch` (system.json) ist nicht atomar — Abbruch kann eine
+  unvollständige Datei hinterlassen. **Ausbau:** atomare Ablage/Transaktion
+  unter Wahrung der `last_played`-Kompatibilität.
+
+**Dateien:** `game/engine/project.rb`, `game/engine/scene_file.rb`,
+`src/editor/document_store_win.h`.
+
+## A10. Bewusste 3D-Abweichungen (bleiben — dokumentieren, nicht „fixen")
+
+| XP (2D) | Rune3D (3D) | Haltung |
+|---|---|---|
+| Tilemap/Autotiles | Splat-Weightmap + Höhen | `Tilemap` als Adapter, kein 2D-Kachelraster |
+| Charakter-Bitmap (4 Richtungen) | Billboard-Sprites im Raum | echte Figuren-Grafiken statt Quader (Ausbau) |
+| Karte scrollen | Kamera-Scroll/Fokus | andere Mechanik, gleiches Ziel |
+| Kachel-Passierbarkeit 4 Richtungen | `blocked`-Zonen + Objekt-Hindernisse | 3D-native Lösung |
+| `$game_party.steps` pro Kachel | physischer Schritt (0,60 m) | Encounter zählt pro Kachel; `steps` feiner — bewusst |
+| Battleback (2D-Bild) | 3D-Kampfumgebung | Karte als Kulisse |
+
+---
+
+# Teil B — Windows-Editor: Design & Bedienbarkeit
+
+Ziel: Der Editor soll sich **so einfach anfühlen wie RPG Maker XP** — klare
+Ebenen/Modi, direkte Bedienung auf der Karte, wenig Tipparbeit, sichtbare
+Zustände, keine abgeschnittenen Dialoge. Die 3D-Arbeitsfläche bleibt; die
+Bedienung wird XP-ähnlicher, nicht 2D nachgebaut.
+
+## B1. Hauptfenster & Layout — Priorität: Hoch
+
+- **Heute:** Palette links über Kartenbaum, 3D-Viewport Mitte, Inspektor rechts,
+  Splitter verstellbar; Aufteilung wird **nicht gespeichert** (nach Neustart
+  Standard).
+- **Ausbau:**
+  - Fenster-Layout (Splitter, Palette-/Baumhöhe, Fenstergröße/-position) in
+    Benutzereinstellungen persistieren (`editor_settings.json`).
+  - Bereichsüberschriften und klare visuelle Trennung (XP: Palette oben, Baum
+    unten); dunkles/entspanntes Farbschema optional.
+  - Statusleiste mit Karte/Koordinaten/Werkzeug/Modus dauerhaft sichtbar.
+  - Andockbare Panels (Inspektor ein-/ausblendbar) für kleine Schirme.
+
+**Dateien:** `src/editor/editor_main.cpp`, `main_layout.h`, `main_panel_win.h`.
+
+## B2. Werkzeugleiste & Modi — Priorität: Hoch
+
+- **Heute:** fünf Werkzeug-Icons, Modus-Menü (Gelände/Objekte/Events),
+  Maßstab-Menü; XP trennt Ebenenknöpfe und Zeichenwerkzeuge.
+- **Ausbau:**
+  - **Zeichenwerkzeuge** wie XP: Stift / Rechteck / Ellipse / Füllen / Auswahl
+    als eigene Knöpfe (für Boden-Malen und Block-Zonen).
+  - **Ebenen-/Modusgruppe** einrastend mit Icons (Ereignisebene = blauer Würfel),
+    synchron mit Menü/Palette; aktive Ebene immer sichtbar.
+  - **Bearbeiten-Gruppe** (Ausschneiden/Kopieren/Einfügen/Undo/Redo) in der
+    Toolbar; Menü „Bearbeiten" und „Zeichnen" ergänzen (fehlen heute).
+  - Tooltips mit Tastenkürzel an jedem Knopf; keine ausgegrauten Pseudo-Einträge.
+
+**Dateien:** `editor_main.cpp` (`create_toolbar`, `TOOLBAR_ITEMS`),
+`editor_modes.h`, `icon_alpha.h`.
+
+## B3. Kartenbaum — Priorität: Mittel
+
+- **Heute:** Neu/Umbenennen/Löschen, Doppelklick = Eigenschaften, Rechtsklick
+  wählt; Ein-/Ausrücken per Tab/Kontextmenü.
+- **Ausbau (XP-Verhalten):**
+  - Rechtsklick: **Neue Karte als Unterkarte**, **Kopieren/Einfügen**, Löschen,
+    Eigenschaften, Startkarte festlegen.
+  - **Karten per Drag&Drop umhängen** (Elternkarte wechseln).
+  - Karten-Gruppen/Ordner, Startkarte fett (✅), Icon je Karte.
+  - Mehrfachauswahl für Löschen/Verschieben.
+
+**Dateien:** `main_tree_win.h`, `map_tree.h`, `map_tree_icons.h`.
+
+## B4. Event-Editor (F6) & Befehls-Einstellfenster — Priorität: Hoch
+
+- **Heute:** Seiten/Bedingungen/Trigger, 103 Befehle, F6-Picker mit 3 Tabs,
+  Einstellfenster je Befehl; Zweige/Leer-Slots anklickbar.
+- **Ausbau:**
+  - **Grafische Listen-Editoren** statt Mehrzeiler: Bewegungsroute (Wegpunkte
+    per Klick/Icons), Shop-Waren, Wahlzweige, MoveSteps.
+  - **Diskriminierte Unions / Tabs je Variante:** ConditionalBranch
+    (Bedingungsart → passende Felder, `then`/`else` automatisch anlegen),
+    ControlVariables-Operand, MoveStep, ForceAction, Targets.
+  - **Event-Bedienung auf der Karte:** Doppelklick auf freies Feld = neues Event
+    (✅), Ziehen verschiebt (✅), **Rechtsklick-Kontextmenü** (Bearbeiten/Neu/
+    Kopieren/Einfügen/Löschen/Startposition) vervollständigen.
+  - Befehlsliste: Suchen/Filter, Umsortieren per Drag, Mehrfachauswahl,
+    Kopieren/Einfügen von Befehlen und ganzen Events.
+  - Seitenvorschau (Bedingungen als lesbare Zeile), Trigger-Icon je Seite.
+
+**Dateien:** `event_command_settings.h`, `event_command_settings_win.h`,
+`event_form.h`, `event_view_win.h`, `map_interaction.h`.
+
+## B5. Datenbank (F9) — Priorität: Hoch
+
+- **Heute:** 13 Register in XP-Reihenfolge, Liste links/ Formular rechts;
+  **keine Scrollleisten**, nicht veränderbar → auf kleinen Schirmen/150–200 %
+  DPI werden untere Knöpfe abgeschnitten. Sechs Register ohne Spielwirkung.
+- **Ausbau:**
+  - **Scrollbare, resizable Dialoge** (Muster `event_layout.h`: Rand-Resize,
+    Scrollbereich, Rad/Shift-Rad, Fokus-Nachführung) für F9 (und F2/F7/F11).
+  - **Registerkarte Schalter/Variablen**: zentrale Liste aller 999 Nummern zum
+    Umbenennen (`NumberedRegistry` ist vorhanden).
+  - **Auswahlfelder als Dropdowns** (statt Textfeld mit Werteliste) für
+    Art/Ziel/Platz/Klasse, mit gültigen Werten aus der Datenbank.
+  - **„Change Maximum"** für Listengrößen (XP-Verhalten) statt nur Neu/Löschen.
+  - Spielwirkung der sechs Register (classes/weapons/armors/animations/tilesets/
+    system) — eng mit Teil A verzahnt; Hinweiszeile „noch ohne Wirkung" entfällt
+    dann je Register.
+  - Doppelklick bearbeitet, Pfeile sortieren, Rechtsklick Neu/Löschen/Kopieren.
+
+**Dateien:** `database_catalog.h`, `database_layout.h`, `database_form.h`,
+`event_numbered_registry.h`, `editor_main.cpp` (`open_database_dialog`).
+
+## B6. Script-Editor (F11) — Priorität: Mittel
+
+- **Heute:** nummerierte Liste, Suche/Ersetzen, Rechtsklick, RGSS-Code;
+  **keine Syntaxfarben**.
+- **Ausbau:**
+  - **Syntax-Highlighting** für `def`/`if`/`class`/Kommentare/Strings/Zahlen
+    (geplant als Stufe 44).
+  - Zeilennummern-Spalte (✅), aktuelle Zeile/Spalte, Fehlerzeile markieren.
+  - **Suchen/Ersetzen über alle Skripte**, Sprung zur Fehlerzeile aus dem
+    Backtrace-Fenster.
+  - Skript-Reihenfolge per Drag, Neu/Löschen/Kopieren/Einfügen, Autoload-Flag.
+  - Optional: einfache Autovervollständigung der RGSS-API (`$game_*`, Klassen).
+
+**Dateien:** `script_dialog_win.h`, `script_document.h`, `scripts.rb`.
+
+## B7. Tileset/Grafik (F7) & Material (F3) — Priorität: Mittel
+
+- **Heute:** F7 Boden-Textur/Kachelgröße/eigene Kacheln; F3 Materialbasis mit
+  Import; F5 zeigt 2D-Prefab-Silhouette.
+- **Ausbau:**
+  - **Tileset-Editor mit Grafikvorschau im 8-Spalten-Raster** (XP), eigene
+    Grafiken aus `Graphics/Tilesets`, Autotile-/Terrain-Felder sichtbar.
+  - **Grafik-Asset-Browser** (Pictures/Characters/Faces/Animations/Battlers/
+    Windowskins/Tilesets) mit Vorschau, Import per Drag&Drop, Ordnerstruktur.
+  - Weiche Boden-Übergänge im Terrain-Shader statt harter Splat-Ränder.
+  - Einheitliche Material-/Grafikverweise mit Projektordnern (✅ teilweise).
+
+**Dateien:** `tile_form.h`, `material_document.h`, `texture_preview.h`,
+`prefab_preview.h`, `event_asset_browser_win.h`, `src/gfx/` (Terrain-Shader).
+
+## B8. Playtest & Diagnose (F4/F10) — Priorität: Mittel
+
+- **Heute:** Playtest sperrt den Editor mit Fenster „Playtest läuft" + Beenden
+  (✅ neu); F10 Issue-Scan; Fehlerindicator oben rechts.
+- **Ausbau:**
+  - **Playtest-Optionen:** Startkarte/Startposition wählen, mit/ohne Titel,
+    Debug-Modus, Battle-Test direkt.
+  - **F10 als Live-Problemliste:** Klick springt zum Event/Befehl/Objekt,
+    Severity-Filter, „alle beheben"-Hinweise; MapCheck-Regeln sichtbar.
+  - **Backtrace-Fenster** für RGSS-Fehler mit Skript/Zeile und Sprung in F11.
+  - Konsolen-/Log-Ansicht im Editor (letzten Meldungen, Filter).
+
+**Dateien:** `editor_main.cpp` (`start_playtest`, `playtest_proc`, Issues),
+`game/engine/issues.rb`, `game/engine/mapcheck.rb`.
+
+## B9. Übergreifende UX — Priorität: Hoch
+
+- **DPI & Skalierung:** alle Dialoge nach `main_layout_scale`/`ui_px`, keine
+  abgeschnittenen Controls bei 100/125/150/200 %; gemeinsame Dialograhmen
+  (Mindestgröße, Scrollen, Fokus-Nachführung) für F2/F7/F9/F11.
+- **Undo/Redo durchgängig:** über Splats/Höhe/NPCs/Events/Befehle/Datenbank
+  (heute Karte 50 Schritte); sichtbarer Verlauf, Strg+Z/Y überall.
+- **Benutzereinstellungen:** Layout, zuletzt geöffnetes Projekt, Maßstab,
+  Werkzeug, Raster, Farben persistieren.
+- **Tastenkürzel wie XP** wo möglich (ohne bestehende F-Belegung zu brechen);
+  Kürzel-Übersicht in F1.
+- **Hilfen:** F1 kontextsensitiv, Tooltips, geführter Erststart (Projekt anlegen,
+  erste Karte, erstes Event, Playtest).
+- **Sprache:** durchgehend Deutsch, klare Begriffe (Ereignis/Schalter/Variable/
+  Self-Switch wie XP), keine technischen Rohbegriffe in der Oberfläche.
+- **Moderne Controls:** Manifest für aktuelle Windows-Optik (✅), konsistente
+  Schriften/Abstände, Fokus-Rechtecke, Tastatur-Navigation in Listen.
+
+**Dateien:** `main_layout.h`, `event_layout.h`, `RuneEditor.exe.manifest`,
+`editor_main.cpp`, `document_store_win.h`.
+
+---
+
+# Prioritäten-Vorschlag (Reihenfolge)
+
+**Zuerst (Hoch, großer Hebel):**
+1. A1 `$data_*` vervollständigen + `RPG::*`-Adapter (S3) — Fundament für alles.
+2. A3 RGSS-Grafik echt (Bitmap/Sprite/Window, S4/S7) + Color/Tone/Rect/Font.
+3. A5 Szenen (Equip/Item/Status/Shop/Name/End/Debug) + A6 Kampf (Guard, KI,
+   Elemente, Animationen) — sichtbares Spielgefühl.
+4. B1/B2/B9 Editor-Layout, Werkzeuge, DPI/Undo/Einstellungen — tägliche DX.
+5. B4/B5 grafische Befehls-/Datenbank-Bedienung (Unions, Scrollen, Dropdowns).
+
+**Danach (Mittel):** A2 `$game_*`-Feinheiten, A4 Graphics.freeze/Input.dir8,
+A7 Befehls-Restlücken, A8 restliche XP-Stufen, B3 Kartenbaum, B6 Syntaxfarben,
+B7 Tileset/Asset-Browser, B8 Playtest-/Diagnose-Ausbau, A9 Dateischutz.
+
+**Bewusst zurückgestellt:** echte 2D-Tilemap/Plane (A10 — 3D-Adapter genügt),
+Marshal-Savegames (JSON bleibt), Hardware-GPU-/DPI-Live-Tests (bleiben manuell).
+
+# Leitplanken
+
+- **Eine Quelle der Wahrheit:** neue Befehle zuerst in `docs/befehle.json`, dann
+  synchron in `MapCheck::CMD_TYPES`, `EvType`/`EV_TYPES`, `ISSUE_CMD_TYPES`,
+  `interpreter.rb`, `cmd_map` (`tools/befehle_test.rb`/`sync_test.rb` prüfen).
+- **Datentreue:** unveränderte JSON-Felder nie zurückschreiben; LF/2-Spaces;
+  alte Karten/Befehle/Spielstände dürfen nicht brechen.
+- **Tests je Schritt:** kopflose Ruby-/C++-Tests + Windows-Crosskompilierung;
+  CI-Grün ersetzt keinen interaktiven Windows-/DPI-/Hardware-GPU-Test.
+- **XP-Originalquellen** nicht wörtlich kopieren; eigene, funktional
+  gleichwertige Gerüste in dokumentierter XP-Architektur.

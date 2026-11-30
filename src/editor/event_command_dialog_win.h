@@ -132,7 +132,7 @@ static void ec_apply() {
         MessageBoxW(g_ec.win,
             L"Dieser Befehl ist in der Rpg-Schicht vorbereitet, aber das Karten-Event-System\n"
             L"führt ihn noch nicht. Er kann deshalb nicht in eine Karte eingefügt werden.\n"
-            L"Siehe docs/ETAPPE_43_ENGINE_PORTS.md (Abschnitt „Ehrliche Grenzen“).",
+            L"Siehe docs/ROADMAP.md (Teil A: RGSS-Kompatibilität).",
             L"Befehl vorbereitet", MB_OK | MB_ICONINFORMATION);
         return;
     }
