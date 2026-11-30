@@ -27,6 +27,7 @@
 #include "editor/event_form.h"
 #include "editor/event_clipboard.h"
 #include "editor/event_page_preview.h"
+#include "gfx/post_settings.h"
 #include "editor/event_layout.h"
 #include "editor/event_view_win.h"
 #include "editor/listbox_win.h"
@@ -3246,6 +3247,38 @@ void brush_tools_tests() {
           !map_marker_move(map, MapMarkerKind::Event, 5, 1.0, 1.0));
 }
 
+// == Teil C: Post-Processing-Einstellungen (Bloom/Vignette/Color) ==
+void post_settings_tests() {
+    using namespace rune::gfx;
+    PostSettings s;
+    check("Standard: alles aus", !s.any() && !s.bloom_on && !s.vignette_on && !s.color_on);
+    s.bloom_on = true;
+    check("Bloom an -> any()", s.any());
+    // Sanitize klemmt Werte.
+    PostSettings wild;
+    wild.bloom_threshold = 5.0f; wild.bloom_intensity = -3.0f;
+    wild.vignette_intensity = 9.0f; wild.vignette_radius = -1.0f; wild.vignette_softness = 0.0f;
+    wild.brightness = 4.0f; wild.contrast = 7.0f; wild.saturation = -2.0f; wild.temperature = 3.0f;
+    const PostSettings clean = post_sanitized(wild);
+    check("Bloom-Werte geklemmt", clean.bloom_threshold == 1.0f && clean.bloom_intensity == 0.0f);
+    check("Vignette-Werte geklemmt", clean.vignette_intensity == 1.0f && clean.vignette_radius == 0.0f &&
+          clean.vignette_softness == 0.05f);
+    check("Color-Werte geklemmt", clean.brightness == 1.0f && clean.contrast == 2.0f &&
+          clean.saturation == 0.0f && clean.temperature == 1.0f);
+    // NaN -> Standard.
+    PostSettings nan;
+    nan.bloom_threshold = NAN; nan.contrast = NAN; nan.saturation = NAN;
+    const PostSettings fixed = post_sanitized(nan);
+    check("NaN wird zum Standard", fixed.bloom_threshold == 0.70f && fixed.contrast == 1.0f &&
+          fixed.saturation == 1.0f);
+    // Gültige Werte bleiben.
+    PostSettings ok;
+    ok.bloom_threshold = 0.5f; ok.contrast = 1.2f; ok.saturation = 0.8f;
+    const PostSettings kept = post_sanitized(ok);
+    check("gültige Werte bleiben unverändert", kept.bloom_threshold == 0.5f &&
+          kept.contrast == 1.2f && kept.saturation == 0.8f);
+}
+
 // == B4: Befehls-Zwischenablage (Kopieren/Einfügen in der Befehlsliste) ==
 void event_command_copy_tests() {
     using namespace rune::editor;
@@ -4365,6 +4398,7 @@ int main(int argc, char** argv) {
     map_tree_icons_tests();
     icon_alpha_tests();
     brush_tools_tests();
+    post_settings_tests();
     event_command_copy_tests();
     event_page_preview_tests();
     event_clipboard_tests();

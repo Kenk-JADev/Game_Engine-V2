@@ -307,6 +307,88 @@ ShadowVSOut ShadowVS(VSIn i)
 }
 )";
 
+// ---------------------------------------------------------------- Post (Teil C)
+// Fullscreen-Pässe: Bright-Pass + Blur (Bloom) und Komposition (Bloom addieren,
+// Color Correction, Vignette). Lesen die Szene als Textur, schreiben aufs Ziel.
+const char* kPostShaderSource = R"(
+Texture2D    gScene   : register(t0);
+Texture2D    gBloomIn : register(t1);
+SamplerState gLinear  : register(s0);
+
+cbuffer PostCB : register(b0)
+{
+    float4 gBloom;    // x threshold, y intensity, z dirX, w dirY
+    float4 gVignette; // x intensity, y radius, z softness, w on
+    float4 gColor;    // x brightness, y contrast, z saturation, w temperature
+    float4 gFlags;    // x bloomOn, y vignetteOn, z colorOn, w unused
+    float4 gTexel;    // x texelX, y texelY
+};
+
+struct PostVSOut
+{
+    float4 clip : SV_POSITION;
+    float2 uv   : TEXCOORD0;
+};
+
+PostVSOut PostVS(uint id : SV_VertexID)
+{
+    PostVSOut o;
+    o.uv = float2((id << 1) & 2, id & 2);
+    o.clip = float4(o.uv * float2(2.0f, -2.0f) + float2(-1.0f, 1.0f), 0.0f, 1.0f);
+    return o;
+}
+
+// Bright-Pass: nur helle Anteile über der Schwelle behalten.
+float4 BrightPS(PostVSOut i) : SV_TARGET
+{
+    float3 c = gScene.Sample(gLinear, i.uv).rgb;
+    float l = dot(c, float3(0.299f, 0.587f, 0.114f));
+    float contrib = max(0.0f, l - gBloom.x) / max(l, 1e-4f);
+    return float4(c * contrib, 1.0f);
+}
+
+// Separabler 9-Tap-Gauß entlang gBloom.zw * gTexel.xy.
+float4 BlurPS(PostVSOut i) : SV_TARGET
+{
+    float2 dir = gBloom.zw * gTexel.xy;
+    float3 acc = gScene.Sample(gLinear, i.uv).rgb * 0.227027f;
+    acc += gScene.Sample(gLinear, i.uv + dir * 1.0f).rgb * 0.1945946f;
+    acc += gScene.Sample(gLinear, i.uv - dir * 1.0f).rgb * 0.1945946f;
+    acc += gScene.Sample(gLinear, i.uv + dir * 2.0f).rgb * 0.1216216f;
+    acc += gScene.Sample(gLinear, i.uv - dir * 2.0f).rgb * 0.1216216f;
+    acc += gScene.Sample(gLinear, i.uv + dir * 3.0f).rgb * 0.054054f;
+    acc += gScene.Sample(gLinear, i.uv - dir * 3.0f).rgb * 0.054054f;
+    acc += gScene.Sample(gLinear, i.uv + dir * 4.0f).rgb * 0.016216f;
+    acc += gScene.Sample(gLinear, i.uv - dir * 4.0f).rgb * 0.016216f;
+    return float4(acc, 1.0f);
+}
+
+// Komposition: Bloom addieren, Color Correction, Vignette.
+float4 CompositePS(PostVSOut i) : SV_TARGET
+{
+    float3 c = gScene.Sample(gLinear, i.uv).rgb;
+    if (gFlags.x > 0.5f)
+        c += gBloomIn.Sample(gLinear, i.uv).rgb * gBloom.y;
+    if (gFlags.z > 0.5f)
+    {
+        c += gColor.x;                              // Helligkeit
+        c = (c - 0.5f) * gColor.y + 0.5f;           // Kontrast
+        float l = dot(c, float3(0.299f, 0.587f, 0.114f));
+        c = lerp(float3(l, l, l), c, gColor.z);     // Sättigung
+        c.r += gColor.w * 0.10f;                    // Temperatur (warm)
+        c.b -= gColor.w * 0.10f;
+    }
+    if (gFlags.y > 0.5f)
+    {
+        float2 d = i.uv - 0.5f;
+        float dist = length(d) * 1.41421356f;       // 0 Mitte .. 1 Ecke
+        float v = smoothstep(gVignette.y, gVignette.y + gVignette.z, dist);
+        c *= 1.0f - v * gVignette.x;
+    }
+    return float4(saturate(c), 1.0f);
+}
+)";
+
 struct BoxVertex {
     Vec3 pos;
     Vec3 nrm;
@@ -346,6 +428,15 @@ struct SkyCB {
     float fog[4];              // Etappe 36: Nebel am Horizont
 };
 
+// Teil C: Post-Processing-Constant-Buffer (Reihenfolge = HLSL-PostCB).
+struct PostCB {
+    float bloom[4];
+    float vignette[4];
+    float color[4];
+    float flags[4];
+    float texel[4];
+};
+
 // Schattenkarte (Etappe 35): Auflösung als Konstante, damit Viewport,
 // Textur und Shader-Texel nicht auseinanderlaufen.
 constexpr int kShadowSize = 2048;
@@ -368,6 +459,24 @@ bool compile_stage(const char* entry, const char* target, ID3DBlob** out) {
         msg += " (";
         msg += hresult_text(hr);
         msg += "): ";
+        if (errors) msg += static_cast<const char*>(errors->GetBufferPointer());
+        log_error(msg);
+        if (errors) errors->Release();
+        return false;
+    }
+    if (errors) errors->Release();
+    return true;
+}
+
+// Teil C: kompiliert einen Post-Shader aus kPostShaderSource.
+bool compile_post_stage(const char* entry, const char* target, ID3DBlob** out) {
+    ID3DBlob* errors = nullptr;
+    UINT flags = D3DCOMPILE_ENABLE_STRICTNESS | D3DCOMPILE_OPTIMIZATION_LEVEL3;
+    HRESULT hr = D3DCompile(kPostShaderSource, std::strlen(kPostShaderSource), "rune_post.hlsl",
+                            nullptr, nullptr, entry, target, flags, 0, out, &errors);
+    if (FAILED(hr)) {
+        std::string msg = "Post-Shader-Fehler in ";
+        msg += entry; msg += " ("; msg += hresult_text(hr); msg += "): ";
         if (errors) msg += static_cast<const char*>(errors->GetBufferPointer());
         log_error(msg);
         if (errors) errors->Release();
@@ -497,6 +606,7 @@ bool Renderer::init(HWND hwnd, int width, int height, bool warp) {
     if (!create_targets(width, height)) return false;
     if (!create_shaders()) return false;
     if (!create_cube()) return false;
+    if (!create_post(width, height)) return false;
 
     m_width = width;
     m_height = height;
@@ -758,10 +868,160 @@ void Renderer::release_targets() {
     if (m_rtv) { m_rtv->Release(); m_rtv = nullptr; }
 }
 
+// Teil C: HDR-Szenenziel + Bloom-Ziele (halbe Auflösung) + Post-Shader.
+bool Renderer::create_post(int width, int height) {
+    if (width <= 0 || height <= 0) return false;
+    auto make_target = [&](int w, int h, ID3D11Texture2D*& tex,
+                           ID3D11RenderTargetView*& rtv, ID3D11ShaderResourceView*& srv) -> bool {
+        D3D11_TEXTURE2D_DESC td{};
+        td.Width = static_cast<UINT>(w); td.Height = static_cast<UINT>(h);
+        td.MipLevels = 1; td.ArraySize = 1;
+        td.Format = DXGI_FORMAT_R16G16B16A16_FLOAT;
+        td.SampleDesc.Count = 1;
+        td.Usage = D3D11_USAGE_DEFAULT;
+        td.BindFlags = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
+        HRESULT hr = m_device->CreateTexture2D(&td, nullptr, &tex);
+        if (FAILED(hr)) { log_error("Post-Textur fehlgeschlagen: " + hresult_text(hr)); return false; }
+        hr = m_device->CreateRenderTargetView(tex, nullptr, &rtv);
+        if (FAILED(hr)) { log_error("Post-RTV fehlgeschlagen: " + hresult_text(hr)); return false; }
+        hr = m_device->CreateShaderResourceView(tex, nullptr, &srv);
+        if (FAILED(hr)) { log_error("Post-SRV fehlgeschlagen: " + hresult_text(hr)); return false; }
+        return true;
+    };
+    if (!make_target(width, height, m_scene_tex, m_scene_rtv, m_scene_srv)) return false;
+    m_bloom_w = std::max(1, width / 2);
+    m_bloom_h = std::max(1, height / 2);
+    for (int i = 0; i < 2; ++i)
+        if (!make_target(m_bloom_w, m_bloom_h, m_bloom_tex[i], m_bloom_rtv[i], m_bloom_srv[i])) return false;
+
+    ID3DBlob* blob = nullptr;
+    if (!compile_post_stage("PostVS", "vs_5_0", &blob)) return false;
+    HRESULT hr = m_device->CreateVertexShader(blob->GetBufferPointer(), blob->GetBufferSize(), nullptr, &m_post_vs);
+    blob->Release();
+    if (FAILED(hr)) { log_error("Post-VS fehlgeschlagen: " + hresult_text(hr)); return false; }
+    auto make_ps = [&](const char* entry, ID3D11PixelShader*& ps) -> bool {
+        ID3DBlob* b = nullptr;
+        if (!compile_post_stage(entry, "ps_5_0", &b)) return false;
+        HRESULT h = m_device->CreatePixelShader(b->GetBufferPointer(), b->GetBufferSize(), nullptr, &ps);
+        b->Release();
+        if (FAILED(h)) { log_error(std::string("Post-PS fehlgeschlagen: ") + entry); return false; }
+        return true;
+    };
+    if (!make_ps("BrightPS", m_bright_ps)) return false;
+    if (!make_ps("BlurPS", m_blur_ps)) return false;
+    if (!make_ps("CompositePS", m_composite_ps)) return false;
+
+    D3D11_BUFFER_DESC cbd{};
+    cbd.ByteWidth = sizeof(PostCB);
+    cbd.Usage = D3D11_USAGE_DYNAMIC;
+    cbd.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
+    cbd.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
+    if (FAILED(m_device->CreateBuffer(&cbd, nullptr, &m_post_cb))) { log_error("Post-CB fehlgeschlagen"); return false; }
+    D3D11_SAMPLER_DESC sd{};
+    sd.Filter = D3D11_FILTER_MIN_MAG_MIP_LINEAR;
+    sd.AddressU = sd.AddressV = sd.AddressW = D3D11_TEXTURE_ADDRESS_CLAMP;
+    sd.MaxLOD = D3D11_FLOAT32_MAX;
+    if (FAILED(m_device->CreateSamplerState(&sd, &m_post_samp))) { log_error("Post-Sampler fehlgeschlagen"); return false; }
+    return true;
+}
+
+void Renderer::release_post() {
+    if (m_post_samp) { m_post_samp->Release(); m_post_samp = nullptr; }
+    if (m_post_cb) { m_post_cb->Release(); m_post_cb = nullptr; }
+    if (m_composite_ps) { m_composite_ps->Release(); m_composite_ps = nullptr; }
+    if (m_blur_ps) { m_blur_ps->Release(); m_blur_ps = nullptr; }
+    if (m_bright_ps) { m_bright_ps->Release(); m_bright_ps = nullptr; }
+    if (m_post_vs) { m_post_vs->Release(); m_post_vs = nullptr; }
+    for (int i = 0; i < 2; ++i) {
+        if (m_bloom_srv[i]) { m_bloom_srv[i]->Release(); m_bloom_srv[i] = nullptr; }
+        if (m_bloom_rtv[i]) { m_bloom_rtv[i]->Release(); m_bloom_rtv[i] = nullptr; }
+        if (m_bloom_tex[i]) { m_bloom_tex[i]->Release(); m_bloom_tex[i] = nullptr; }
+    }
+    if (m_scene_srv) { m_scene_srv->Release(); m_scene_srv = nullptr; }
+    if (m_scene_rtv) { m_scene_rtv->Release(); m_scene_rtv = nullptr; }
+    if (m_scene_tex) { m_scene_tex->Release(); m_scene_tex = nullptr; }
+    m_bloom_w = m_bloom_h = 0;
+}
+
+// Teil C: Post-Kette. Szene liegt in m_scene_srv; Ergebnis geht auf den
+// Backbuffer (m_rtv). Bloom nur wenn aktiv; Vignette/Color immer in der
+// Komposition. Fullscreen-Dreieck ohne Vertexbuffer (SV_VertexID).
+void Renderer::render_post() {
+    if (!m_scene_srv || !m_post_vs || !m_composite_ps || !m_post_cb) return;
+    const PostSettings p = post_sanitized(m_post);
+
+    m_context->IASetInputLayout(nullptr);
+    m_context->IASetVertexBuffers(0, 0, nullptr, nullptr, nullptr);
+    m_context->IASetIndexBuffer(nullptr, DXGI_FORMAT_UNKNOWN, 0);
+    m_context->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+    m_context->VSSetShader(m_post_vs, nullptr, 0);
+    m_context->VSSetConstantBuffers(0, 0, nullptr);
+    m_context->PSSetSamplers(0, 1, &m_post_samp);
+    m_context->PSSetConstantBuffers(0, 1, &m_post_cb);
+    m_context->OMSetBlendState(nullptr, nullptr, 0xFFFFFFFF);
+    m_context->RSSetState(nullptr);
+
+    auto set_cb = [&](float dirX, float dirY, float tx, float ty) {
+        D3D11_MAPPED_SUBRESOURCE m{};
+        if (FAILED(m_context->Map(m_post_cb, 0, D3D11_MAP_WRITE_DISCARD, 0, &m))) return;
+        PostCB cb{};
+        cb.bloom[0] = p.bloom_threshold; cb.bloom[1] = p.bloom_intensity;
+        cb.bloom[2] = dirX; cb.bloom[3] = dirY;
+        cb.vignette[0] = p.vignette_intensity; cb.vignette[1] = p.vignette_radius;
+        cb.vignette[2] = p.vignette_softness; cb.vignette[3] = p.vignette_on ? 1.0f : 0.0f;
+        cb.color[0] = p.brightness; cb.color[1] = p.contrast;
+        cb.color[2] = p.saturation; cb.color[3] = p.temperature;
+        cb.flags[0] = p.bloom_on ? 1.0f : 0.0f; cb.flags[1] = p.vignette_on ? 1.0f : 0.0f;
+        cb.flags[2] = p.color_on ? 1.0f : 0.0f; cb.flags[3] = 0.0f;
+        cb.texel[0] = tx; cb.texel[1] = ty; cb.texel[2] = cb.texel[3] = 0.0f;
+        std::memcpy(m.pData, &cb, sizeof(cb));
+        m_context->Unmap(m_post_cb, 0);
+    };
+    auto draw_to = [&](ID3D11RenderTargetView* rtv) {
+        m_context->OMSetRenderTargets(1, &rtv, nullptr);
+        m_context->Draw(3, 0);
+    };
+
+    if (p.bloom_on && m_bright_ps && m_blur_ps && m_bloom_w > 0) {
+        D3D11_VIEWPORT vp{0.0f, 0.0f, static_cast<float>(m_bloom_w), static_cast<float>(m_bloom_h), 0.0f, 1.0f};
+        m_context->RSSetViewports(1, &vp);
+        const float tx = 1.0f / static_cast<float>(m_bloom_w);
+        const float ty = 1.0f / static_cast<float>(m_bloom_h);
+        // Bright-Pass: Szene -> Bloom[0]
+        set_cb(0.0f, 0.0f, tx, ty);
+        m_context->PSSetShader(m_bright_ps, nullptr, 0);
+        m_context->PSSetShaderResources(0, 1, &m_scene_srv);
+        draw_to(m_bloom_rtv[0]);
+        // Blur horizontal: Bloom[0] -> Bloom[1]
+        m_context->PSSetShader(m_blur_ps, nullptr, 0);
+        set_cb(1.0f, 0.0f, tx, ty);
+        m_context->PSSetShaderResources(0, 1, &m_bloom_srv[0]);
+        draw_to(m_bloom_rtv[1]);
+        // Blur vertikal: Bloom[1] -> Bloom[0]
+        set_cb(0.0f, 1.0f, tx, ty);
+        m_context->PSSetShaderResources(0, 1, &m_bloom_srv[1]);
+        draw_to(m_bloom_rtv[0]);
+    }
+
+    // Komposition: Szene (+ Bloom) -> Backbuffer, mit Color/Vignette.
+    D3D11_VIEWPORT vp{0.0f, 0.0f, static_cast<float>(m_width), static_cast<float>(m_height), 0.0f, 1.0f};
+    m_context->RSSetViewports(1, &vp);
+    set_cb(0.0f, 0.0f, 1.0f / static_cast<float>(m_width), 1.0f / static_cast<float>(m_height));
+    m_context->PSSetShader(m_composite_ps, nullptr, 0);
+    m_context->PSSetShaderResources(0, 1, &m_scene_srv);
+    ID3D11ShaderResourceView* bloom_srv = p.bloom_on ? m_bloom_srv[0] : nullptr;
+    m_context->PSSetShaderResources(1, 1, &bloom_srv);
+    draw_to(m_rtv);
+    ID3D11ShaderResourceView* null_srv = nullptr;
+    m_context->PSSetShaderResources(0, 1, &null_srv);
+    m_context->PSSetShaderResources(1, 1, &null_srv);
+}
+
 void Renderer::resize(int width, int height) {
     if (!m_swap || width <= 0 || height <= 0) return;
 
     release_targets();
+    release_post();
     HRESULT hr = m_swap->ResizeBuffers(0, static_cast<UINT>(width), static_cast<UINT>(height),
                                       DXGI_FORMAT_UNKNOWN, 0);
     if (FAILED(hr)) {
@@ -769,6 +1029,7 @@ void Renderer::resize(int width, int height) {
         return;
     }
     create_targets(width, height);
+    create_post(width, height);
     m_width = width;
     m_height = height;
     m_ui.resize(width, height);
@@ -825,7 +1086,14 @@ void Renderer::begin_frame(const Mat4& view_proj, const Vec3& eye) {
         (m_clear_rgb & 0xFF) / 255.0f,
         1.0f,
     };
-    m_context->ClearRenderTargetView(m_rtv, c);
+    // Teil C: bei aktivem Post auf das HDR-Szenenziel rendern, sonst direkt
+    // auf den Backbuffer (bisheriges Verhalten unverändert).
+    if (post_active()) {
+        m_context->OMSetRenderTargets(1, &m_scene_rtv, m_dsv);
+        m_context->ClearRenderTargetView(m_scene_rtv, c);
+    } else {
+        m_context->ClearRenderTargetView(m_rtv, c);
+    }
     m_context->ClearDepthStencilView(m_dsv, D3D11_CLEAR_DEPTH | D3D11_CLEAR_STENCIL, 1.0f, 0);
 
     D3D11_MAPPED_SUBRESOURCE mapped{};
@@ -1354,8 +1622,9 @@ void Renderer::end_frame() {
             m_context->DrawIndexed(static_cast<UINT>(m_index_count), 0, 0);
         }
 
-        // Haupt-Renderziel + Pipeline zurück.
-        m_context->OMSetRenderTargets(1, &m_rtv, m_dsv);
+        // Haupt-Renderziel + Pipeline zurück (Teil C: Szenenziel bei Post).
+        if (post_active()) m_context->OMSetRenderTargets(1, &m_scene_rtv, m_dsv);
+        else m_context->OMSetRenderTargets(1, &m_rtv, m_dsv);
         D3D11_VIEWPORT vp{0.0f, 0.0f, static_cast<float>(m_width),
                           static_cast<float>(m_height), 0.0f, 1.0f};
         m_context->RSSetViewports(1, &vp);
@@ -1478,6 +1747,12 @@ void Renderer::end_frame() {
         m_context->DrawIndexed(static_cast<UINT>(m_index_count), 0, 0);
     }
 
+    // Teil C: Post-Kette auf den Backbuffer, bevor das 2D-Overlay kommt.
+    if (post_active()) {
+        render_post();
+        m_context->OMSetRenderTargets(1, &m_rtv, nullptr);
+    }
+
     // 2D-Overlay (Rechtecke + Text) ganz zum Schluss
     m_ui.render();
 
@@ -1492,6 +1767,7 @@ void Renderer::end_frame() {
 
 void Renderer::shutdown() {
     release_targets();
+    release_post();
     m_ui.shutdown();
     clear_terrain();
     if (m_shadow_srv) { m_shadow_srv->Release(); m_shadow_srv = nullptr; }

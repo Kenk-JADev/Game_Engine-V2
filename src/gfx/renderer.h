@@ -15,6 +15,7 @@
 #include "world/terrain_limits.h"
 #include "world/texture_limits.h"
 #include "world/sky_settings.h"
+#include "gfx/post_settings.h"
 
 #include <chrono>
 
@@ -104,6 +105,11 @@ public:
 
     void set_clear_color(uint32_t rgb) { m_clear_rgb = rgb; }
 
+    // Teil C: Post-Processing (Bloom/Vignette/Color Correction). Opt-in;
+    // Standard alles aus = bisheriges Bild. Werte werden geklemmt.
+    void set_post(const PostSettings& s) { m_post = post_sanitized(s); }
+    const PostSettings& post() const { return m_post; }
+
     int  draw_count() const { return static_cast<int>(m_cmds.size()); }
 
     ID3D11Device* device() const { return m_device; }
@@ -120,6 +126,11 @@ private:
     bool create_targets(int width, int height);
     void release_targets();
     void apply_pipeline();
+    // Teil C: Post-Processing-Ziele/Shader und der Kompositions-Pass.
+    bool create_post(int width, int height);
+    void release_post();
+    bool post_active() const { return m_post.any() && m_scene_rtv != nullptr; }
+    void render_post();
 
     HWND                     m_hwnd = nullptr;
     int                      m_width = 0;
@@ -206,6 +217,24 @@ private:
     int                      m_terrain_index_count = 0;
 
     int                      m_index_count = 0;
+
+    // Teil C: Post-Processing. Szene wird in ein HDR-Ziel gerendert, wenn ein
+    // Effekt aktiv ist; Bloom liegt auf halber Auflösung (Ping-Pong).
+    PostSettings             m_post{};
+    ID3D11Texture2D*         m_scene_tex = nullptr;
+    ID3D11RenderTargetView*  m_scene_rtv = nullptr;
+    ID3D11ShaderResourceView* m_scene_srv = nullptr;
+    ID3D11Texture2D*         m_bloom_tex[2] = {nullptr, nullptr};
+    ID3D11RenderTargetView*  m_bloom_rtv[2] = {nullptr, nullptr};
+    ID3D11ShaderResourceView* m_bloom_srv[2] = {nullptr, nullptr};
+    int                      m_bloom_w = 0;
+    int                      m_bloom_h = 0;
+    ID3D11VertexShader*      m_post_vs = nullptr;
+    ID3D11PixelShader*       m_bright_ps = nullptr;
+    ID3D11PixelShader*       m_blur_ps = nullptr;
+    ID3D11PixelShader*       m_composite_ps = nullptr;
+    ID3D11Buffer*            m_post_cb = nullptr;
+    ID3D11SamplerState*      m_post_samp = nullptr;
 };
 
 } // namespace rune::gfx

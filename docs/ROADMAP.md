@@ -712,16 +712,25 @@ der D3D-Teil wird über den Windows-CI-Job verifiziert.
 | C4 | Texture Filtering mit Levels | ⚠️ offen | Sampler: point/bilinear/trilinear/anisotrop + Mip-Level |
 | C5 | Models und Scenery | ⚠️ offen | Mesh-/Prefab-Pipeline über push_box hinaus |
 | C6 | Reflections (z. B. Wasser) | ⚠️ offen | planare Reflexion / Spiegel-Target |
-| C7 | Bloom | ⚠️ offen | Bright-Pass + Blur + additive Komposition |
+| C7 | Bloom | ✅ umgesetzt | Bright-Pass + Gauß-Blur (halbe Auflösung) + additive Komposition |
 | C8 | Outline | ⚠️ offen | Post-Kantenerkennung (Tiefe/Normale) |
-| C9 | Vignette | ⚠️ offen | Kompositions-Shader (Randabdunklung) |
-| C10 | Color Correction | ⚠️ offen | Komposition: Lift/Gamma/Gain, Sättigung, Kontrast |
+| C9 | Vignette | ✅ umgesetzt | Kompositions-Shader (Radius/Weichheit/Intensität) |
+| C10 | Color Correction | ✅ umgesetzt | Helligkeit/Kontrast/Sättigung/Temperatur im Kompositions-Shader |
 | C11 | Camera Shake (rotational + positional) | ✅ umgesetzt | Kamera Roll/Pitch/Yaw-Shake (`camera.*`), `Rune::Camera.shake_rotation`, ScreenFx `rotation:` |
 | C12 | Depth of Field | ⚠️ offen | Post-Unschärfe nach Tiefe (CoC) |
 | C13 | Wolken | ✅ vorhanden | `world/sky_settings.h` + Himmel-Shader (Etappe 35); Ausbau geplant |
 
-**Reihenfolge:** Post-Framework (C7/C9/C10 gemeinsam) → C11 → C1/C13 → C4 →
-C2/C8/C12/C3 → C6 → C5. Jede Stufe eigener Commit + CI-Lauf.
+**Reihenfolge:** Post-Framework (C7/C9/C10 gemeinsam) ✅ → C11 ✅ → C1/C13 →
+C4 → C2/C8/C12/C3 → C6 → C5. Jede Stufe eigener Commit + CI-Lauf.
+
+**Post-Framework (umgesetzt):** `gfx/post_settings.h` (portable, geklemmt,
+kopflos geprüft) + D3D-Teil in `renderer.cpp`. Opt-in: Standard alles aus =
+bisheriges Bild. Bei aktivem Effekt wird die Szene in ein HDR-Ziel
+(R16G16B16A16_FLOAT) gerendert, Bloom auf halber Auflösung (Bright-Pass +
+separabler Gauß), dann Komposition (Bloom addieren, Color Correction,
+Vignette) auf den Backbuffer; UI bleibt darüber. Ruby: `Rune::Gfx.post =
+{ bloom: true, bloom_intensity: 0.8, vignette: true, color: true,
+saturation: 1.2, ... }`, `nil` schaltet ab, `Rune::Gfx.post` liest.
 
 # Prioritäten-Vorschlag (Reihenfolge)
 

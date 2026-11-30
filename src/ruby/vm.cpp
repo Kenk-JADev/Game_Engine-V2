@@ -434,6 +434,54 @@ VALUE rune_gfx_fog(VALUE, VALUE on, VALUE rgb, VALUE far_dist) {
     return Qnil;
 }
 
+// Teil C: Post-Processing setzen. Rune::Gfx.post = { bloom: true, ... }.
+// Ein Hash mit beliebigen Teilfeldern; nicht genannte bleiben wie sie sind.
+// nil schaltet alles ab. Werte werden vom Renderer geklemmt (post_sanitized).
+VALUE rune_gfx_post_set(VALUE, VALUE v) {
+    if (!app().renderer) return v;
+    if (NIL_P(v)) { app().renderer->set_post(gfx::PostSettings{}); return Qnil; }
+    if (!RB_TYPE_P(v, T_HASH))
+        rb_raise(rb_eArgError, "Rune::Gfx.post braucht einen Hash (bloom/vignette/color/...)");
+    gfx::PostSettings s = app().renderer->post();
+    auto bool_field = [&](const char* key, bool& out) {
+        VALUE f = vm_hash_get(v, key);
+        if (!NIL_P(f)) out = RTEST(f);
+    };
+    auto num_field = [&](const char* key, float& out) {
+        VALUE f = vm_hash_get(v, key);
+        double d;
+        if (!NIL_P(f) && vm_number(f, d)) out = static_cast<float>(d);
+    };
+    bool_field("bloom", s.bloom_on);
+    num_field("bloom_threshold", s.bloom_threshold);
+    num_field("bloom_intensity", s.bloom_intensity);
+    bool_field("vignette", s.vignette_on);
+    num_field("vignette_intensity", s.vignette_intensity);
+    num_field("vignette_radius", s.vignette_radius);
+    num_field("vignette_softness", s.vignette_softness);
+    bool_field("color", s.color_on);
+    num_field("brightness", s.brightness);
+    num_field("contrast", s.contrast);
+    num_field("saturation", s.saturation);
+    num_field("temperature", s.temperature);
+    app().renderer->set_post(s);
+    return v;
+}
+
+VALUE rune_gfx_post(VALUE) {
+    VALUE h = rb_hash_new();
+    if (!app().renderer) return h;
+    const gfx::PostSettings& s = app().renderer->post();
+    auto put_b = [&](const char* k, bool b) { rb_hash_aset(h, ID2SYM(rb_intern(k)), b ? Qtrue : Qfalse); };
+    auto put_f = [&](const char* k, float f) { rb_hash_aset(h, ID2SYM(rb_intern(k)), DBL2NUM(f)); };
+    put_b("bloom", s.bloom_on); put_f("bloom_threshold", s.bloom_threshold); put_f("bloom_intensity", s.bloom_intensity);
+    put_b("vignette", s.vignette_on); put_f("vignette_intensity", s.vignette_intensity);
+    put_f("vignette_radius", s.vignette_radius); put_f("vignette_softness", s.vignette_softness);
+    put_b("color", s.color_on); put_f("brightness", s.brightness); put_f("contrast", s.contrast);
+    put_f("saturation", s.saturation); put_f("temperature", s.temperature);
+    return h;
+}
+
 // Sonnenlicht: Rune::Gfx.sun(dx, dy, dz, ambient) - Richtung wird normiert.
 VALUE rune_gfx_sun(VALUE, VALUE dx, VALUE dy, VALUE dz, VALUE ambient) {
     if (!app().renderer) return Qnil;
@@ -1121,6 +1169,8 @@ void register_bindings() {
     rb_define_module_function(mGfx, "terrain_splats", RUBY_METHOD_FUNC(rune_gfx_terrain_splats), 2);
     rb_define_module_function(mGfx, "sky", RUBY_METHOD_FUNC(rune_gfx_sky), 2);
     rb_define_module_function(mGfx, "fog", RUBY_METHOD_FUNC(rune_gfx_fog), 3);
+    rb_define_module_function(mGfx, "post", RUBY_METHOD_FUNC(rune_gfx_post), 0);
+    rb_define_module_function(mGfx, "post=", RUBY_METHOD_FUNC(rune_gfx_post_set), 1);
     rb_define_module_function(mGfx, "sun", RUBY_METHOD_FUNC(rune_gfx_sun), 4);
     rb_define_module_function(mGfx, "sky_look", RUBY_METHOD_FUNC(rune_gfx_sky_look), -1);
     rb_define_module_function(mGfx, "shadows=", RUBY_METHOD_FUNC(rune_gfx_shadows_set), 1);
