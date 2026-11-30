@@ -21,6 +21,7 @@
 #include "editor/atomic_file_win.h"
 #include "editor/database_form.h"
 #include "editor/database_catalog.h"
+#include "editor/tileset_layout.h"
 #include "editor/database_layout.h"
 #include "editor/encounter_check.h"
 #include "editor/encounter_form.h"
@@ -1610,6 +1611,23 @@ void database_numbered_tests() {
     NumberedRegistry back = NumberedRegistry::from_json(&saved);
     check("Roundtrip erhält Namen", back.name_of(101) == "Tor_Offen" &&
           database_numbered_named_count(back) == 1);
+}
+
+void tileset_layout_tests() {
+    using namespace rune::editor;
+    std::printf("== Editor: F7 Tileset-Inhaltsfläche (scrollbar/resizable) ==\n");
+    check("Inhaltsfläche mit Rand", TILESET_CLIENT_WIDTH == 712 && TILESET_CLIENT_HEIGHT == 450);
+    // Der alte feste Rahmen war zu schmal: die Flächenliste endet bei x=700.
+    check("alter Rahmen hätte abgeschnitten", TILESET_CONTENT_RIGHT > TILESET_LEGACY_WINDOW_WIDTH);
+    check("Flächenliste passt (540+160)", tileset_control_fits(540 + 160, 36 + 240));
+    check("Texturliste passt (12+180)", tileset_control_fits(12 + 180, 36 + 380));
+    check("Übernehmen passt (410+28)", tileset_control_fits(205 + 150, 410 + 28));
+    check("Schließen passt", tileset_control_fits(375 + 100, 410 + 28));
+    check("Fläche entfernen passt", tileset_control_fits(540 + 120, 394 + 26));
+    check("Projektextur speichern passt", tileset_control_fits(335 + 190, 376 + 26));
+    check("außerhalb wird abgelehnt", !tileset_control_fits(TILESET_CLIENT_WIDTH + 1, 10));
+    check("unterhalb wird abgelehnt", !tileset_control_fits(10, TILESET_CLIENT_HEIGHT + 1));
+    check("negative Kanten abgelehnt", !tileset_control_fits(-1, 10) && !tileset_control_fits(10, -1));
 }
 
 void database_layout_tests() {
@@ -4758,6 +4776,7 @@ int main(int argc, char** argv) {
     database_resize_tests();
     database_duplicate_tests();
     database_numbered_tests();
+    tileset_layout_tests();
     database_layout_tests();
     map_document_tests(wurzel);
     object_props_tests(wurzel);

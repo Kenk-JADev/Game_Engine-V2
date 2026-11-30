@@ -66,6 +66,7 @@
 #include "editor/event_command_list.h" // B4: Befehlsliste filtern/Mehrfachauswahl/Umsortieren
 #include "editor/event_command_list_editor.h" // B4: grafische Listen-Editoren (Zeilenmodell)
 #include "editor/event_view_win.h"
+#include "editor/tileset_layout.h"   // B5: Inhaltsfläche des Tileset-Dialogs (F7)
 #include "editor/event_rules.h"
 #include "editor/listbox_win.h"
 #include "editor/map_tree.h"
@@ -2156,6 +2157,8 @@ struct TileDlgState {
     std::string project, map_file, texture_before, tile_before;
     std::uint64_t map_epoch = 0, project_epoch = 0;
     bool texture_indices_safe = true, splat_indices_safe = true;
+    // B5: Scroll-/Resize-Ausschnitt wie bei F6/F9 (event_view_win.h).
+    EventViewState view;
 };
 static TileDlgState g_ts;
 
@@ -2359,6 +2362,10 @@ LRESULT CALLBACK tileset_dlg_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         }
         if (msg == WM_CLOSE) return 0;
     }
+    // B5: Scrollen, Mausrad, Rand-Resize und DPI-Wechsel wie bei F6/F9 — aber
+    // nur für das Dialogfenster. Das Vorschau-Kind nutzt dieselbe Fensterklasse
+    // (und damit diese Proc) und darf den Ausschnitt nicht mitsteuern.
+    if (h == g_ts.win && event_view_message(g_ts.view, h, msg, wp, lp)) return 0;
     switch (msg) {
         case WM_PAINT:
             if (h == g_ts.preview) { draw_tileset_preview(h); return 0; }
@@ -2632,8 +2639,17 @@ LRESULT CALLBACK tileset_dlg_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
                 g_ts.list = nullptr;
                 g_ts.preview = nullptr;
                 g_ts.splist = nullptr;
+                g_ts.view.ready = false;
+                g_ts.view.controls.clear();
             }
             return 0;
+        case WM_NCDESTROY:
+            // Erst jetzt nutzt kein Kind die eigene Schrift mehr (wie F6/F9).
+            // Nur das Dialogfenster gibt sie frei: das Vorschau-Kind teilt sich
+            // die Klasse und wird VOR dem Elternfenster zerstört. Die ID ist
+            // dabei stabil, g_ts.preview ist es nach WM_DESTROY nicht mehr.
+            if (GetDlgCtrlID(h) != IDTS_PREVIEW) event_view_dispose(g_ts.view);
+            break;
     }
     return DefWindowProcW(h, msg, wp, lp);
 }
@@ -2649,14 +2665,34 @@ void open_tileset_dialog() {
     wc.hbrBackground = GetSysColorBrush(COLOR_BTNFACE);
     RegisterClassW(&wc);
 
-    const int W = ui_px(674), H = ui_px(470);
+    // B5: Rand-Resize und Fenster-Scrollleisten wie bei F6/F9. Die Leisten kosten
+    // Platz, den AdjustWindowRectEx nicht mitrechnet — sonst fehlen rechts unten
+    // genau die Knöpfe, die man erreichen will.
     RECT mr;
     GetWindowRect(g.main, &mr);
+    EventLayoutRect owner{ mr.left, mr.top, mr.right, mr.bottom };
+    EventLayoutRect work = owner;
+    HMONITOR monitor = MonitorFromWindow(g.main, MONITOR_DEFAULTTONEAREST);
+    MONITORINFO mi{ sizeof(mi), {}, {}, 0 };
+    if (monitor && GetMonitorInfoW(monitor, &mi))
+        work = { mi.rcWork.left, mi.rcWork.top, mi.rcWork.right, mi.rcWork.bottom };
+    const DWORD ts_style = WS_POPUP | WS_CAPTION | WS_SYSMENU | WS_THICKFRAME |
+                           WS_MAXIMIZEBOX | WS_VSCROLL | WS_HSCROLL;
+    const unsigned dpi = ui_dpi();
+    const int scroll_w = GetSystemMetricsForDpi(SM_CXVSCROLL, dpi);
+    const int scroll_h = GetSystemMetricsForDpi(SM_CYHSCROLL, dpi);
+    const EventLayoutRect fit = event_layout_center(work, owner,
+        ui_px(TILESET_CLIENT_WIDTH) + scroll_w, ui_px(TILESET_CLIENT_HEIGHT) + scroll_h);
     g_ts.win = CreateWindowExW(WS_EX_DLGMODALFRAME, L"RuneEditorTileDlg",
                                L"Tileset-Editor",
-                               WS_POPUP | WS_CAPTION | WS_SYSMENU,
-                               mr.left + ui_px(180), mr.top + ui_px(90), W, H,
+                               ts_style,
+                               fit.left, fit.top, fit.right - fit.left, fit.bottom - fit.top,
                                g.main, nullptr, GetModuleHandleW(nullptr), nullptr);
+    if (!g_ts.win) return;
+    event_view_init(g_ts.view, dpi, ui_dialog_font());
+    g_ts.view.content_width = TILESET_CLIENT_WIDTH;
+    g_ts.view.content_height = TILESET_CLIENT_HEIGHT;
+    g_ts.view.ready = true;
     g_ts.project = g.project_dir;
     g_ts.project_epoch = g.project_epoch;
     g_ts.map_epoch = g.map_epoch;
@@ -2664,15 +2700,11 @@ void open_tileset_dialog() {
         ? g.map_files[static_cast<size_t>(g.cur_map)] : std::string();
     g_ts.sel.clear();
 
-    // Control-Helfer auf dem Tileset-Fenster (wie prj_control).
+    // B5: event_view_add legt das Kind an UND merkt seine 96-DPI-Position,
+    // damit Scrollen, Rand-Resize und DPI-Wechsel alle Kinder mitnehmen.
     auto ts = [&](const wchar_t* cls, const wchar_t* text, DWORD style,
                   int x, int y, int w, int h, int id) {
-        HWND c = CreateWindowExW(0, cls, text, WS_CHILD | WS_VISIBLE | style,
-                                 ui_px(x), ui_px(y), ui_px(w), ui_px(h), g_ts.win,
-                                 reinterpret_cast<HMENU>(static_cast<INT_PTR>(id)),
-                                 GetModuleHandleW(nullptr), nullptr);
-        SendMessageW(c, WM_SETFONT, reinterpret_cast<WPARAM>(ui_dialog_font()), TRUE);
-        return c;
+        return event_view_add(g_ts.view, g_ts.win, cls, text, style, x, y, w, h, id);
     };
 
     // Linke Spalte: Texturenliste.
@@ -2694,11 +2726,7 @@ void open_tileset_dialog() {
     // Rechte Spalte: Vorschau + Kachelgrösse + Eigene Kachel + Buttons.
     // Vorschau als eigenes Fenster der Tileset-Klasse (WM_PAINT landet so
     // in unserer Proc; ein Static-Kind würde selbst zeichnen).
-    g_ts.preview = CreateWindowExW(0, L"RuneEditorTileDlg", nullptr,
-                                   WS_CHILD | WS_VISIBLE,
-                                   ui_px(205), ui_px(36), ui_px(180), ui_px(180), g_ts.win,
-                                   reinterpret_cast<HMENU>(static_cast<INT_PTR>(IDTS_PREVIEW)),
-                                   GetModuleHandleW(nullptr), nullptr);
+    g_ts.preview = ts(L"RuneEditorTileDlg", nullptr, 0, 205, 36, 180, 180, IDTS_PREVIEW);
 
     ts(L"Static", L"Kachelgröße (m):", 0, 205, 232, 120, 20, 0);
     HWND tile_edit = ts(L"Edit", L"2.0", WS_BORDER | ES_LEFT, 330, 228, 44, 24, IDTS_TILE);
@@ -2744,6 +2772,7 @@ void open_tileset_dialog() {
     ts(L"Button", L"Hinzufügen", BS_PUSHBUTTON, 540, 366, 120, 26, IDTS_SPADD);
     ts(L"Button", L"Entfernen", BS_PUSHBUTTON, 540, 394, 120, 26, IDTS_SPDEL);
 
+    event_view_update(g_ts.view, g_ts.win);   // B5: Scrollleisten stellen
     ShowWindow(g_ts.win, SW_SHOW);
     core::log_info("Tileset-Editor geöffnet (" +
                    std::to_string(g_ts.names.size()) + " Texturen)");
@@ -13808,6 +13837,11 @@ int main(int argc, char** argv) {
             // im Scrollausschnitt nach - sonst liegt das nächste Feld im Verborgenen.
             if (g_db.win && !g.data_prompt_active && IsDialogMessageW(g_db.win, &msg)) {
                 event_view_reveal_new_focus(g_db.view, g_db.win);
+                continue;
+            }
+            // B5: F7 (Tileset) ebenso — Tabulator und Fokus-Nachführung im Ausschnitt.
+            if (g_ts.win && !g.data_prompt_active && IsDialogMessageW(g_ts.win, &msg)) {
+                event_view_reveal_new_focus(g_ts.view, g_ts.win);
                 continue;
             }
             if (g_sc.win && (msg.hwnd == g_sc.win || IsChild(g_sc.win, msg.hwnd))) {

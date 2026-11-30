@@ -623,7 +623,11 @@ die gewählte Form steht in `editor_settings.json`. Tests: `tools/json_test.cpp`
   Schirmen und bei 150–200 % DPI erreichbar. Sechs Register ohne Spielwirkung.
 - **Ausbau:**
   - ✅ **Scrollbarer, resizable F9-Dialog** über dasselbe Framework wie F6
-    (`event_view_win.h`); ⚠️ F2/F7/F11 stehen noch aus.
+    (`event_view_win.h`). ✅ **F7 (Tileset) ebenso**: der alte feste Rahmen von
+    674 px schnitt die rechte Spalte ab (die Flächenliste endet bei x=700) — jetzt
+    trägt der Dialog seine Inhaltsfläche 712×450 (`tileset_layout.h`, kopflos
+    geprüft) und scrollt/resized samt DPI-Wechsel und Tabulator-Navigation.
+    ⚠️ F2/F11 stehen noch aus.
   - ✅ **Registerkarten Schalter/Variablen**: zwei zusätzliche Register HINTER den
     13 XP-Bereichen (XP-Reihenfolge und -Katalog bleiben unverändert) listen alle
     999 Nummern zum Umbenennen. Der Name ist die Adresse der Engine, darum wird
@@ -715,7 +719,7 @@ genau die Knöpfe, die man erreichen will. Tests: `tools/json_test.cpp`
 
 - **DPI & Skalierung:** alle Dialoge nach `main_layout_scale`/`ui_px`, keine
   abgeschnittenen Controls bei 100/125/150/200 %; gemeinsame Dialograhmen
-  (Mindestgröße, Scrollen, Fokus-Nachführung) — ✅ F6 und F9, ⚠️ F2/F7/F11 offen.
+  (Mindestgröße, Scrollen, Fokus-Nachführung) — ✅ F6, F9 und F7, ⚠️ F2/F11 offen.
 - **Undo/Redo durchgängig:** über Splats/Höhe/NPCs/Events/Befehle/Datenbank
   (heute Karte 50 Schritte); sichtbarer Verlauf, Strg+Z/Y überall.
 - **Benutzereinstellungen:** ✅ Layout, zuletzt geöffnetes Projekt (Verlauf mit
