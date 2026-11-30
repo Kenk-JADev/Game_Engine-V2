@@ -403,6 +403,39 @@ inline JsonValue database_default_entry(int index, const JsonValue* array) {
     return entry;
 }
 
+// B5: „Change Maximum" (XP-Verhalten) — setzt eine Liste auf genau `new_count`
+// Einträge. Neue Plätze erhalten die Vorgaben des Registers (database_default_entry,
+// freie ID wird fortlaufend vergeben); überzählige Einträge fallen am Ende weg.
+// Der Aufrufer fragt das Entfernen vorher ab (removed > 0). Negative Zahlen
+// werden zu 0, sehr große auf DB_LIST_MAX begrenzt. Nicht-Listen bleiben unberührt.
+constexpr int DB_LIST_MAX = 9999;
+
+struct DatabaseResizePlan {
+    int old_count = 0;
+    int new_count = 0;
+    int added = 0;
+    int removed = 0;
+    bool ok = false;        // false, wenn array keine Liste ist
+};
+
+inline DatabaseResizePlan database_resize_list(int index, JsonValue& array, int new_count) {
+    DatabaseResizePlan plan;
+    if (!array.is_arr()) return plan;
+    plan.ok = true;
+    plan.old_count = static_cast<int>(array.arr.size());
+    int target = new_count < 0 ? 0 : new_count;
+    if (target > DB_LIST_MAX) target = DB_LIST_MAX;
+    plan.new_count = target;
+    while (static_cast<int>(array.arr.size()) < target)
+        array.arr.push_back(database_default_entry(index, &array));
+    if (static_cast<int>(array.arr.size()) > target) {
+        plan.removed = static_cast<int>(array.arr.size()) - target;
+        array.arr.resize(static_cast<size_t>(target));
+    }
+    if (target > plan.old_count) plan.added = target - plan.old_count;
+    return plan;
+}
+
 // Listenzeile "1. Name  (Zusatz)" - portabel, damit CI sie prüfen kann.
 inline std::string database_list_label(int index, int row, const JsonValue& entry) {
     std::string label = std::to_string(row + 1) + ". ";

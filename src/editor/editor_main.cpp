@@ -602,6 +602,76 @@ int data_prompt(HWND owner, const wchar_t* text, const wchar_t* title, UINT flag
     return result;
 }
 
+// B5: kleiner modaler Zahlen-Dialog (z. B. „Change Maximum"). Baut eine
+// DLGTEMPLATE im Speicher (Label + Edit + OK/Abbrechen); DialogBoxIndirectParam
+// übernimmt Modalität, Fokus und Nachrichtenschleife. ES_NUMBER lässt nur
+// Ziffern zu, der Wert wird als ganze Zahl zurückgegeben.
+struct IntPromptState { int value = 0; bool ok = false; };
+
+static INT_PTR CALLBACK int_prompt_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
+    IntPromptState* st = reinterpret_cast<IntPromptState*>(GetWindowLongPtrW(h, GWLP_USERDATA));
+    if (msg == WM_INITDIALOG) {
+        st = reinterpret_cast<IntPromptState*>(lp);
+        SetWindowLongPtrW(h, GWLP_USERDATA, lp);
+        wchar_t buf[24];
+        std::swprintf(buf, 24, L"%d", st->value);
+        SetDlgItemTextW(h, 1001, buf);
+        SendDlgItemMessageW(h, 1001, EM_SETSEL, 0, -1);
+        SetFocus(GetDlgItem(h, 1001));
+        return FALSE;   // Fokus selbst gesetzt
+    }
+    if (!st) return FALSE;
+    if (msg == WM_COMMAND) {
+        const int id = LOWORD(wp);
+        if (id == IDOK) {
+            wchar_t buf[24] = {};
+            GetDlgItemTextW(h, 1001, buf, 24);
+            st->value = static_cast<int>(std::wcstol(buf, nullptr, 10));
+            st->ok = true;
+            EndDialog(h, IDOK);
+            return TRUE;
+        }
+        if (id == IDCANCEL) { st->ok = false; EndDialog(h, IDCANCEL); return TRUE; }
+    }
+    if (msg == WM_CLOSE) { st->ok = false; EndDialog(h, IDCANCEL); return TRUE; }
+    return FALSE;
+}
+
+bool editor_prompt_int(HWND owner, const wchar_t* title, const wchar_t* label, int initial, int& out) {
+    std::vector<BYTE> t;
+    auto put16 = [&](WORD w) { t.insert(t.end(), reinterpret_cast<BYTE*>(&w), reinterpret_cast<BYTE*>(&w) + 2); };
+    auto put32 = [&](DWORD d) { while (t.size() % 4) t.push_back(0); t.insert(t.end(), reinterpret_cast<BYTE*>(&d), reinterpret_cast<BYTE*>(&d) + 4); };
+    auto putsz = [&](const wchar_t* s) { do { put16(static_cast<WORD>(*s)); } while (*s++); };
+    auto item = [&](DWORD style, int x, int y, int cx, int cy, WORD id, WORD cls, const wchar_t* text) {
+        while (t.size() % 4) t.push_back(0);   // DLGITEMTEMPLATE ist DWORD-ausgerichtet
+        put32(style); put32(0);
+        put16(static_cast<WORD>(x)); put16(static_cast<WORD>(y));
+        put16(static_cast<WORD>(cx)); put16(static_cast<WORD>(cy));
+        put16(id);
+        put16(0xFFFF); put16(cls);              // vordefinierte Klasse (Atom)
+        if (text) putsz(text); else put16(0x0000);
+        put16(0);                               // keine Erzeugungsdaten
+    };
+    put32(DS_SETFONT | DS_MODALFRAME | DS_CENTER | WS_POPUP | WS_CAPTION | WS_SYSMENU);
+    put32(0);                                   // dwExtendedStyle
+    put16(4);                                   // vier Steuerelemente
+    put16(0); put16(0); put16(220); put16(74);  // x, y, cx, cy in Dialog-Einheiten
+    put16(0); put16(0);                         // kein Menü, Standardklasse
+    putsz(title);
+    put16(8); putsz(L"MS Shell Dlg");           // DS_SETFONT: Punktgröße + Schrift
+    item(SS_LEFT | WS_GROUP, 8, 8, 204, 18, 1002, 0x0082, label);
+    item(ES_NUMBER | ES_AUTOHSCROLL | WS_BORDER | WS_TABSTOP, 8, 30, 204, 14, 1001, 0x0081, nullptr);
+    item(BS_DEFPUSHBUTTON | WS_TABSTOP, 100, 52, 50, 14, IDOK, 0x0080, L"OK");
+    item(BS_PUSHBUTTON | WS_TABSTOP, 158, 52, 54, 14, IDCANCEL, 0x0080, L"Abbrechen");
+
+    IntPromptState st{ initial, false };
+    const INT_PTR res = DialogBoxIndirectParamW(GetModuleHandleW(nullptr),
+        reinterpret_cast<const DLGTEMPLATE*>(t.data()), owner, int_prompt_proc,
+        reinterpret_cast<LPARAM>(&st));
+    if (res == IDOK && st.ok) { out = st.value; return true; }
+    return false;
+}
+
 // Vorwärtsdeklarationen (Definitionen weiter unten)
 void apply_map_atmosphere_editor();
 void rebuild_map_menu();
@@ -11805,6 +11875,7 @@ enum {
     IDDB_RELOAD   = 8053,
     IDDB_CLOSE    = 8054,
     IDDB_STATUS   = 8055,
+    IDDB_MAX      = 8056,   // B5: „Change Maximum" (Listenlänge setzen)
     IDDB_L1       = 8060,   // Labels (IDDB_L1 + Zeile)
     IDDB_INFO     = 8080,   // Registerkopf (Name, Anzahl, Engine-Stand)
     IDDB_HINT     = 8081,   // Hinweis zum Register
@@ -12010,6 +12081,7 @@ void db_form_layout() {
     EnableWindow(g_db.list, object_area ? FALSE : TRUE);
     EnableWindow(GetDlgItem(g_db.win, IDDB_NEW), object_area ? FALSE : TRUE);
     EnableWindow(GetDlgItem(g_db.win, IDDB_DEL), object_area ? FALSE : TRUE);
+    EnableWindow(GetDlgItem(g_db.win, IDDB_MAX), object_area ? FALSE : TRUE);
     db_layout_apply();   // B5: neue Positionen setzen und Scrollleisten stellen
 }
 
@@ -12214,6 +12286,41 @@ void db_delete() {
     if (!g_db.hint_active) db_status("Eintrag gelöscht - Speichern nicht vergessen");
 }
 
+// B5: „Change Maximum" — setzt die Liste auf eine feste Anzahl (XP-Verhalten).
+// Wachsen legt Vorgaben-Einträge an, Schrumpfen entfernt die letzten (mit Rückfrage).
+void db_change_maximum() {
+    if (db_is_object_area()) return;
+    if (!db_apply()) return;
+    const char* key = db_tab_key(g_db.tab);
+    JsonValue* arr = db_array(key);
+    if (!arr) {
+        if (g_db.root.find(key) && data_prompt(
+                g_db.win, L"Die Sammlung ist keine Liste. Sie wird durch eine neue Liste ersetzt. Fortfahren?",
+                L"Datenbank", MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2) != IDYES) return;
+        arr = &g_db.root.set(key, JsonValue::make_arr());
+    }
+    const int current = static_cast<int>(arr->arr.size());
+    int target = current;
+    if (!editor_prompt_int(g_db.win, L"Change Maximum", L"Anzahl Einträge (0–9999):", current, target)) return;
+    if (target < 0) target = 0;
+    if (target > DB_LIST_MAX) target = DB_LIST_MAX;
+    if (target < current && data_prompt(g_db.win,
+            L"Die letzten Einträge und ihre Zusatzdaten werden entfernt. Fortfahren?",
+            L"Datenbank", MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2) != IDYES) return;
+    // Gold aus db_apply kann die Wurzel-Paarliste verschieben -> arr neu holen.
+    arr = db_array(key);
+    if (!arr) arr = &g_db.root.set(key, JsonValue::make_arr());
+    const DatabaseResizePlan plan = database_resize_list(g_db.tab, *arr, target);
+    if (g_db.sel >= static_cast<int>(arr->arr.size()))
+        g_db.sel = static_cast<int>(arr->arr.size()) - 1;
+    g_db.dirty = true;
+    db_refresh();
+    if (!g_db.hint_active)
+        db_status("Anzahl gesetzt: " + std::to_string(plan.new_count) + " (" +
+                  std::to_string(plan.added) + " neu, " + std::to_string(plan.removed) +
+                  " entfernt) - Speichern nicht vergessen");
+}
+
 bool db_save() {
     if (!db_apply()) return false;
     if (!database_document_utf8(g_db.root) || !database_document_serializable(g_db.root) ||
@@ -12341,6 +12448,7 @@ LRESULT CALLBACK database_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
             if (code != BN_CLICKED) return 0;
             if (id == IDDB_NEW)    { db_add(); return 0; }
             if (id == IDDB_DEL)    { db_delete(); return 0; }
+            if (id == IDDB_MAX)    { db_change_maximum(); return 0; }
             if (id == IDDB_SAVE)   { db_save(); return 0; }
             if (id == IDDB_RELOAD) {
                 if ((g_db.dirty || db_pending()) && data_prompt(
@@ -12479,6 +12587,8 @@ void open_database_dialog() {
                layout.button_new.w, layout.button_new.h, IDDB_NEW);
     db_control(L"Button", L"Löschen", BS_PUSHBUTTON, layout.button_delete.x, layout.button_delete.y,
                layout.button_delete.w, layout.button_delete.h, IDDB_DEL);
+    db_control(L"Button", L"Anzahl…", BS_PUSHBUTTON, layout.button_max.x, layout.button_max.y,
+               layout.button_max.w, layout.button_max.h, IDDB_MAX);
     db_control(L"Button", L"Schließen", BS_PUSHBUTTON, layout.button_close.x, layout.button_close.y,
                layout.button_close.w, layout.button_close.h, IDDB_CLOSE);
 

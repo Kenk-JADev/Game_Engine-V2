@@ -1498,6 +1498,37 @@ void database_area_form_tests() {
 }
 
 // Etappe 41: Geometrie des neuen F9-Fensters (zwei Spalten, großes JSON-Feld).
+// B5: „Change Maximum" — Listenlänge setzen (XP-Verhalten), portabel.
+void database_resize_tests() {
+    using namespace rune::editor;
+    std::printf("== Editor: F9 Change Maximum (Listenlänge) ==\n");
+    const int actors = database_area_index("actors");
+    JsonValue arr = json_parse(R"([{"id":"held_1","name":"A"},{"id":"held_2","name":"B"}])");
+    DatabaseResizePlan p = database_resize_list(actors, arr, 5);
+    check("Change Maximum: 2->5 fügt drei hinzu", p.ok && p.added == 3 && p.removed == 0 && arr.arr.size() == 5);
+    check("alte Einträge bleiben beim Wachsen",
+          arr.arr[0].find("name")->str == "A" && arr.arr[1].find("name")->str == "B");
+    bool unique = true;
+    for (size_t i = 0; i < arr.arr.size(); ++i)
+        for (size_t j = i + 1; j < arr.arr.size(); ++j)
+            if (arr.arr[i].find("id")->str == arr.arr[j].find("id")->str) unique = false;
+    check("neue IDs sind eindeutig", unique);
+    check("neue Einträge haben Vorgaben (Name gesetzt)",
+          arr.arr[2].find("name") && !arr.arr[2].find("name")->str.empty());
+    p = database_resize_list(actors, arr, 2);
+    check("Change Maximum: 5->2 entfernt drei", p.ok && p.removed == 3 && p.added == 0 && arr.arr.size() == 2);
+    p = database_resize_list(actors, arr, 2);
+    check("gleiche Anzahl ändert nichts", p.ok && p.added == 0 && p.removed == 0 && arr.arr.size() == 2);
+    p = database_resize_list(actors, arr, 0);
+    check("auf 0 leert die Liste", p.ok && arr.arr.empty());
+    p = database_resize_list(actors, arr, -4);
+    check("negative Anzahl wird zu 0", p.ok && p.new_count == 0 && arr.arr.empty());
+    JsonValue not_arr = JsonValue::make_obj();
+    p = database_resize_list(actors, not_arr, 5);
+    check("Nicht-Liste bleibt unberührt", !p.ok && not_arr.is_obj());
+    check("Obergrenze ist 9999", DB_LIST_MAX == 9999);
+}
+
 void database_layout_tests() {
     using namespace rune::editor;
     std::printf("== Editor: F9-Geometrie (Etappe 41) ==\n");
@@ -1524,6 +1555,12 @@ void database_layout_tests() {
           full.button_save.bottom() <= DATABASE_CLIENT_HEIGHT &&
           full.button_reload.bottom() <= DATABASE_CLIENT_HEIGHT &&
           full.status.bottom() < full.button_save.y);
+    check("Change-Maximum-Knopf liegt in der Liste und über Schließen",
+          full.button_max.right() <= full.list.right() &&
+          full.button_max.bottom() <= full.button_close.y &&
+          !database_rect_overlap(full.button_max, full.button_delete) &&
+          !database_rect_overlap(full.button_max, full.button_close) &&
+          full.button_close.bottom() <= DATABASE_CLIENT_HEIGHT);
     check("Fenster ist größer als die nutzbare Fläche",
           DATABASE_WINDOW_WIDTH > DATABASE_CLIENT_WIDTH && DATABASE_WINDOW_HEIGHT > DATABASE_CLIENT_HEIGHT);
 
@@ -4602,6 +4639,7 @@ int main(int argc, char** argv) {
     database_form_tests(wurzel);
     database_catalog_tests(wurzel);
     database_area_form_tests();
+    database_resize_tests();
     database_layout_tests();
     map_document_tests(wurzel);
     object_props_tests(wurzel);

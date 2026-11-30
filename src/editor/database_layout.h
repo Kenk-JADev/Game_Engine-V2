@@ -28,7 +28,7 @@ struct DatabaseRect {
 
 struct DatabaseLayout {
     DatabaseRect tabs, info, gold_label, gold;
-    DatabaseRect list, button_new, button_delete, button_close;
+    DatabaseRect list, button_new, button_delete, button_max, button_close;
     DatabaseRect label[DATABASE_FORM_FIELDS];
     DatabaseRect field[DATABASE_FORM_FIELDS];
     DatabaseRect big_label, big, hint, status, button_save, button_reload;
@@ -53,10 +53,13 @@ inline DatabaseLayout database_layout(int field_count, bool has_big, bool list_v
     out.gold_label = { 700, 62, 72, 18 };
     out.gold = { 776, 58, 176, 24 };
 
-    out.list = { 12, 88, 250, 520 };
-    out.button_new = { 12, 616, 78, 28 };
-    out.button_delete = { 96, 616, 88, 28 };
-    out.button_close = { 190, 616, 72, 28 };
+    // B5: Liste etwas kürzer, damit „Change Maximum" eine zweite Knopfzeile
+    // bekommt. Neu/Löschen/Anzahl oben, Schließen darunter über die ganze Breite.
+    out.list = { 12, 88, 250, 486 };
+    out.button_new = { 12, 582, 78, 28 };
+    out.button_delete = { 96, 582, 88, 28 };
+    out.button_max = { 190, 582, 72, 28 };
+    out.button_close = { 12, 616, 250, 28 };
 
     // Spalte A links, Spalte B rechts; Zeilen von oben nach unten.
     for (int i = 0; i < DATABASE_FORM_FIELDS; ++i) {

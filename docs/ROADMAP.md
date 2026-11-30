@@ -615,7 +615,10 @@ die gewählte Form steht in `editor_settings.json`. Tests: `tools/json_test.cpp`
     Umbenennen (`NumberedRegistry` ist vorhanden).
   - **Auswahlfelder als Dropdowns** (statt Textfeld mit Werteliste) für
     Art/Ziel/Platz/Klasse, mit gültigen Werten aus der Datenbank.
-  - **„Change Maximum"** für Listengrößen (XP-Verhalten) statt nur Neu/Löschen.
+  - ✅ **„Change Maximum"** für Listengrößen (XP-Verhalten): Knopf „Anzahl…"
+    setzt die Liste auf eine feste Zahl (0–9999); Wachsen legt Vorgaben-Einträge
+    mit freien IDs an, Schrumpfen entfernt die letzten nach Rückfrage. Portabel
+    `database_resize_list` (`database_catalog.h`), kopflos geprüft.
   - Spielwirkung der sechs Register (classes/weapons/armors/animations/tilesets/
     system) — eng mit Teil A verzahnt; Hinweiszeile „noch ohne Wirkung" entfällt
     dann je Register.
