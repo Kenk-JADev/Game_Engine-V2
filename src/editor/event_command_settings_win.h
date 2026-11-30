@@ -19,11 +19,18 @@
 // ============================================================================
 
 #include "editor/event_command_settings.h"
+#include "editor/event_command_list_editor.h"
 #include "editor/event_numbered_registry.h"
 #include "editor/event_asset_browser_win.h"
 
 enum {
     IDECS_FIELD_BASE = 8500,   // + feld*4: 0=control 1=name-edit 2=browse/name-button
+    // B4: grafischer Listen-Editor (höchstens ein List-Feld je Dialog, darum feste IDs).
+    IDECS_LIST_ADD   = 8540,
+    IDECS_LIST_SET   = 8541,
+    IDECS_LIST_DEL   = 8542,
+    IDECS_LIST_UP    = 8543,
+    IDECS_LIST_DOWN  = 8544,
     IDECS_OK         = 8600,
     IDECS_CANCEL     = 8601,
 };
@@ -182,6 +189,22 @@ static void ecs_build() {
                 y += 90;
                 break;
             }
+            case C::List: {
+                // B4: grafischer Listen-Editor — eine Zeile je Eintrag. Die Liste
+                // serialisiert zurück in den Mehrzeiler-Text (ec_list_join).
+                fc.control = ecs_control(L"ListBox", nullptr,
+                                         WS_BORDER | WS_VSCROLL | LBS_NOTIFY | LBS_HASSTRINGS, cx, y, 150, 84, base);
+                for (const std::string& row : ec_list_split(cur))
+                    SendMessageW(fc.control, LB_ADDSTRING, 0, reinterpret_cast<LPARAM>(utf8_to_wide(row).c_str()));
+                fc.name_edit = ecs_control(L"Edit", nullptr, WS_BORDER | ES_AUTOHSCROLL, cx + 156, y, 144, 22, base + 1);
+                ecs_control(L"Button", L"Hinzu", BS_PUSHBUTTON, cx + 156, y + 26, 70, 22, IDECS_LIST_ADD);
+                ecs_control(L"Button", L"Ersetzen", BS_PUSHBUTTON, cx + 228, y + 26, 72, 22, IDECS_LIST_SET);
+                ecs_control(L"Button", L"Löschen", BS_PUSHBUTTON, cx + 156, y + 50, 48, 22, IDECS_LIST_DEL);
+                ecs_control(L"Button", L"Hoch", BS_PUSHBUTTON, cx + 206, y + 50, 46, 22, IDECS_LIST_UP);
+                ecs_control(L"Button", L"Runter", BS_PUSHBUTTON, cx + 254, y + 50, 46, 22, IDECS_LIST_DOWN);
+                y += 90;
+                break;
+            }
             default: { // Text / Int / Number
                 fc.control = ecs_control(L"Edit", utf8_to_wide(cur).c_str(), WS_BORDER | ES_AUTOHSCROLL, cx, y, cw, 22, base);
                 y += 28;
@@ -224,6 +247,17 @@ static std::string ecs_control_string(EcsFieldCtl& fc) {
             if (fc.spec.slot == 5 || fc.spec.slot == 7) return {};   // op/source separat
             if (sel >= 0 && sel < fc.spec.option_count) return fc.spec.options[sel];
             return {};
+        }
+        case C::List: {
+            // B4: Listbox-Zeilen zurück in den Mehrzeiler-Text (eine Zeile je Eintrag).
+            std::vector<std::string> rows;
+            const LRESULT n = SendMessageW(fc.control, LB_GETCOUNT, 0, 0);
+            for (LRESULT k = 0; k < n; ++k) {
+                wchar_t buf[1024] = {};
+                SendMessageW(fc.control, LB_GETTEXT, static_cast<WPARAM>(k), reinterpret_cast<LPARAM>(buf));
+                rows.push_back(wide_to_utf8(buf));
+            }
+            return ec_list_join(rows);
         }
         default: {
             wchar_t buf[4096] = {};
@@ -278,6 +312,21 @@ static LRESULT CALLBACK ecs_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
                 }
                 return 0;
             }
+            // B4: Listen-Editor — Auswahl lädt den Eintrag ins Eingabefeld.
+            if (code == LBN_SELCHANGE) {
+                for (int i = 0; i < g_ecs.field_count; ++i) {
+                    EcsFieldCtl& fc = g_ecs.fields[i];
+                    if (fc.spec.control == EcSetControl::List && fc.control == reinterpret_cast<HWND>(lp) && fc.name_edit) {
+                        const int sel = static_cast<int>(SendMessageW(fc.control, LB_GETCURSEL, 0, 0));
+                        if (sel >= 0) {
+                            wchar_t buf[1024] = {};
+                            SendMessageW(fc.control, LB_GETTEXT, static_cast<WPARAM>(sel), reinterpret_cast<LPARAM>(buf));
+                            SetWindowTextW(fc.name_edit, buf);
+                        }
+                    }
+                }
+                return 0;
+            }
             if (code != BN_CLICKED) return 0;
             // Asset-Durchsuchen.
             for (int i = 0; i < g_ecs.field_count; ++i) {
@@ -288,6 +337,52 @@ static LRESULT CALLBACK ecs_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
                         SetWindowTextW(fc.control, utf8_to_wide(key).c_str());
                     return 0;
                 }
+            }
+            // B4: Listen-Editor-Knöpfe (Hinzu/Ersetzen/Löschen/Hoch/Runter).
+            if (id >= IDECS_LIST_ADD && id <= IDECS_LIST_DOWN) {
+                EcsFieldCtl* fc = nullptr;
+                for (int i = 0; i < g_ecs.field_count; ++i)
+                    if (g_ecs.fields[i].spec.control == EcSetControl::List) { fc = &g_ecs.fields[i]; break; }
+                if (!fc || !fc->control) return 0;
+                HWND list = fc->control;
+                const int sel = static_cast<int>(SendMessageW(list, LB_GETCURSEL, 0, 0));
+                std::vector<std::string> rows;
+                const int count = static_cast<int>(SendMessageW(list, LB_GETCOUNT, 0, 0));
+                for (int k = 0; k < count; ++k) {
+                    wchar_t b[1024] = {};
+                    SendMessageW(list, LB_GETTEXT, static_cast<WPARAM>(k), reinterpret_cast<LPARAM>(b));
+                    rows.push_back(wide_to_utf8(b));
+                }
+                wchar_t ib[1024] = {};
+                if (fc->name_edit) GetWindowTextW(fc->name_edit, ib, 1024);
+                const std::string item = wide_to_utf8(ib);
+                int newsel = sel;
+                if (id == IDECS_LIST_ADD) {
+                    if (item.empty()) return 0;
+                    const int pos = sel >= 0 ? sel + 1 : static_cast<int>(rows.size());
+                    rows.insert(rows.begin() + pos, item);
+                    newsel = pos;
+                    SetWindowTextW(fc->name_edit, L"");
+                } else if (id == IDECS_LIST_SET) {
+                    if (sel < 0 || sel >= static_cast<int>(rows.size())) return 0;
+                    rows[static_cast<size_t>(sel)] = item; newsel = sel;
+                } else if (id == IDECS_LIST_DEL) {
+                    if (sel < 0) return 0;
+                    ec_list_remove(rows, sel);
+                    newsel = rows.empty() ? -1 : (sel < static_cast<int>(rows.size()) ? sel : static_cast<int>(rows.size()) - 1);
+                    SetWindowTextW(fc->name_edit, L"");
+                } else {
+                    if (sel < 0) return 0;
+                    const int to = sel + (id == IDECS_LIST_UP ? -1 : 1);
+                    ec_list_move(rows, sel, to);
+                    newsel = to < 0 ? 0 : (to >= static_cast<int>(rows.size()) ? static_cast<int>(rows.size()) - 1 : to);
+                }
+                SendMessageW(list, LB_RESETCONTENT, 0, 0);
+                for (const std::string& r : rows)
+                    SendMessageW(list, LB_ADDSTRING, 0, reinterpret_cast<LPARAM>(utf8_to_wide(r).c_str()));
+                if (newsel >= 0 && newsel < static_cast<int>(rows.size()))
+                    SendMessageW(list, LB_SETCURSEL, static_cast<WPARAM>(newsel), 0);
+                return 0;
             }
             if (id == IDECS_OK)     { ecs_apply(); return 0; }
             if (id == IDECS_CANCEL) { DestroyWindow(h); return 0; }

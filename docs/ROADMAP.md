@@ -558,8 +558,12 @@ die gewählte Form steht in `editor_settings.json`. Tests: `tools/json_test.cpp`
 - **Heute:** Seiten/Bedingungen/Trigger, 103 Befehle, F6-Picker mit 3 Tabs,
   Einstellfenster je Befehl; Zweige/Leer-Slots anklickbar.
 - **Ausbau:**
-  - **Grafische Listen-Editoren** statt Mehrzeiler: Bewegungsroute (Wegpunkte
-    per Klick/Icons), Shop-Waren, Wahlzweige, MoveSteps.
+  - ✅ **Grafische Listen-Editoren** statt Mehrzeiler für Wahlzweige, Shop-Waren
+    und Bewegungsroute/MoveSteps: Liste mit Hinzu/Ersetzen/Löschen/Hoch/Runter,
+    Auswahl lädt den Eintrag ins Eingabefeld. Serialisierung bleibt eine Zeile je
+    Eintrag (`ec_list_split`/`ec_list_join`, portabel in `event_command_list_editor.h`,
+    kopflos geprüft); die Engine liest die Befehle unverändert. ⚠️ Wegpunkte per
+    Karten-Klick/Icons ist eine weitere Ausbaustufe.
   - **Diskriminierte Unions / Tabs je Variante:** ConditionalBranch
     (Bedingungsart → passende Felder, `then`/`else` automatisch anlegen ✅),
     ControlVariables-Operand, MoveStep, ForceAction, Targets.

@@ -27,6 +27,7 @@
 #include "editor/event_form.h"
 #include "editor/event_clipboard.h"
 #include "editor/event_command_list.h"
+#include "editor/event_command_list_editor.h"
 #include "editor/event_page_preview.h"
 #include "gfx/post_settings.h"
 #include "gfx/texture_filter.h"
@@ -3513,6 +3514,39 @@ void event_command_copy_tests() {
           edit.value.find("pages")->arr[0].find("commands")->arr[0].find("text")->str == "original");
 }
 
+// == B4: Grafische Listen-Editoren — portables Zeilenlisten-Modell ==
+void event_command_list_editor_tests() {
+    using namespace rune::editor;
+    std::printf("== Editor: Befehls-Listen-Editor (Zeilenmodell) ==\n");
+    auto rows = ec_list_split("Ja\nNein\nVielleicht");
+    check("Split: drei Zeilen", rows.size() == 3 && rows[0] == "Ja" && rows[2] == "Vielleicht");
+    check("Split: CRLF wird wie LF behandelt", ec_list_split("a\r\nb\r\nc") == std::vector<std::string>{"a","b","c"});
+    check("Split: leere Eingabe ergibt leere Liste", ec_list_split("").empty());
+    check("Split: leere Endzeilen fallen weg", ec_list_split("a\nb\n\n").size() == 2);
+    check("Split: innere Leerzeile bleibt", ec_list_split("a\n\nb").size() == 3);
+    check("Join: Roundtrip", ec_list_join(ec_list_split("Ja\nNein")) == "Ja\nNein");
+    auto v = ec_list_split("a\nb\nc\nd");
+    ec_list_move(v, 0, 2);
+    check("Move: a nach Position 2", v == std::vector<std::string>{"b","c","a","d"});
+    ec_list_move(v, 3, 0);
+    check("Move: d an den Anfang", v == std::vector<std::string>{"d","b","c","a"});
+    ec_list_move(v, 1, 99);
+    check("Move: Ziel wird geklemmt", v == std::vector<std::string>{"d","c","a","b"});
+    auto before = v;
+    ec_list_move(v, 2, 2);
+    check("Move: gleiche Position ist No-Op", v == before);
+    ec_list_remove(v, 0);
+    check("Remove: erste Zeile weg", v == std::vector<std::string>{"c","a","b"});
+    ec_list_remove(v, 99);
+    check("Remove: ungültiger Index ist No-Op", v.size() == 3);
+    EcShopGood g = ec_shop_parse("Heiltrank,50");
+    check("Shop: Item und Preis", g.item == "Heiltrank" && g.price == 50);
+    check("Shop: ohne Preis => 0", ec_shop_parse("Schwert").price == 0 && ec_shop_parse("Schwert").item == "Schwert");
+    check("Shop: ungültiger Preis => 0", ec_shop_parse("Item, abc").price == 0);
+    check("Shop: Leerzeichen werden getrimmt", ec_shop_parse("  Trank , 25 ").item == "Trank" && ec_shop_parse("  Trank , 25 ").price == 25);
+    check("Shop: Format roundtrip", ec_shop_format("Trank", 25) == "Trank,25");
+}
+
 // == A8/S5: Graphics.freeze/transition — portable Zustandsmaschine ==
 void frame_transition_tests() {
     using namespace rune::gfx;
@@ -4671,6 +4705,7 @@ int main(int argc, char** argv) {
     water_settings_tests();
     event_command_copy_tests();
     event_command_list_tests();
+    event_command_list_editor_tests();
     frame_transition_tests();
     event_page_preview_tests();
     event_clipboard_tests();

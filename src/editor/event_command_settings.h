@@ -32,7 +32,8 @@ namespace rune::editor {
 
 enum class EcSetControl {
     Hidden, Text, Multiline, Int, Number, Bool, Combo,
-    NumberedSwitch, NumberedVariable, Ref, Asset
+    NumberedSwitch, NumberedVariable, Ref, Asset,
+    List   // B4: grafischer Listen-Editor (eine Zeile je Eintrag) statt Mehrzeiler
 };
 
 struct EcSetField {
@@ -81,7 +82,7 @@ inline int ec_settings_fields(int type, EcSetField* out, int max) {
             add(ec_set(4, "Log-Text", C::Multiline));
             break;
         case ET_CHOICES:
-            add(ec_set(4, "Optionen (je Zeile eine)", C::Multiline));
+            add(ec_set(4, "Optionen", C::List));
             add(ec_set(1, "Abbruch-Option (-1 = aus)", C::Int));
             break;
         case ET_WAIT:
@@ -225,7 +226,7 @@ inline int ec_settings_fields(int type, EcSetField* out, int max) {
             break;
         case ET_MOVE_ROUTE:
             add(ec_set(0, "Ziel", C::Combo, nullptr, EC_SET_TARGET, 3));
-            add(ec_set(4, "Schritte (je Zeile eine)", C::Multiline));
+            add(ec_set(4, "Schritte", C::List));
             add(ec_set(1, "Tempo", C::Int));
             add(ec_set(6, "Auf Ende warten", C::Bool));
             break;
@@ -240,7 +241,7 @@ inline int ec_settings_fields(int type, EcSetField* out, int max) {
             add(ec_set(3, "Yaw (Radiant)", C::Number));
             break;
         case ET_SHOP:
-            add(ec_set(4, "Waren (je Zeile: Item,Preis)", C::Multiline));
+            add(ec_set(4, "Waren (Item,Preis)", C::List));
             break;
         case ET_NAME_INPUT:
             add(ec_set(1, "Held (aus Datenbank)", C::Ref, "actors"));

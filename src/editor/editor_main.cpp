@@ -64,6 +64,7 @@
 #include "editor/event_clipboard.h"   // B4: Rechtsklick-Kopieren/Einfügen
 #include "editor/event_page_preview.h" // B4: Seitenvorschau (Trigger + Bedingungen)
 #include "editor/event_command_list.h" // B4: Befehlsliste filtern/Mehrfachauswahl/Umsortieren
+#include "editor/event_command_list_editor.h" // B4: grafische Listen-Editoren (Zeilenmodell)
 #include "editor/event_view_win.h"
 #include "editor/event_rules.h"
 #include "editor/listbox_win.h"
