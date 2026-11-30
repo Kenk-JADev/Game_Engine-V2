@@ -13,6 +13,10 @@
 
 #include <d3dcompiler.h>
 
+#include "gfx/smaa_reference.h"
+#include "gfx/smaa_area_tex.h"
+#include "gfx/smaa_search_tex.h"
+
 using namespace rune::core;
 using namespace rune::math;
 
@@ -599,6 +603,83 @@ float4 AAPS(PostVSOut i) : SV_TARGET
 }
 )";
 
+// ---------------------------------------------------------------- SMAA (C2+)
+// Echtes SMAA 1x (Jimenez et al.): Kantenerkennung -> Blend-Gewichte (mit
+// Area-/Search-Lookup-Texturen) -> Nachbarschafts-Blending. Die Referenzshader
+// (kSmaaReference) werden mit Makro-Setup + Entry-Points kombiniert. SMAA_RT_METRICS
+// kommt aus einem Constant-Buffer (laufzeitfähig statt #define).
+const std::string kSmaaShaderSource = std::string(
+    "#define SMAA_HLSL_4_1\n"
+    "#define SMAA_PRESET_HIGH\n"
+    "cbuffer SmaaCB : register(b0) { float4 SMAA_RT_METRICS; float4 gSmaaParams; };\n"
+) + kSmaaReference + R"SMAAENTRY(
+Texture2D colorTex  : register(t0);
+Texture2D edgesTex  : register(t1);
+Texture2D blendTex  : register(t2);
+Texture2D areaTex   : register(t3);
+Texture2D searchTex : register(t4);
+
+struct SmaaEdgeVSOut {
+    float4 pos : SV_POSITION;
+    float2 uv : TEXCOORD0;
+    float4 offset[3] : TEXCOORD1;
+};
+SmaaEdgeVSOut SmaaEdgeVS(uint id : SV_VertexID) {
+    SmaaEdgeVSOut o;
+    float2 uv = float2((id << 1) & 2, id & 2);
+    o.pos = float4(uv * float2(2.0, -2.0) + float2(-1.0, 1.0), 0.0, 1.0);
+    o.uv = uv;
+    SMAAEdgeDetectionVS(uv, o.offset);
+    return o;
+}
+float4 SmaaEdgePS(SmaaEdgeVSOut i) : SV_TARGET {
+    return float4(SMAALumaEdgeDetectionPS(i.uv, i.offset, colorTex), 0.0, 1.0);
+}
+
+struct SmaaBlendVSOut {
+    float4 pos : SV_POSITION;
+    float2 uv : TEXCOORD0;
+    float2 pixcoord : TEXCOORD1;
+    float4 offset[3] : TEXCOORD2;
+};
+SmaaBlendVSOut SmaaBlendVS(uint id : SV_VertexID) {
+    SmaaBlendVSOut o;
+    float2 uv = float2((id << 1) & 2, id & 2);
+    o.pos = float4(uv * float2(2.0, -2.0) + float2(-1.0, 1.0), 0.0, 1.0);
+    o.uv = uv;
+    SMAABlendingWeightCalculationVS(uv, o.pixcoord, o.offset);
+    return o;
+}
+float4 SmaaBlendPS(SmaaBlendVSOut i) : SV_TARGET {
+    return SMAABlendingWeightCalculationPS(i.uv, i.pixcoord, i.offset, edgesTex, areaTex, searchTex, float4(0.0, 0.0, 0.0, 0.0));
+}
+
+struct SmaaNeighVSOut {
+    float4 pos : SV_POSITION;
+    float2 uv : TEXCOORD0;
+    float4 offset : TEXCOORD1;
+};
+SmaaNeighVSOut SmaaNeighVS(uint id : SV_VertexID) {
+    SmaaNeighVSOut o;
+    float2 uv = float2((id << 1) & 2, id & 2);
+    o.pos = float4(uv * float2(2.0, -2.0) + float2(-1.0, 1.0), 0.0, 1.0);
+    o.uv = uv;
+    SMAANeighborhoodBlendingVS(uv, o.offset);
+    return o;
+}
+float4 SmaaNeighPS(SmaaNeighVSOut i) : SV_TARGET {
+    float4 result = SMAANeighborhoodBlendingPS(i.uv, i.offset, colorTex, blendTex);
+    float4 orig = colorTex.SampleLevel(LinearSampler, i.uv, 0);
+    return lerp(orig, result, saturate(gSmaaParams.x));
+}
+)SMAAENTRY";
+
+// C2+: SMAA-Constant-Buffer (Reihenfolge = HLSL-SmaaCB).
+struct SmaaCB {
+    float rt_metrics[4];   // 1/w, 1/h, w, h
+    float params[4];       // x = Intensität
+};
+
 struct BoxVertex {
     Vec3 pos;
     Vec3 nrm;
@@ -707,6 +788,24 @@ bool compile_post_stage(const char* entry, const char* target, ID3DBlob** out) {
                             nullptr, nullptr, entry, target, flags, 0, out, &errors);
     if (FAILED(hr)) {
         std::string msg = "Post-Shader-Fehler in ";
+        msg += entry; msg += " ("; msg += hresult_text(hr); msg += "): ";
+        if (errors) msg += static_cast<const char*>(errors->GetBufferPointer());
+        log_error(msg);
+        if (errors) errors->Release();
+        return false;
+    }
+    if (errors) errors->Release();
+    return true;
+}
+
+// C2+: SMAA-Shader aus kSmaaShaderSource kompilieren.
+bool compile_smaa_stage(const char* entry, const char* target, ID3DBlob** out) {
+    ID3DBlob* errors = nullptr;
+    UINT flags = D3DCOMPILE_ENABLE_STRICTNESS | D3DCOMPILE_OPTIMIZATION_LEVEL3;
+    HRESULT hr = D3DCompile(kSmaaShaderSource.c_str(), kSmaaShaderSource.size(), "rune_smaa.hlsl",
+                            nullptr, nullptr, entry, target, flags, 0, out, &errors);
+    if (FAILED(hr)) {
+        std::string msg = "SMAA-Shader-Fehler in ";
         msg += entry; msg += " ("; msg += hresult_text(hr); msg += "): ";
         if (errors) msg += static_cast<const char*>(errors->GetBufferPointer());
         log_error(msg);
@@ -1131,8 +1230,10 @@ bool Renderer::create_post(int width, int height) {
     for (int i = 0; i < 2; ++i)
         if (!make_target(m_bloom_w, m_bloom_h, m_bloom_tex[i], m_bloom_rtv[i], m_bloom_srv[i])) return false;
 
-    // C2: LDR-Zwischenziel für die Kantenglättung (Komposition -> AA -> Backbuffer).
-    {
+    // C2+: LDR-Ziele für SMAA — Kompositionsergebnis (colorTex), Kanten (edgesTex)
+    // und Blend-Gewichte (blendTex), alle in voller Auflösung als RGBA8.
+    auto make_rgba8 = [&](ID3D11Texture2D*& tex, ID3D11RenderTargetView*& rtv,
+                          ID3D11ShaderResourceView*& srv, const char* what) -> bool {
         D3D11_TEXTURE2D_DESC td{};
         td.Width = static_cast<UINT>(width); td.Height = static_cast<UINT>(height);
         td.MipLevels = 1; td.ArraySize = 1;
@@ -1140,13 +1241,41 @@ bool Renderer::create_post(int width, int height) {
         td.SampleDesc.Count = 1;
         td.Usage = D3D11_USAGE_DEFAULT;
         td.BindFlags = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
-        HRESULT h = m_device->CreateTexture2D(&td, nullptr, &m_aa_tex);
-        if (FAILED(h)) { log_error("AA-Textur fehlgeschlagen: " + hresult_text(h)); return false; }
-        h = m_device->CreateRenderTargetView(m_aa_tex, nullptr, &m_aa_rtv);
-        if (FAILED(h)) { log_error("AA-RTV fehlgeschlagen: " + hresult_text(h)); return false; }
-        h = m_device->CreateShaderResourceView(m_aa_tex, nullptr, &m_aa_srv);
-        if (FAILED(h)) { log_error("AA-SRV fehlgeschlagen: " + hresult_text(h)); return false; }
-    }
+        HRESULT h = m_device->CreateTexture2D(&td, nullptr, &tex);
+        if (FAILED(h)) { log_error(std::string(what) + "-Textur fehlgeschlagen: " + hresult_text(h)); return false; }
+        h = m_device->CreateRenderTargetView(tex, nullptr, &rtv);
+        if (FAILED(h)) { log_error(std::string(what) + "-RTV fehlgeschlagen: " + hresult_text(h)); return false; }
+        h = m_device->CreateShaderResourceView(tex, nullptr, &srv);
+        if (FAILED(h)) { log_error(std::string(what) + "-SRV fehlgeschlagen: " + hresult_text(h)); return false; }
+        return true;
+    };
+    if (!make_rgba8(m_aa_tex, m_aa_rtv, m_aa_srv, "AA")) return false;
+    if (!make_rgba8(m_smaa_edges_tex, m_smaa_edges_rtv, m_smaa_edges_srv, "SMAA-Kanten")) return false;
+    if (!make_rgba8(m_smaa_blend_tex, m_smaa_blend_rtv, m_smaa_blend_srv, "SMAA-Blend")) return false;
+
+    // C2+: SMAA-Lookup-Texturen aus den eingebetteten Referenzdaten.
+    auto make_lookup = [&](const unsigned char* data, int w, int h, DXGI_FORMAT fmt, UINT pitch,
+                           ID3D11Texture2D*& tex, ID3D11ShaderResourceView*& srv, const char* what) -> bool {
+        D3D11_TEXTURE2D_DESC td{};
+        td.Width = static_cast<UINT>(w); td.Height = static_cast<UINT>(h);
+        td.MipLevels = 1; td.ArraySize = 1;
+        td.Format = fmt;
+        td.SampleDesc.Count = 1;
+        td.Usage = D3D11_USAGE_IMMUTABLE;
+        td.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+        D3D11_SUBRESOURCE_DATA sd{};
+        sd.pSysMem = data;
+        sd.SysMemPitch = pitch;
+        HRESULT h = m_device->CreateTexture2D(&td, &sd, &tex);
+        if (FAILED(h)) { log_error(std::string(what) + "-Textur fehlgeschlagen: " + hresult_text(h)); return false; }
+        h = m_device->CreateShaderResourceView(tex, nullptr, &srv);
+        if (FAILED(h)) { log_error(std::string(what) + "-SRV fehlgeschlagen: " + hresult_text(h)); return false; }
+        return true;
+    };
+    if (!make_lookup(areaTexBytes, AREATEX_WIDTH, AREATEX_HEIGHT, DXGI_FORMAT_R8G8_UNORM,
+                     AREATEX_PITCH, m_smaa_area_tex, m_smaa_area_srv, "SMAA-Area")) return false;
+    if (!make_lookup(searchTexBytes, SEARCHTEX_WIDTH, SEARCHTEX_HEIGHT, DXGI_FORMAT_R8_UNORM,
+                     SEARCHTEX_PITCH, m_smaa_search_tex, m_smaa_search_srv, "SMAA-Search")) return false;
 
     ID3DBlob* blob = nullptr;
     if (!compile_post_stage("PostVS", "vs_5_0", &blob)) return false;
@@ -1164,7 +1293,31 @@ bool Renderer::create_post(int width, int height) {
     if (!make_ps("BrightPS", m_bright_ps)) return false;
     if (!make_ps("BlurPS", m_blur_ps)) return false;
     if (!make_ps("CompositePS", m_composite_ps)) return false;
-    if (!make_ps("AAPS", m_aa_ps)) return false;
+    // C2+: SMAA-Shader (3 Pässe, je VS+PS) + Constant-Buffer.
+    auto make_smaa = [&](const char* vs_entry, ID3D11VertexShader*& vs,
+                         const char* ps_entry, ID3D11PixelShader*& ps) -> bool {
+        ID3DBlob* b = nullptr;
+        if (!compile_smaa_stage(vs_entry, "vs_5_0", &b)) return false;
+        HRESULT h = m_device->CreateVertexShader(b->GetBufferPointer(), b->GetBufferSize(), nullptr, &vs);
+        b->Release();
+        if (FAILED(h)) { log_error(std::string("SMAA-VS fehlgeschlagen: ") + vs_entry); return false; }
+        if (!compile_smaa_stage(ps_entry, "ps_5_0", &b)) return false;
+        h = m_device->CreatePixelShader(b->GetBufferPointer(), b->GetBufferSize(), nullptr, &ps);
+        b->Release();
+        if (FAILED(h)) { log_error(std::string("SMAA-PS fehlgeschlagen: ") + ps_entry); return false; }
+        return true;
+    };
+    if (!make_smaa("SmaaEdgeVS", m_smaa_edge_vs, "SmaaEdgePS", m_smaa_edge_ps)) return false;
+    if (!make_smaa("SmaaBlendVS", m_smaa_blend_vs, "SmaaBlendPS", m_smaa_blend_ps)) return false;
+    if (!make_smaa("SmaaNeighVS", m_smaa_neigh_vs, "SmaaNeighPS", m_smaa_neigh_ps)) return false;
+    {
+        D3D11_BUFFER_DESC scb{};
+        scb.ByteWidth = sizeof(SmaaCB);
+        scb.Usage = D3D11_USAGE_DYNAMIC;
+        scb.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
+        scb.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
+        if (FAILED(m_device->CreateBuffer(&scb, nullptr, &m_smaa_cb))) { log_error("SMAA-CB fehlgeschlagen"); return false; }
+    }
 
     D3D11_BUFFER_DESC cbd{};
     cbd.ByteWidth = sizeof(PostCB);
@@ -1190,7 +1343,23 @@ void Renderer::release_post() {
     if (m_aa_srv) { m_aa_srv->Release(); m_aa_srv = nullptr; }
     if (m_aa_rtv) { m_aa_rtv->Release(); m_aa_rtv = nullptr; }
     if (m_aa_tex) { m_aa_tex->Release(); m_aa_tex = nullptr; }
-    if (m_aa_ps) { m_aa_ps->Release(); m_aa_ps = nullptr; }
+    if (m_smaa_neigh_ps) { m_smaa_neigh_ps->Release(); m_smaa_neigh_ps = nullptr; }
+    if (m_smaa_neigh_vs) { m_smaa_neigh_vs->Release(); m_smaa_neigh_vs = nullptr; }
+    if (m_smaa_blend_ps) { m_smaa_blend_ps->Release(); m_smaa_blend_ps = nullptr; }
+    if (m_smaa_blend_vs) { m_smaa_blend_vs->Release(); m_smaa_blend_vs = nullptr; }
+    if (m_smaa_edge_ps) { m_smaa_edge_ps->Release(); m_smaa_edge_ps = nullptr; }
+    if (m_smaa_edge_vs) { m_smaa_edge_vs->Release(); m_smaa_edge_vs = nullptr; }
+    if (m_smaa_cb) { m_smaa_cb->Release(); m_smaa_cb = nullptr; }
+    if (m_smaa_search_srv) { m_smaa_search_srv->Release(); m_smaa_search_srv = nullptr; }
+    if (m_smaa_search_tex) { m_smaa_search_tex->Release(); m_smaa_search_tex = nullptr; }
+    if (m_smaa_area_srv) { m_smaa_area_srv->Release(); m_smaa_area_srv = nullptr; }
+    if (m_smaa_area_tex) { m_smaa_area_tex->Release(); m_smaa_area_tex = nullptr; }
+    if (m_smaa_blend_srv) { m_smaa_blend_srv->Release(); m_smaa_blend_srv = nullptr; }
+    if (m_smaa_blend_rtv) { m_smaa_blend_rtv->Release(); m_smaa_blend_rtv = nullptr; }
+    if (m_smaa_blend_tex) { m_smaa_blend_tex->Release(); m_smaa_blend_tex = nullptr; }
+    if (m_smaa_edges_srv) { m_smaa_edges_srv->Release(); m_smaa_edges_srv = nullptr; }
+    if (m_smaa_edges_rtv) { m_smaa_edges_rtv->Release(); m_smaa_edges_rtv = nullptr; }
+    if (m_smaa_edges_tex) { m_smaa_edges_tex->Release(); m_smaa_edges_tex = nullptr; }
     if (m_composite_ps) { m_composite_ps->Release(); m_composite_ps = nullptr; }
     if (m_blur_ps) { m_blur_ps->Release(); m_blur_ps = nullptr; }
     if (m_bright_ps) { m_bright_ps->Release(); m_bright_ps = nullptr; }
@@ -1292,21 +1461,62 @@ void Renderer::render_post() {
     ID3D11ShaderResourceView* depth_srv = (p.dof_on || p.outline_on || p.ao_on) ? m_depth_srv : nullptr;
     m_context->PSSetShaderResources(2, 1, &depth_srv);
     // C2: bei Kantenglättung erst ins LDR-Zwischenziel, sonst direkt Backbuffer.
-    const bool aa = p.smaa_on && m_aa_ps && m_aa_rtv && m_aa_srv;
+    const bool aa = p.smaa_on && m_smaa_edge_vs && m_smaa_edge_ps && m_smaa_blend_vs &&
+                    m_smaa_blend_ps && m_smaa_neigh_vs && m_smaa_neigh_ps &&
+                    m_aa_rtv && m_aa_srv && m_smaa_edges_rtv && m_smaa_blend_rtv &&
+                    m_smaa_area_srv && m_smaa_search_srv && m_smaa_cb;
     draw_to(aa ? m_aa_rtv : m_rtv);
     ID3D11ShaderResourceView* null_srv = nullptr;
     m_context->PSSetShaderResources(0, 1, &null_srv);
     m_context->PSSetShaderResources(1, 1, &null_srv);
     m_context->PSSetShaderResources(2, 1, &null_srv);
 
-    // C2: Kantenglättung auf das Kompositionsergebnis -> Backbuffer. gTexel
-    // steht bereits auf volle Auflösung (Kompositions-set_cb).
+    // C2+: echtes SMAA 1x in drei Pässen auf das Kompositionsergebnis. Die
+    // Sampler sind statisch im Shader definiert (Referenz), nur Texturen binden.
     if (aa) {
-        m_context->OMSetRenderTargets(0, nullptr, nullptr);   // AA-Ziel lösen
-        m_context->PSSetShader(m_aa_ps, nullptr, 0);
+        m_context->OMSetRenderTargets(0, nullptr, nullptr);   // Kompositionsziel lösen
+        D3D11_MAPPED_SUBRESOURCE sm{};
+        if (SUCCEEDED(m_context->Map(m_smaa_cb, 0, D3D11_MAP_WRITE_DISCARD, 0, &sm))) {
+            SmaaCB scb;
+            scb.rt_metrics[0] = 1.0f / static_cast<float>(m_width);
+            scb.rt_metrics[1] = 1.0f / static_cast<float>(m_height);
+            scb.rt_metrics[2] = static_cast<float>(m_width);
+            scb.rt_metrics[3] = static_cast<float>(m_height);
+            scb.params[0] = p.smaa_intensity; scb.params[1] = scb.params[2] = scb.params[3] = 0.0f;
+            std::memcpy(sm.pData, &scb, sizeof(scb));
+            m_context->Unmap(m_smaa_cb, 0);
+        }
+        m_context->VSSetConstantBuffers(0, 1, &m_smaa_cb);
+        m_context->PSSetConstantBuffers(0, 1, &m_smaa_cb);
+        const float zero[4] = {0.0f, 0.0f, 0.0f, 0.0f};
+        m_context->ClearRenderTargetView(m_smaa_edges_rtv, zero);   // Edge-Detection discardet Nicht-Kanten
+
+        // Pass 1: Kantenerkennung (colorTex -> edgesTex).
+        m_context->VSSetShader(m_smaa_edge_vs, nullptr, 0);
+        m_context->PSSetShader(m_smaa_edge_ps, nullptr, 0);
         m_context->PSSetShaderResources(0, 1, &m_aa_srv);
+        draw_to(m_smaa_edges_rtv);
+        m_context->PSSetShaderResources(0, 1, &null_srv);
+
+        // Pass 2: Blend-Gewichte (edgesTex + areaTex + searchTex -> blendTex).
+        m_context->VSSetShader(m_smaa_blend_vs, nullptr, 0);
+        m_context->PSSetShader(m_smaa_blend_ps, nullptr, 0);
+        m_context->PSSetShaderResources(1, 1, &m_smaa_edges_srv);
+        m_context->PSSetShaderResources(3, 1, &m_smaa_area_srv);
+        m_context->PSSetShaderResources(4, 1, &m_smaa_search_srv);
+        draw_to(m_smaa_blend_rtv);
+        m_context->PSSetShaderResources(1, 1, &null_srv);
+        m_context->PSSetShaderResources(3, 1, &null_srv);
+        m_context->PSSetShaderResources(4, 1, &null_srv);
+
+        // Pass 3: Nachbarschafts-Blending (colorTex + blendTex -> Backbuffer).
+        m_context->VSSetShader(m_smaa_neigh_vs, nullptr, 0);
+        m_context->PSSetShader(m_smaa_neigh_ps, nullptr, 0);
+        m_context->PSSetShaderResources(0, 1, &m_aa_srv);
+        m_context->PSSetShaderResources(2, 1, &m_smaa_blend_srv);
         draw_to(m_rtv);
         m_context->PSSetShaderResources(0, 1, &null_srv);
+        m_context->PSSetShaderResources(2, 1, &null_srv);
     }
 }
 

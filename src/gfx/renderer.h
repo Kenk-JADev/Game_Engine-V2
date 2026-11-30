@@ -305,10 +305,27 @@ private:
     ID3D11PixelShader*       m_bright_ps = nullptr;
     ID3D11PixelShader*       m_blur_ps = nullptr;
     ID3D11PixelShader*       m_composite_ps = nullptr;
-    ID3D11PixelShader*       m_aa_ps = nullptr;        // C2: Kantenglättung
-    ID3D11Texture2D*         m_aa_tex = nullptr;       // C2: LDR-Zwischenziel
+    ID3D11Texture2D*         m_aa_tex = nullptr;       // C2: LDR-Zwischenziel (SMAA colorTex)
     ID3D11RenderTargetView*  m_aa_rtv = nullptr;
     ID3D11ShaderResourceView* m_aa_srv = nullptr;
+    // C2+: echtes SMAA 1x (3 Pässe + Lookup-Texturen).
+    ID3D11Texture2D*         m_smaa_edges_tex = nullptr;
+    ID3D11RenderTargetView*  m_smaa_edges_rtv = nullptr;
+    ID3D11ShaderResourceView* m_smaa_edges_srv = nullptr;
+    ID3D11Texture2D*         m_smaa_blend_tex = nullptr;
+    ID3D11RenderTargetView*  m_smaa_blend_rtv = nullptr;
+    ID3D11ShaderResourceView* m_smaa_blend_srv = nullptr;
+    ID3D11Texture2D*         m_smaa_area_tex = nullptr;
+    ID3D11ShaderResourceView* m_smaa_area_srv = nullptr;
+    ID3D11Texture2D*         m_smaa_search_tex = nullptr;
+    ID3D11ShaderResourceView* m_smaa_search_srv = nullptr;
+    ID3D11Buffer*            m_smaa_cb = nullptr;
+    ID3D11VertexShader*      m_smaa_edge_vs = nullptr;
+    ID3D11PixelShader*       m_smaa_edge_ps = nullptr;
+    ID3D11VertexShader*      m_smaa_blend_vs = nullptr;
+    ID3D11PixelShader*       m_smaa_blend_ps = nullptr;
+    ID3D11VertexShader*      m_smaa_neigh_vs = nullptr;
+    ID3D11PixelShader*       m_smaa_neigh_ps = nullptr;
     ID3D11Buffer*            m_post_cb = nullptr;
     ID3D11SamplerState*      m_post_samp = nullptr;
 };

@@ -707,7 +707,7 @@ der D3D-Teil wird über den Windows-CI-Job verifiziert.
 | # | Feature | Stand | Ansatz |
 |---|---------|-------|--------|
 | C1 | Skybox mit Rotation | ✅ umgesetzt | Himmel-Shader rotiert Blickstrahl (Euler); Rune::Gfx.sky_rotation = [pitch,yaw,roll] |
-| C2 | Anti-Aliasing (SMAA) | ✅ umgesetzt | Morphologische Kantenglättung (FXAA-Stil, ohne Lookup-Texturen) als eigener Post-Pass; Intensität regelbar |
+| C2 | Anti-Aliasing (SMAA) | ✅ umgesetzt | Echtes SMAA 1x (Jimenez-Referenz, 3 Pässe) mit eingebetteten Area-/Search-Lookup-Texturen; Intensität regelbar |
 | C3 | Ambient Occlusion (umschaltbar) | ✅ umgesetzt | SSAO aus linearisierter Tiefe (Radius/Intensität/Bias/Reichweite), Toggle |
 | C4 | Texture Filtering mit Levels | ✅ umgesetzt | Sampler point/bilinear/trilinear/anisotrop + GenerateMips; Rune::Gfx.texture_filter |
 | C5 | Models und Scenery | ✅ umgesetzt | Portabler OBJ-Loader + Mesh-Instanzen (add_mesh/push_mesh); Rune::Gfx.parse_model/model/clear_models |
