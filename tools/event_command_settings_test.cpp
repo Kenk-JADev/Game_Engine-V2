@@ -64,9 +64,25 @@ int main() {
     check("Schalter: nummerierte Liste + Bool", has_num && has_bool);
     n = ec_settings_fields(ET_VARIABLE, f, EC_SET_MAX_FIELDS);
     has_num = false;
-    for (int i = 0; i < n; ++i)
+    bool var_op_list = false, var_src = false;
+    for (int i = 0; i < n; ++i) {
         if (f[i].slot == 0 && f[i].control == EcSetControl::NumberedVariable) has_num = true;
+        // B4: Operation nutzt set/add/sub/... (EVENT_VAR_OPS), nicht Vergleiche.
+        if (f[i].slot == 5 && f[i].option_count == (int)EVENT_VAR_OPS_COUNT &&
+            f[i].options && std::string(f[i].options[0]) == "set") var_op_list = true;
+        // B4: Quell-ID-Feld (src) ist jetzt Teil des Schemas.
+        if (f[i].slot == 4 && f[i].control == EcSetControl::Text) var_src = true;
+    }
     check("Variable: nummerierte Liste", has_num);
+    check("Variable: Operation set/add/sub (nicht Vergleich)", var_op_list);
+    check("Variable: Quell-ID-Feld vorhanden", var_src);
+
+    // B4: Diskriminierte Union — Quell-ID nur bei variable/item sichtbar.
+    check("Variable-Union: const ohne Quell-ID", !ec_variable_src_visible(0));
+    check("Variable-Union: variable mit Quell-ID", ec_variable_src_visible(1));
+    check("Variable-Union: random ohne Quell-ID", !ec_variable_src_visible(2));
+    check("Variable-Union: item mit Quell-ID", ec_variable_src_visible(3));
+    check("Variable-Union: self ohne Quell-ID", !ec_variable_src_visible(4));
     n = ec_settings_fields(ET_ITEM, f, EC_SET_MAX_FIELDS);
     bool ref = false;
     for (int i = 0; i < n; ++i)

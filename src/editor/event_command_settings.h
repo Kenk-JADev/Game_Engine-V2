@@ -68,6 +68,17 @@ inline EcSetField ec_set(int slot, const char* label, EcSetControl c,
     return f;
 }
 
+// B4: Diskriminierte Union für ControlVariables (XP 122). Die Operanden-Quelle
+// bestimmt, ob das Quell-ID-Feld (src) relevant ist: nur bei "variable" und
+// "item" wird eine Quell-ID gebraucht, sonst nicht. "value" bleibt immer Pflicht
+// (event_command_prepare), darum immer sichtbar. Die Serialisierung bleibt
+// unverändert — prepare schreibt ausgeblendete Felder ohnehin nicht (src wird
+// für const/random/self entfernt). source = Index in EVENT_SOURCES
+// {const, variable, random, item, self}.
+inline bool ec_variable_src_visible(int source) {
+    return source == 1 || source == 3;   // variable, item
+}
+
 // Liefert die Felder eines Typs in Slot-Reihenfolge. Rückgabe = Anzahl.
 inline int ec_settings_fields(int type, EcSetField* out, int max) {
     int n = 0;
@@ -101,9 +112,12 @@ inline int ec_settings_fields(int type, EcSetField* out, int max) {
             break;
         case ET_VARIABLE:
             add(ec_set(0, "Variable (Nummer wählen)", C::NumberedVariable, "variables"));
-            add(ec_set(5, "Operation", C::Combo));
+            // B4: Operation ist set/add/sub/... (nicht die Vergleichsoperatoren).
+            add(ec_set(5, "Operation", C::Combo, nullptr, EVENT_VAR_OPS, EVENT_VAR_OPS_COUNT));
             add(ec_set(7, "Quelle", C::Combo));
             add(ec_set(1, "Wert", C::Number));
+            // B4: Quell-ID nur bei Quelle variable/item sichtbar (diskriminierte Union).
+            add(ec_set(4, "Quell-ID (Variable/Item)", C::Text));
             break;
         case ET_IF_VARIABLE:
             add(ec_set(0, "Variable (Nummer wählen)", C::NumberedVariable, "variables"));

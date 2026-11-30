@@ -566,7 +566,15 @@ die gewählte Form steht in `editor_settings.json`. Tests: `tools/json_test.cpp`
     Karten-Klick/Icons ist eine weitere Ausbaustufe.
   - **Diskriminierte Unions / Tabs je Variante:** ConditionalBranch
     (Bedingungsart → passende Felder, `then`/`else` automatisch anlegen ✅),
-    ControlVariables-Operand, MoveStep, ForceAction, Targets.
+    ControlVariables-Operand ✅, MoveStep, ForceAction, Targets.
+    **B4-Teilschritt (ControlVariables-Operand):** Das Einstellfenster zeigt die
+    Operation jetzt als `set/add/sub/mul/div/mod` (vorher fälschlich die
+    Vergleichsoperatoren) und blendet die Quell-ID (`src`) nur bei Quelle
+    `variable`/`item` ein (`ec_variable_src_visible`, portabel + kopflos geprüft);
+    Quellenwechsel aktualisiert die Sichtbarkeit live. Serialisierung unverändert
+    (`event_command_prepare` schreibt `src` ohnehin nur für diese Quellen).
+    ⚠️ ConditionalBranch-/MoveStep-/ForceAction-Tabs folgen (deren Feld-Rücklesen
+    ist noch nicht variantenscharf genug).
     **B4-Teilschritt (Zweig-Vertrag):** `event_cmd_has_branches` listet jetzt
     alle zehn Wenn-Typen (`if_switch/variable/self_switch/gold/item/script/
     battle_result/actor/button`, `conditional_branch`). Issue-Scan (F10),

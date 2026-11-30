@@ -37,6 +37,7 @@ enum {
 
 struct EcsFieldCtl {
     EcSetField spec;
+    HWND label = nullptr;       // B4: Beschriftung (für Ein-/Ausblenden je Variante)
     HWND control = nullptr;
     HWND name_edit = nullptr;   // nur Numbered*
     HWND button = nullptr;      // Asset browse / Numbered name
@@ -113,6 +114,28 @@ static void ecs_set_slot_string(EventCommandForm& f, int slot, const std::string
     }
 }
 
+// B4: Diskriminierte Union — blendet je Operanden-Quelle nur die passenden
+// Felder ein (ControlVariables: Quell-ID nur bei variable/item). Ändert nichts
+// an der Serialisierung; ecs_apply liest alle Felder, prepare verwirft die für
+// die Quelle irrelevanten ohnehin.
+static void ecs_variant_visibility() {
+    if (g_ecs.type != ET_VARIABLE) return;
+    int source = 0;
+    for (int i = 0; i < g_ecs.field_count; ++i)
+        if (g_ecs.fields[i].spec.slot == 7 && g_ecs.fields[i].control) {
+            source = static_cast<int>(SendMessageW(g_ecs.fields[i].control, CB_GETCURSEL, 0, 0));
+            break;
+        }
+    const int show = ec_variable_src_visible(source) ? SW_SHOW : SW_HIDE;
+    for (int i = 0; i < g_ecs.field_count; ++i) {
+        EcsFieldCtl& fc = g_ecs.fields[i];
+        if (fc.spec.slot == 4) {
+            if (fc.label) ShowWindow(fc.label, show);
+            if (fc.control) ShowWindow(fc.control, show);
+        }
+    }
+}
+
 static void ecs_build() {
     using C = EcSetControl;
     int y = 12;
@@ -121,7 +144,7 @@ static void ecs_build() {
         const EcSetField& s = fc.spec;
         const int base = IDECS_FIELD_BASE + i * 4;
         const std::wstring label = utf8_to_wide(s.label);
-        ecs_control(L"Static", label.c_str(), 0, 12, y + 3, 150, 18, 0);
+        fc.label = ecs_control(L"Static", label.c_str(), 0, 12, y + 3, 150, 18, 0);
         const std::string cur = ecs_slot_string(g_ecs.initial, s.slot);
         const int cx = 168, cw = 300;
         switch (s.control) {
@@ -159,7 +182,13 @@ static void ecs_build() {
             case C::Combo: {
                 fc.control = ecs_control(L"ComboBox", nullptr, CBS_DROPDOWNLIST | WS_VSCROLL, cx, y, cw, 400, base);
                 if (s.slot == 5) {
-                    for (const wchar_t* o : EV_OPS) SendMessageW(fc.control, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(o));
+                    // B4: eigene Optionsliste (z. B. set/add/sub für Variablen),
+                    // sonst die Vergleichsoperatoren. Der Index bleibt initial.op.
+                    if (s.options && s.option_count > 0)
+                        for (int k = 0; k < s.option_count; ++k)
+                            SendMessageW(fc.control, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(utf8_to_wide(s.options[k]).c_str()));
+                    else
+                        for (const wchar_t* o : EV_OPS) SendMessageW(fc.control, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(o));
                     SendMessageW(fc.control, CB_SETCURSEL, g_ecs.initial.op, 0);
                 } else if (s.slot == 7) {
                     for (const wchar_t* o : EV_SOURCES) SendMessageW(fc.control, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(o));
@@ -212,6 +241,7 @@ static void ecs_build() {
             }
         }
     }
+    ecs_variant_visibility();   // B4: Ausgangssichtbarkeit je Variante
     const int by = y + 8;
     g_ecs.ok = ecs_control(L"Button", L"Übernehmen", BS_PUSHBUTTON | WS_TABSTOP, 300, by, 90, 26, IDECS_OK);
     ecs_control(L"Button", L"Abbrechen", BS_PUSHBUTTON | WS_TABSTOP, 398, by, 90, 26, IDECS_CANCEL);
@@ -310,6 +340,12 @@ static LRESULT CALLBACK ecs_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
                         return 0;
                     }
                 }
+                // B4: Quellenwechsel (ControlVariables) aktualisiert die Quell-ID-Sichtbarkeit.
+                for (int i = 0; i < g_ecs.field_count; ++i)
+                    if (g_ecs.fields[i].spec.slot == 7 && g_ecs.fields[i].control == reinterpret_cast<HWND>(lp)) {
+                        ecs_variant_visibility();
+                        break;
+                    }
                 return 0;
             }
             // B4: Listen-Editor — Auswahl lädt den Eintrag ins Eingabefeld.
