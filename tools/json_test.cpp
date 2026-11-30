@@ -26,6 +26,7 @@
 #include "editor/encounter_form.h"
 #include "editor/event_form.h"
 #include "editor/event_clipboard.h"
+#include "editor/event_command_list.h"
 #include "editor/event_page_preview.h"
 #include "gfx/post_settings.h"
 #include "gfx/texture_filter.h"
@@ -3464,6 +3465,57 @@ void event_command_copy_tests() {
           edit.value.find("pages")->arr[0].find("commands")->arr[0].find("text")->str == "original");
 }
 
+// == B4: Befehlsliste — Suche/Filter, Mehrfachauswahl, Umsortieren (Drag) ==
+void event_command_list_tests() {
+    using namespace rune::editor;
+    const std::vector<std::string> labels = {
+        "Text: \"Hallo\"", "Warte 1 s", "Schalter \"tor\" = an", "Bewegungsroute: held"};
+    check("Filter ohne Anfrage liefert alle Zeilen", event_command_filter_rows(labels, "").size() == 4);
+    check("Filter findet Teilstring ohne Groß/Klein",
+          event_command_filter_rows(labels, "SCHALTER") == std::vector<size_t>{2});
+    check("Filter findet mehrere Treffer in Reihenfolge",
+          event_command_filter_rows(labels, "a") == std::vector<size_t>{0, 1, 2});
+    check("Filter ohne Treffer ist leer", event_command_filter_rows(labels, "xyz").empty());
+    check("Filter ist case-insensitive für ASCII",
+          event_command_label_matches("Bewegungsroute", "bewegungs") &&
+          !event_command_label_matches("abc", "abcd"));
+    check("Auswahl wird sortiert und entdoppelt",
+          event_command_selection_normalize({3, 1, 1, 2}, 5) == std::vector<size_t>{1, 2, 3});
+    check("Auswahl verwirft ungültige Indizes",
+          event_command_selection_normalize({0, 9, 2}, 3) == std::vector<size_t>{0, 2});
+
+    auto seq = [](const JsonValue& l) {
+        std::string s; for (const auto& v : l.arr) s += v.find("cmd")->str; return s;
+    };
+    JsonValue list = json_parse(R"([{"cmd":"A"},{"cmd":"B"},{"cmd":"C"},{"cmd":"D"},{"cmd":"E"}])");
+    check("Mehrfachauswahl löschen entfernt absteigend",
+          event_command_remove_selected(list, {1, 3}) && seq(list) == "ACE");
+    check("leere Auswahl löscht nichts", !event_command_remove_selected(list, {}));
+    check("ungültige Auswahl löscht nichts", !event_command_remove_selected(list, {99}));
+
+    list = json_parse(R"([{"cmd":"A"},{"cmd":"B"},{"cmd":"C"},{"cmd":"D"},{"cmd":"E"}])");
+    check("Drag verschiebt Block vor Ziel", event_command_move_selected(list, {1, 3}, 4) && seq(list) == "ACBDE");
+    list = json_parse(R"([{"cmd":"A"},{"cmd":"B"},{"cmd":"C"},{"cmd":"D"},{"cmd":"E"}])");
+    check("Drag an den Anfang", event_command_move_selected(list, {2}, 0) && seq(list) == "CABDE");
+    list = json_parse(R"([{"cmd":"A"},{"cmd":"B"},{"cmd":"C"},{"cmd":"D"},{"cmd":"E"}])");
+    check("Drag zusammenhängender Block", event_command_move_selected(list, {0, 1}, 3) && seq(list) == "CABDE");
+    list = json_parse(R"([{"cmd":"A"},{"cmd":"B"},{"cmd":"C"}])");
+    check("Drag auf eigene Position ist No-Op (links)",
+          !event_command_move_selected(list, {1, 2}, 1) && seq(list) == "ABC");
+    check("Drag auf eigene Position ist No-Op (rechts)",
+          !event_command_move_selected(list, {1, 2}, 3) && seq(list) == "ABC");
+    check("Drag mit leerer Auswahl ist No-Op", !event_command_move_selected(list, {}, 0));
+    check("Drag mit Ziel jenseits der Liste ist ungültig", !event_command_move_selected(list, {0}, 99));
+    list = json_parse(R"([{"cmd":"A"},{"cmd":"B"},{"cmd":"C"},{"cmd":"D"}])");
+    check("Drag nicht zusammenhängender Auswahl kompaktiert",
+          event_command_move_selected(list, {0, 2}, 4) && seq(list) == "BDAC");
+
+    check("Trigger-Icon folgt der Reihenfolge",
+          event_trigger_icon(0) == 0 && event_trigger_icon(1) == 1 &&
+          event_trigger_icon(2) == 2 && event_trigger_icon(3) == 3);
+    check("unbekannter Trigger fällt auf Aktion", event_trigger_icon(7) == 0 && event_trigger_icon(-1) == 0);
+}
+
 // == B4: Seitenvorschau (Trigger + Bedingungen als lesbare Zeile) ==
 void event_page_preview_tests() {
     using namespace rune::editor;
@@ -4549,6 +4601,7 @@ int main(int argc, char** argv) {
     model_loader_tests();
     water_settings_tests();
     event_command_copy_tests();
+    event_command_list_tests();
     event_page_preview_tests();
     event_clipboard_tests();
     sky_tests();

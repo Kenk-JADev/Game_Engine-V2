@@ -25,6 +25,19 @@ inline const char* event_trigger_label(int trigger) {
     }
 }
 
+// B4: Trigger als Icon statt Text. Liefert einen stabilen Icon-Index in
+// Reihenfolge der EVENT_TRIGGERS (0 Aktion, 1 Berührung, 2 Automatisch,
+// 3 Parallel); unbekannte Trigger fallen auf Aktion (0) zurück. Die F6-
+// Seitenliste zeichnet das Icon vor die Zeile (ev_trigger_icon_bitmap).
+inline int event_trigger_icon(int trigger) {
+    switch (trigger) {
+        case 1: return 1;
+        case 2: return 2;
+        case 3: return 3;
+        default: return 0;
+    }
+}
+
 // an/aus für einen Bedingungswert. event_bool_view liefert 0 = true (an),
 // 1 = false (aus), -1 = ungültig/nicht darstellbar.
 inline const char* event_condition_on_off(int value) {

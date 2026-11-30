@@ -582,13 +582,19 @@ die gewählte Form steht in `editor_settings.json`. Tests: `tools/json_test.cpp`
     `tools/json_test.cpp` (Ablage tief, Einfügen, Kontext-Entscheidung).
   - Befehlsliste: ✅ **Kopieren/Einfügen von Befehlen** (Rechtsklick, tiefe
     Kopie inkl. Zweigen; `event_command_insert_copy` in `event_form.h`, kopflos
-    geprüft) und ganzen Events (siehe Kontextmenü). ⚠️ Suchen/Filter,
-    Umsortieren per Drag, Mehrfachauswahl stehen noch aus.
+    geprüft) und ganzen Events (siehe Kontextmenü). ✅ **Suchen/Filter**
+    (Suchfeld über der Liste, Teilstring ohne Groß/Klein), ✅ **Mehrfachauswahl**
+    (Strg/Umschalt+Klick, „Alle auswählen"/Strg+A) mit Mehrfach-Löschen und
+    Block-Verschieben, ✅ **Umsortieren per Drag** (Listbox-Subclass). Portable
+    Kerne in `event_command_list.h` (`event_command_filter_rows`,
+    `event_command_remove_selected`, `event_command_move_selected`), kopflos
+    geprüft in `tools/json_test.cpp`.
   - ✅ **Seitenvorschau** (Bedingungen als lesbare Zeile) mit Trigger je Seite:
     `event_page_preview.h` rendert Nummer, Trigger (Aktion/Berührung/Automatisch/
     Parallel) und Bedingungen (Schalter mit an/aus, Variable mit Vergleich und
     Wert, Self-Switch mit Buchstabe). F6-Seitenliste nutzt sie; kopflos geprüft
-    in `tools/json_test.cpp`. ⚠️ Trigger als Icon statt Text steht noch aus.
+    in `tools/json_test.cpp`. ✅ **Trigger als Icon** (Owner-Draw der Seitenliste,
+    `event_trigger_icon` portabel + GDI-Form je Trigger).
 
 **Dateien:** `event_command_settings.h`, `event_command_settings_win.h`,
 `event_form.h`, `event_view_win.h`, `map_interaction.h`.

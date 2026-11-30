@@ -63,6 +63,7 @@
 #include "editor/event_form.h"
 #include "editor/event_clipboard.h"   // B4: Rechtsklick-Kopieren/Einfügen
 #include "editor/event_page_preview.h" // B4: Seitenvorschau (Trigger + Bedingungen)
+#include "editor/event_command_list.h" // B4: Befehlsliste filtern/Mehrfachauswahl/Umsortieren
 #include "editor/event_view_win.h"
 #include "editor/event_rules.h"
 #include "editor/listbox_win.h"
@@ -8752,6 +8753,8 @@ enum {
     IDEV_CTX_INS   = 5062,   // Etappe 45: Kontextmenü Befehl einfügen
     IDEV_CTX_COPY  = 5063,   // B4: Befehl kopieren
     IDEV_CTX_PASTE = 5064,   // B4: Befehl aus Zwischenablage einfügen
+    IDEV_CMD_SEARCH = 5065,  // B4: Befehlsliste durchsuchen/filtern
+    IDEV_CTX_SELECTALL = 5066, // B4: gesamte Befehlsliste auswählen
 };
 
 // Pfade statt langlebiger Zeiger: jede Strukturänderung löst die Referenz auf
@@ -8770,6 +8773,11 @@ struct EventDlgState {
     EventViewState view;
     HWND list_events = nullptr;
     HWND list_cmds = nullptr;
+    HWND ed_cmd_search = nullptr;   // B4: Suchfeld über der Befehlsliste
+    std::string cmd_search;         // B4: aktiver Filter (leer = aus)
+    bool cmd_drag_potential = false; // B4: Linksklick auf einen ausgewählten Befehl
+    bool cmd_dragging = false;       // B4: Drag-Schwelle überschritten
+    POINT cmd_drag_start{0, 0};      // B4: Startpunkt des Ziehens (Client-Koord.)
     HWND ed_id = nullptr;
     HWND ed_name = nullptr;
     HWND ed_x = nullptr;
@@ -9430,6 +9438,8 @@ void ev_refresh_fields() {
     EnableWindow(GetDlgItem(g_ev.win, IDEV_APPLY_EV), g_ev.event_active ? TRUE : FALSE);
 }
 
+int ev_page_row_height();   // B4: Owner-Draw-Zeilenhöhe (Definition bei event_proc)
+
 void ev_refresh_pages() {
     EventSyncGuard sync;
     SendMessageW(g_ev.list_pages, LB_RESETCONTENT, 0, 0);
@@ -9455,6 +9465,8 @@ void ev_refresh_pages() {
         const int row = static_cast<int>(SendMessageW(g_ev.list_pages, LB_ADDSTRING, 0, reinterpret_cast<LPARAM>(wide.c_str())));
         SendMessageW(g_ev.list_pages, LB_SETITEMDATA, row, static_cast<LPARAM>(i));
     }
+    // B4: Owner-Draw-Zeilenhöhe an die (ggf. DPI-skalierte) Schrift angleichen.
+    SendMessageW(g_ev.list_pages, LB_SETITEMHEIGHT, 0, static_cast<LPARAM>(ev_page_row_height()));
     SendMessageW(g_ev.list_pages, LB_SETCURSEL, g_ev.sel_page, 0);
     EnableWindow(GetDlgItem(g_ev.win, IDEV_NEWPAGE), TRUE);
     EnableWindow(GetDlgItem(g_ev.win, IDEV_DELPAGE), count > 1 ? TRUE : FALSE);
@@ -9829,24 +9841,69 @@ void ev_cmd_visibility(bool command_type_changed = false) {
     if (t == ET_CHOICES) SetWindowTextW(g_ev.lbl_text, L"Optionen (eine pro Zeile)");
 }
 
+bool ev_same_path(const EventCommandPath& a, const EventCommandPath& b);   // B4 (Definition unten)
+
 void ev_refresh_cmds() {
     if (!g_ev.list_cmds) return;
     EventSyncGuard sync;
+    // B4: Mehrfachauswahl über den Neuaufbau hinweg erhalten — identifiziert
+    // über Pfad+Index statt über die volatile Listenposition. Nach einer
+    // Strukturänderung passen die alten Identitäten nicht mehr (Auswahl fällt
+    // zurück), bei reiner Selektion bleibt sie bestehen.
+    std::vector<std::pair<EventCommandPath, int>> selected_cmds;
+    {
+        const LRESULT n = SendMessageW(g_ev.list_cmds, LB_GETSELITEMS, 0, 0);
+        if (n > 0) {
+            std::vector<int> rows(static_cast<size_t>(n));
+            const LRESULT got = SendMessageW(g_ev.list_cmds, LB_GETSELITEMS, static_cast<WPARAM>(n),
+                                             reinterpret_cast<LPARAM>(rows.data()));
+            for (LRESULT i = 0; i < got; ++i) {
+                const LRESULT data = SendMessageW(g_ev.list_cmds, LB_GETITEMDATA, static_cast<WPARAM>(rows[static_cast<size_t>(i)]), 0);
+                if (data == LB_ERR || data < 0 || static_cast<size_t>(data) >= g_ev.refs.size()) continue;
+                const EventCmdRef& r = g_ev.refs[static_cast<size_t>(data)];
+                if (!r.header && r.index >= 0) selected_cmds.emplace_back(r.path, r.index);
+            }
+        }
+    }
     SendMessageW(g_ev.list_cmds, LB_RESETCONTENT, 0, 0);
     g_ev.refs.clear();
     const JsonValue* cmds = ev_selected_commands();
     if (cmds) ev_flatten(*cmds, 0, {});
+    // B4: aktiver Filter blendet nicht passende Zeilen aus (Kopfzeilen nur ohne
+    // Filter). Die refs bleiben vollständig; die ListBox-Zeile trägt den
+    // ref-Index als ItemData, damit Auswahl und Filter entkoppelt sind.
+    const bool filtering = !g_ev.cmd_search.empty();
     for (size_t i = 0; i < g_ev.refs.size(); ++i) {
         const EventCmdRef& r = g_ev.refs[i];
+        if (filtering && (r.header || !event_command_label_matches(r.label, g_ev.cmd_search))) continue;
         std::string text(static_cast<size_t>(r.depth) * 2, ' ');
         if (r.header) text += "-> ";
         text += r.label;
         const std::wstring wide = utf8_to_wide(text);
         const int row = static_cast<int>(SendMessageW(g_ev.list_cmds, LB_ADDSTRING, 0, reinterpret_cast<LPARAM>(wide.c_str())));
-        SendMessageW(g_ev.list_cmds, LB_SETITEMDATA, row, static_cast<LPARAM>(i));
+        if (row >= 0) SendMessageW(g_ev.list_cmds, LB_SETITEMDATA, static_cast<WPARAM>(row), static_cast<LPARAM>(i));
     }
     if (g_ev.sel_cmd < 0 || static_cast<size_t>(g_ev.sel_cmd) >= g_ev.refs.size()) g_ev.sel_cmd = -1;
-    SendMessageW(g_ev.list_cmds, LB_SETCURSEL, static_cast<WPARAM>(g_ev.sel_cmd), 0);
+    if (selected_cmds.size() > 1) {
+        const LRESULT rows = SendMessageW(g_ev.list_cmds, LB_GETCOUNT, 0, 0);
+        int caret = -1;
+        for (LRESULT row = 0; row < rows; ++row) {
+            const LRESULT data = SendMessageW(g_ev.list_cmds, LB_GETITEMDATA, static_cast<WPARAM>(row), 0);
+            if (data == LB_ERR || data < 0 || static_cast<size_t>(data) >= g_ev.refs.size()) continue;
+            const EventCmdRef& r = g_ev.refs[static_cast<size_t>(data)];
+            if (r.header || r.index < 0) continue;
+            for (const auto& sc : selected_cmds) {
+                if (sc.second == r.index && ev_same_path(sc.first, r.path)) {
+                    SendMessageW(g_ev.list_cmds, LB_SETSEL, 1, static_cast<LPARAM>(row));
+                    if (static_cast<int>(data) == g_ev.sel_cmd) caret = static_cast<int>(row);
+                    break;
+                }
+            }
+        }
+        if (caret >= 0) SendMessageW(g_ev.list_cmds, LB_SETCARETINDEX, static_cast<WPARAM>(caret), 0);
+    } else {
+        listbox_select_data(g_ev.list_cmds, static_cast<LPARAM>(g_ev.sel_cmd));
+    }
     std::wstring target = L"Ziel: Wurzel";
     if (g_ev.sel_cmd >= 0) {
         const EventCmdRef& r = g_ev.refs[static_cast<size_t>(g_ev.sel_cmd)];
@@ -10222,15 +10279,51 @@ void ev_duplicate_event() {
 void ev_insert_command() { ev_apply(false, false, EvCommandApply::Insert); }
 void ev_update_command() { ev_apply(false, false, EvCommandApply::Update); }
 
+// B4: Mehrfachauswahl — Indizes der ausgewählten Befehle (Blätter) innerhalb
+// derselben Liste wie der Fokus-Befehl. Kopfzeilen und andere Zweig-Ebenen
+// bleiben außen vor, damit Löschen/Umsortieren ein Undo-Schritt auf genau
+// einer Liste bleibt. ev_same_path steht weiter unten (Vorwärtsdeklaration).
+bool ev_same_path(const EventCommandPath& a, const EventCommandPath& b);
+std::vector<size_t> ev_selected_cmd_indices(const EventCommandPath& path) {
+    std::vector<size_t> indices;
+    if (!g_ev.list_cmds) return indices;
+    const LRESULT n = SendMessageW(g_ev.list_cmds, LB_GETSELITEMS, 0, 0);
+    if (n <= 0) return indices;
+    std::vector<int> rows(static_cast<size_t>(n));
+    const LRESULT got = SendMessageW(g_ev.list_cmds, LB_GETSELITEMS, static_cast<WPARAM>(n),
+                                     reinterpret_cast<LPARAM>(rows.data()));
+    if (got == LB_ERR) return indices;
+    for (LRESULT i = 0; i < got; ++i) {
+        const LRESULT data = SendMessageW(g_ev.list_cmds, LB_GETITEMDATA, static_cast<WPARAM>(rows[static_cast<size_t>(i)]), 0);
+        if (data == LB_ERR || data < 0 || static_cast<size_t>(data) >= g_ev.refs.size()) continue;
+        const EventCmdRef& r = g_ev.refs[static_cast<size_t>(data)];
+        if (!r.header && r.index >= 0 && ev_same_path(r.path, path))
+            indices.push_back(static_cast<size_t>(r.index));
+    }
+    return indices;
+}
+
 void ev_delete_command() {
     if (!resolve_event_edits()) return;
     if (g_ev.sel_cmd < 0 || static_cast<size_t>(g_ev.sel_cmd) >= g_ev.refs.size()) return;
     const EventCmdRef ref = g_ev.refs[static_cast<size_t>(g_ev.sel_cmd)];
-    if (ref.header || ref.index < 0 || !ev_confirm_delete(L"Diesen Befehl")) return;
+    if (ref.header || ref.index < 0) return;
+    const std::vector<size_t> multi = ev_selected_cmd_indices(ref.path);
+    const bool many = multi.size() > 1;
+    if (!ev_confirm_delete(many ? L"Diese Befehle" : L"Diesen Befehl")) return;
     const JsonValue* event = ev_selected_event();
     if (!event || g_ev.sel_page < 0) return;
-    EventEdit edit = event_command_remove_or_move(*event, static_cast<size_t>(g_ev.sel_page), ref.path,
-                                                 static_cast<size_t>(ref.index), 0);
+    EventEdit edit;
+    if (many) {
+        edit.value = *event;
+        std::string error;
+        JsonValue* list = event_command_list_mutable(edit.value, static_cast<size_t>(g_ev.sel_page), ref.path, false, error);
+        if (list && event_command_remove_selected(*list, multi)) edit.changed = true;
+        else edit = event_failure(*event, "commands", error.empty() ? "Befehle nicht gefunden." : error);
+    } else {
+        edit = event_command_remove_or_move(*event, static_cast<size_t>(g_ev.sel_page), ref.path,
+                                            static_cast<size_t>(ref.index), 0);
+    }
     if (!ev_commit_structural(std::move(edit))) return;
     g_ev.sel_cmd = -1;
     ev_refresh_cmds(); ev_load_cmd_form();
@@ -10289,12 +10382,63 @@ bool ev_same_path(const EventCommandPath& a, const EventCommandPath& b) {
     return true;
 }
 
+// B4: Mehrfachauswahl als Block wieder auswählen (nach Umsortieren). Die
+// ListBox-Zeilen tragen den ref-Index als ItemData; wir markieren alle Blätter,
+// deren Index im neuen Blockbereich liegt und deren Pfad übereinstimmt.
+void ev_select_cmd_block(const EventCommandPath& path, size_t begin, size_t count) {
+    if (!g_ev.list_cmds) return;
+    SendMessageW(g_ev.list_cmds, LB_SETSEL, 0, static_cast<LPARAM>(-1));   // alles abwählen
+    const LRESULT rows = SendMessageW(g_ev.list_cmds, LB_GETCOUNT, 0, 0);
+    int focus = -1;
+    for (LRESULT row = 0; row < rows; ++row) {
+        const LRESULT data = SendMessageW(g_ev.list_cmds, LB_GETITEMDATA, static_cast<WPARAM>(row), 0);
+        if (data == LB_ERR || data < 0 || static_cast<size_t>(data) >= g_ev.refs.size()) continue;
+        const EventCmdRef& r = g_ev.refs[static_cast<size_t>(data)];
+        if (r.header || r.index < 0 || !ev_same_path(r.path, path)) continue;
+        const size_t idx = static_cast<size_t>(r.index);
+        if (idx >= begin && idx < begin + count) {
+            SendMessageW(g_ev.list_cmds, LB_SETSEL, 1, static_cast<LPARAM>(row));
+            if (focus < 0) { focus = static_cast<int>(row); g_ev.sel_cmd = static_cast<int>(data); }
+        }
+    }
+    if (focus >= 0) {
+        SendMessageW(g_ev.list_cmds, LB_SETCARETINDEX, static_cast<WPARAM>(focus), 0);
+        SendMessageW(g_ev.list_cmds, LB_SETTOPINDEX, static_cast<WPARAM>(focus), 0);
+    }
+}
+
 void ev_move_command(int delta) {
     if (!resolve_event_edits()) return;
     if (g_ev.sel_cmd < 0 || static_cast<size_t>(g_ev.sel_cmd) >= g_ev.refs.size()) return;
     const EventCmdRef ref = g_ev.refs[static_cast<size_t>(g_ev.sel_cmd)];
     const JsonValue* event = ev_selected_event();
     if (ref.header || ref.index < 0 || !event || g_ev.sel_page < 0) return;
+
+    // B4: Mehrfachauswahl -> ganzen Block um eine Position verschieben.
+    const std::vector<size_t> multi = ev_selected_cmd_indices(ref.path);
+    if (multi.size() > 1) {
+        EventEdit edit; edit.value = *event;
+        std::string error;
+        JsonValue* list = event_command_list_mutable(edit.value, static_cast<size_t>(g_ev.sel_page), ref.path, false, error);
+        if (!list) return;
+        const size_t size = list->arr.size();
+        const std::vector<size_t> sel = event_command_selection_normalize(multi, size);
+        if (sel.empty()) return;
+        size_t target;
+        if (delta < 0) { if (sel[0] == 0) return; target = sel[0] - 1; }
+        else { if (sel.back() + 1 >= size) return; target = sel.back() + 2; }
+        size_t before = 0; for (size_t idx : sel) if (idx < target) ++before;
+        const size_t insert_pos = target - before;
+        if (!event_command_move_selected(*list, sel, target)) return;   // No-Op
+        edit.changed = true;
+        if (!ev_commit_structural(std::move(edit))) return;
+        g_ev.sel_cmd = -1;
+        ev_refresh_cmds();
+        ev_select_cmd_block(ref.path, insert_pos, sel.size());
+        ev_load_cmd_form();
+        return;
+    }
+
     EventEdit edit = event_command_remove_or_move(*event, static_cast<size_t>(g_ev.sel_page), ref.path,
                                                  static_cast<size_t>(ref.index), delta);
     if (!edit.ok) { ev_error(edit); return; }
@@ -10308,8 +10452,94 @@ void ev_move_command(int delta) {
             g_ev.sel_cmd = static_cast<int>(i); break;
         }
     }
-    SendMessageW(g_ev.list_cmds, LB_SETCURSEL, static_cast<WPARAM>(g_ev.sel_cmd), 0);
+    listbox_select_data(g_ev.list_cmds, static_cast<LPARAM>(g_ev.sel_cmd));
     ev_load_cmd_form();
+}
+
+// B4: Drag-Umsortieren — die ausgewählten Befehle vor den Befehl unter dem
+// Mauszeiger verschieben (nur innerhalb derselben Zweig-Ebene). Ein Undo-Schritt.
+void ev_cmds_drop(HWND h, int x, int y) {
+    if (!resolve_event_edits()) return;
+    if (g_ev.sel_cmd < 0 || static_cast<size_t>(g_ev.sel_cmd) >= g_ev.refs.size()) return;
+    const EventCmdRef focus = g_ev.refs[static_cast<size_t>(g_ev.sel_cmd)];
+    if (focus.header || focus.index < 0) return;
+    const LRESULT hit = SendMessageW(h, LB_ITEMFROMPOINT, 0, MAKELPARAM(x, y));
+    if (HIWORD(hit) != 0 || LOWORD(hit) == LB_ERR) return;
+    const LRESULT data = SendMessageW(h, LB_GETITEMDATA, static_cast<WPARAM>(LOWORD(hit)), 0);
+    if (data == LB_ERR || data < 0 || static_cast<size_t>(data) >= g_ev.refs.size()) return;
+    const EventCmdRef drop = g_ev.refs[static_cast<size_t>(data)];
+    if (drop.header || drop.index < 0 || !ev_same_path(drop.path, focus.path)) return;
+    const JsonValue* event = ev_selected_event();
+    if (!event || g_ev.sel_page < 0) return;
+    std::vector<size_t> sel = ev_selected_cmd_indices(focus.path);
+    if (sel.empty()) sel.push_back(static_cast<size_t>(focus.index));
+    EventEdit edit; edit.value = *event;
+    std::string error;
+    JsonValue* list = event_command_list_mutable(edit.value, static_cast<size_t>(g_ev.sel_page), focus.path, false, error);
+    if (!list) return;
+    sel = event_command_selection_normalize(sel, list->arr.size());
+    const size_t target = static_cast<size_t>(drop.index);
+    size_t before = 0; for (size_t idx : sel) if (idx < target) ++before;
+    const size_t insert_pos = target - before;
+    if (!event_command_move_selected(*list, sel, target)) return;   // No-Op
+    edit.changed = true;
+    if (!ev_commit_structural(std::move(edit))) return;
+    g_ev.sel_cmd = -1;
+    ev_refresh_cmds();
+    ev_select_cmd_block(focus.path, insert_pos, sel.size());
+    ev_load_cmd_form();
+    status_mode(L"Befehle per Drag umsortiert (Strg+Z nimmt es zurück)");
+}
+
+// B4: Listbox-Subclass für Drag-Umsortieren. Ein Linksklick auf einen bereits
+// ausgewählten Befehl erhält die Mehrfachauswahl (Standard-Selektion wird
+// unterdrückt); zieht die Maus über die Schwelle, wird beim Loslassen umsortiert.
+LRESULT CALLBACK ev_cmds_subclass(HWND h, UINT msg, WPARAM wp, LPARAM lp, UINT_PTR, DWORD_PTR) {
+    switch (msg) {
+        case WM_LBUTTONDOWN: {
+            g_ev.cmd_drag_potential = false;
+            g_ev.cmd_dragging = false;
+            g_ev.cmd_drag_start = {GET_X_LPARAM(lp), GET_Y_LPARAM(lp)};
+            const LRESULT hit = SendMessageW(h, LB_ITEMFROMPOINT, 0, MAKELPARAM(GET_X_LPARAM(lp), GET_Y_LPARAM(lp)));
+            if (HIWORD(hit) == 0 && LOWORD(hit) != LB_ERR) {
+                const int row = LOWORD(hit);
+                if (SendMessageW(h, LB_GETSEL, static_cast<WPARAM>(row), 0) > 0) {
+                    g_ev.cmd_drag_potential = true;
+                    SendMessageW(h, LB_SETCARETINDEX, static_cast<WPARAM>(row), 0);
+                    SetFocus(h);
+                    SetCapture(h);
+                    return 0;   // Auswahl fürs Ziehen nicht zusammenbrechen lassen
+                }
+            }
+            break;
+        }
+        case WM_MOUSEMOVE: {
+            if (g_ev.cmd_drag_potential && (wp & MK_LBUTTON)) {
+                const int dx = GET_X_LPARAM(lp) - g_ev.cmd_drag_start.x;
+                const int dy = GET_Y_LPARAM(lp) - g_ev.cmd_drag_start.y;
+                const int ax = dx < 0 ? -dx : dx, ay = dy < 0 ? -dy : dy;
+                if (ax > GetSystemMetrics(SM_CXDRAG) || ay > GetSystemMetrics(SM_CYDRAG))
+                    g_ev.cmd_dragging = true;
+            }
+            break;
+        }
+        case WM_LBUTTONUP: {
+            const bool was_dragging = g_ev.cmd_dragging;
+            g_ev.cmd_drag_potential = false;
+            g_ev.cmd_dragging = false;
+            if (GetCapture() == h) ReleaseCapture();
+            if (was_dragging) { ev_cmds_drop(h, GET_X_LPARAM(lp), GET_Y_LPARAM(lp)); return 0; }
+            break;
+        }
+        case WM_CAPTURECHANGED:
+            g_ev.cmd_drag_potential = false;
+            g_ev.cmd_dragging = false;
+            break;
+        case WM_NCDESTROY:
+            RemoveWindowSubclass(h, ev_cmds_subclass, 1);
+            break;
+    }
+    return DefSubclassProc(h, msg, wp, lp);
 }
 
 HWND ev_control(const wchar_t* cls, const wchar_t* text, DWORD style,
@@ -10402,6 +10632,103 @@ bool resolve_event_editor() {
     return ev_flush_queued_selections() && resolve_event_edits();
 }
 
+// B4: Zeilenhöhe der Seitenliste aus der aktuellen Schrift (DPI-fest); das
+// Icon braucht mindestens 16 px, daher nie unter 20 px.
+int ev_page_row_height() {
+    HWND list = g_ev.list_pages;
+    if (!list) return 20;
+    HFONT font = reinterpret_cast<HFONT>(SendMessageW(list, WM_GETFONT, 0, 0));
+    HDC dc = GetDC(list);
+    int height = 20;
+    if (dc) {
+        HGDIOBJ of = font ? SelectObject(dc, font) : nullptr;
+        TEXTMETRICW tm{};
+        if (GetTextMetricsW(dc, &tm)) height = tm.tmHeight + 6;
+        if (of) SelectObject(dc, of);
+        ReleaseDC(list, dc);
+    }
+    return height < 20 ? 20 : height;
+}
+
+// B4: Trigger-Icon je Seite (statt reinem Text). Kleine, markante GDI-Form in
+// 16×16: Aktion = grüner Kreis, Berührung = blauer Pfeil, Automatisch = oranges
+// Quadrat, Parallel = zwei violette Balken. Der Index kommt portabel aus
+// event_trigger_icon (kopflos geprüft).
+void ev_draw_trigger_icon(HDC dc, int x, int y, int icon) {
+    const RECT box{x, y, x + 16, y + 16};
+    HBRUSH brush = nullptr;
+    switch (icon) {
+        case 1: {   // Berührung: blauer Pfeil nach rechts
+            brush = CreateSolidBrush(RGB(40, 110, 220));
+            HPEN pen = CreatePen(PS_SOLID, 1, RGB(40, 110, 220));
+            HGDIOBJ ob = SelectObject(dc, brush), op = SelectObject(dc, pen);
+            POINT pts[3] = {{x + 3, y + 3}, {x + 3, y + 13}, {x + 13, y + 8}};
+            Polygon(dc, pts, 3);
+            SelectObject(dc, ob); SelectObject(dc, op);
+            DeleteObject(brush); DeleteObject(pen);
+            return;
+        }
+        case 2:     // Automatisch: oranges Quadrat
+            brush = CreateSolidBrush(RGB(230, 140, 20));
+            break;
+        case 3: {   // Parallel: zwei violette Balken
+            brush = CreateSolidBrush(RGB(150, 70, 200));
+            HGDIOBJ ob = SelectObject(dc, brush);
+            RECT a{x + 3, y + 3, x + 7, y + 13}, b{x + 9, y + 3, x + 13, y + 13};
+            FillRect(dc, &a, brush); FillRect(dc, &b, brush);
+            SelectObject(dc, ob); DeleteObject(brush);
+            return;
+        }
+        default:    // Aktion: grüner Kreis
+            brush = CreateSolidBrush(RGB(40, 170, 70));
+            HGDIOBJ ob = SelectObject(dc, brush);
+            HPEN pen = CreatePen(PS_SOLID, 1, RGB(40, 170, 70));
+            HGDIOBJ op = SelectObject(dc, pen);
+            Ellipse(dc, box.left + 2, box.top + 2, box.right - 2, box.bottom - 2);
+            SelectObject(dc, ob); SelectObject(dc, op);
+            DeleteObject(brush); DeleteObject(pen);
+            return;
+    }
+    if (brush) {
+        HGDIOBJ ob = SelectObject(dc, brush);
+        Rectangle(dc, box.left + 2, box.top + 2, box.right - 2, box.bottom - 2);
+        SelectObject(dc, ob); DeleteObject(brush);
+    }
+}
+
+// B4: Owner-Draw der Seitenliste — Trigger-Icon links, Vorschautext rechts.
+void ev_draw_page_item(LPDRAWITEMSTRUCT dis) {
+    if (!dis || dis->CtlType != ODT_LISTBOX || dis->CtlID != IDEV_PAGES) return;
+    HDC dc = dis->hDC;
+    RECT rc = dis->rcItem;
+    const bool selected = (dis->itemState & ODS_SELECTED) != 0;
+    HBRUSH bg = CreateSolidBrush(selected ? GetSysColor(COLOR_HIGHLIGHT) : GetSysColor(COLOR_WINDOW));
+    FillRect(dc, &rc, bg);
+    DeleteObject(bg);
+    if (dis->itemID == static_cast<UINT>(-1) || static_cast<int>(dis->itemID) < 0) return;
+
+    int trigger = 0;
+    const JsonValue* e = ev_selected_event();
+    if (e && dis->itemData != static_cast<ULONG_PTR>(-1)) {
+        const JsonValue* page = event_page_view(*e, static_cast<size_t>(dis->itemData));
+        if (page && event_unique(*page, "trigger"))
+            trigger = event_choice_view(page->find("trigger"), EVENT_TRIGGERS, 4, 0);
+    }
+    ev_draw_trigger_icon(dc, rc.left + 3, rc.top + ((rc.bottom - rc.top) - 16) / 2, event_trigger_icon(trigger));
+
+    wchar_t text[512];
+    const LRESULT n = SendMessageW(dis->hwndItem, LB_GETTEXT, dis->itemID, reinterpret_cast<LPARAM>(text));
+    if (n == LB_ERR) return;
+    text[n < 511 ? n : 511] = L'\0';
+    SetBkMode(dc, TRANSPARENT);
+    SetTextColor(dc, selected ? GetSysColor(COLOR_HIGHLIGHTTEXT) : GetSysColor(COLOR_WINDOWTEXT));
+    RECT tr{rc.left + 24, rc.top, rc.right - 2, rc.bottom};
+    HGDIOBJ old_font = SelectObject(dc, reinterpret_cast<HFONT>(SendMessageW(dis->hwndItem, WM_GETFONT, 0, 0)));
+    DrawTextW(dc, text, -1, &tr, DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS | DT_NOPREFIX);
+    if (old_font) SelectObject(dc, old_font);
+    if (dis->itemState & ODS_FOCUS) DrawFocusRect(dc, &rc);
+}
+
 LRESULT CALLBACK event_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
     if (g.data_prompt_active) {
         const int which = msg == WM_EVENT_SELECT_EVENT ? 0 : msg == WM_EVENT_SELECT_PAGE ? 1 :
@@ -10433,12 +10760,35 @@ LRESULT CALLBACK event_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         case WM_EVENT_SELECT_EVENT: if (g_ev.select_queued[0]) ev_reconcile_selection(0); return 0;
         case WM_EVENT_SELECT_PAGE: if (g_ev.select_queued[1]) ev_reconcile_selection(1); return 0;
         case WM_EVENT_SELECT_COMMAND: if (g_ev.select_queued[2]) ev_reconcile_selection(2); return 0;
+        // B4: Seitenliste mit Trigger-Icon (Owner-Draw, Strings bleiben für Suche).
+        case WM_MEASUREITEM: {
+            LPMEASUREITEMSTRUCT mis = reinterpret_cast<LPMEASUREITEMSTRUCT>(lp);
+            if (mis && mis->CtlType == ODT_LISTBOX && mis->CtlID == IDEV_PAGES) {
+                mis->itemHeight = static_cast<UINT>(ev_page_row_height());
+                return TRUE;
+            }
+            break;
+        }
+        case WM_DRAWITEM: {
+            LPDRAWITEMSTRUCT dis = reinterpret_cast<LPDRAWITEMSTRUCT>(lp);
+            if (dis && dis->CtlType == ODT_LISTBOX && dis->CtlID == IDEV_PAGES) {
+                ev_draw_page_item(dis);
+                return TRUE;
+            }
+            break;
+        }
         case WM_COMMAND: {
             const int id = LOWORD(wp), code = HIWORD(wp);
             if (g_ev.syncing) return 0;
             if (id == IDEV_LIST && code == LBN_SELCHANGE) { ev_queue_selection(0); return 0; }
             if (id == IDEV_PAGES && code == LBN_SELCHANGE) { ev_queue_selection(1); return 0; }
             if (id == IDEV_CMDS && code == LBN_SELCHANGE) { ev_queue_selection(2); return 0; }
+            // B4: Suchfeld filtert die Befehlsliste live (Teilstring, ohne Groß/Klein).
+            if (id == IDEV_CMD_SEARCH && code == EN_CHANGE) {
+                g_ev.cmd_search = control_text(g_ev.ed_cmd_search);
+                ev_refresh_cmds();
+                return 0;
+            }
             if (id == IDEV_CETYPE && code == CBN_SELCHANGE) { ev_cmd_visibility(true); return 0; }
             if (id == IDEV_CE_SOURCE && code == CBN_SELCHANGE) { ev_cmd_visibility(); return 0; }
             // Etappe 45: Doppelklick auf einen Befehl öffnet sein XP-Einstellfenster.
@@ -10463,6 +10813,21 @@ LRESULT CALLBACK event_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
             if (id == IDEV_CTX_DEL) { ev_delete_command(); return 0; }
             if (id == IDEV_CTX_COPY) { ev_copy_command(); return 0; }
             if (id == IDEV_CTX_PASTE) { ev_paste_command(); return 0; }
+            // B4: Alle Befehle der aktuellen Zweig-Ebene auswählen (Strg+A).
+            if (id == IDEV_CTX_SELECTALL) {
+                EventCommandPath path;
+                if (g_ev.sel_cmd >= 0 && static_cast<size_t>(g_ev.sel_cmd) < g_ev.refs.size())
+                    path = g_ev.refs[static_cast<size_t>(g_ev.sel_cmd)].path;
+                const LRESULT rows = SendMessageW(g_ev.list_cmds, LB_GETCOUNT, 0, 0);
+                for (LRESULT row = 0; row < rows; ++row) {
+                    const LRESULT data = SendMessageW(g_ev.list_cmds, LB_GETITEMDATA, static_cast<WPARAM>(row), 0);
+                    if (data == LB_ERR || data < 0 || static_cast<size_t>(data) >= g_ev.refs.size()) continue;
+                    const EventCmdRef& r = g_ev.refs[static_cast<size_t>(data)];
+                    if (!r.header && r.index >= 0 && ev_same_path(r.path, path))
+                        SendMessageW(g_ev.list_cmds, LB_SETSEL, 1, static_cast<LPARAM>(row));
+                }
+                return 0;
+            }
             if (id == IDEV_CTX_INS) {
                 EventCommandForm f;
                 f.type = static_cast<int>(SendMessageW(g_ev.cb_ce_type, CB_GETCURSEL, 0, 0));
@@ -10494,9 +10859,13 @@ LRESULT CALLBACK event_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
                 POINT cp = pt; ScreenToClient(g_ev.list_cmds, &cp);
                 const LRESULT hit = SendMessageW(g_ev.list_cmds, LB_ITEMFROMPOINT, 0, MAKELPARAM(cp.x, cp.y));
                 if (HIWORD(hit) == 0) {
-                    SendMessageW(g_ev.list_cmds, LB_SETCURSEL, LOWORD(hit), 0);
-                    ev_queue_selection(2);
-                    ev_flush_queued_selections();
+                    // B4: Rechtsklick auf einen bereits ausgewählten Befehl erhält
+                    // die Mehrfachauswahl (Löschen wirkt dann auf alle).
+                    if (SendMessageW(g_ev.list_cmds, LB_GETSEL, static_cast<WPARAM>(LOWORD(hit)), 0) <= 0) {
+                        SendMessageW(g_ev.list_cmds, LB_SETCURSEL, LOWORD(hit), 0);
+                        ev_queue_selection(2);
+                        ev_flush_queued_selections();
+                    }
                 }
                 // B4: Kopieren nur bei echtem Befehl, Einfügen nur mit Ablage.
                 const bool has_cmd = g_ev.sel_cmd >= 0 && static_cast<size_t>(g_ev.sel_cmd) < g_ev.refs.size() &&
@@ -10509,6 +10878,7 @@ LRESULT CALLBACK event_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
                 AppendMenuW(menu, MF_STRING | (has_cmd ? 0 : MF_GRAYED), IDEV_CTX_COPY, L"Kopieren");
                 AppendMenuW(menu, MF_STRING | (has_clip ? 0 : MF_GRAYED), IDEV_CTX_PASTE, L"Aus Zwischenablage einfügen");
                 AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+                AppendMenuW(menu, MF_STRING, IDEV_CTX_SELECTALL, L"Alle auswählen\tStrg+A");
                 AppendMenuW(menu, MF_STRING, IDEV_CTX_DEL, L"Löschen");
                 TrackPopupMenu(menu, TPM_RIGHTBUTTON, pt.x, pt.y, 0, h, nullptr);
                 DestroyMenu(menu);
@@ -10589,7 +10959,7 @@ void open_event_editor() {
 
     ev_label(L"SEITEN (höchste erfüllte gewinnt)", 12, 402, 280);
     g_ev.list_pages = ev_control(L"ListBox", nullptr,
-                                 WS_VSCROLL | WS_BORDER | LBS_NOTIFY | LBS_HASSTRINGS,
+                                 WS_VSCROLL | WS_BORDER | LBS_NOTIFY | LBS_HASSTRINGS | LBS_OWNERDRAWFIXED,
                                  12, 424, 280, 130, IDEV_PAGES);
     ev_control(L"Button", L"Neue Seite", BS_PUSHBUTTON, 12, 560, 136, 28, IDEV_NEWPAGE);
     ev_control(L"Button", L"Seite löschen", BS_PUSHBUTTON, 156, 560, 136, 28, IDEV_DELPAGE);
@@ -10672,9 +11042,16 @@ void open_event_editor() {
 
     // Befehlsliste + Formular (arbeitet auf der gewählten Seite)
     ev_control(L"Button", L"Befehle", BS_GROUPBOX, 304, 232, 684, 458, 0);
+    // B4: Suchfeld filtert die Befehlsliste (Teilstring, ohne Groß/Klein).
+    g_ev.ed_cmd_search = ev_control(L"Edit", nullptr, WS_BORDER | ES_LEFT | ES_AUTOHSCROLL,
+                                    316, 252, 660, 22, IDEV_CMD_SEARCH);
+    SendMessageW(g_ev.ed_cmd_search, EM_SETCUEBANNER, 0,
+                 reinterpret_cast<LPARAM>(L"Befehle durchsuchen (Filter)…"));
+    // B4: Mehrfachauswahl (Strg/Klick, Umschalt+Klick) für Löschen/Umsortieren.
     g_ev.list_cmds = ev_control(L"ListBox", nullptr,
-                                WS_VSCROLL | WS_BORDER | LBS_NOTIFY | LBS_HASSTRINGS,
-                                316, 252, 660, 230, IDEV_CMDS);
+                                WS_VSCROLL | WS_BORDER | LBS_NOTIFY | LBS_HASSTRINGS | LBS_EXTENDEDSEL,
+                                316, 278, 660, 204, IDEV_CMDS);
+    SetWindowSubclass(g_ev.list_cmds, ev_cmds_subclass, 1, 0);   // B4: Drag-Umsortieren
 
     ev_label(L"Befehlstyp:", 316, 494, 110);
     g_ev.cb_ce_type = ev_control(L"ComboBox", nullptr,
