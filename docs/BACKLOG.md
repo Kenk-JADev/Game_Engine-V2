@@ -555,9 +555,13 @@ Bereiche: `Engine`, `Editor`, `Ruby`, `Tests`, `Werkzeuge`, `Doku`.
   Neu-Scan erhalten, die Kopfzeile zeigt „X von Y Problem(e)". Backend in
   `Issues`: `filter(severity:, area:)`, `counts` und optionale `location`
   (`map`/`event`/`path`/`object`/`command`) je Meldung, abwärtskompatibel.
-- Offen (Folgeschritt): Klick in der Liste springt zum Event/Befehl/Objekt
-  (die `location`-Daten stehen bereit), „alle beheben"-Hinweise.
-- Betroffene Stellen: `src/editor/editor_main.cpp` (Probleme-Dialog),
+- Nachzug: **Doppelklick springt zum Auslöser.** Der Scan verortet jeden Fund
+  (`IssueLocation`: Event-/Objekt-Index, Seite, Oberbefehl); `pb_jump_to` wählt
+  Objekt-Funde in der Objektliste und öffnet Event-Funde in F6 mit Seite und
+  Oberbefehl (offene Eingaben werden vorher aufgelöst). `g_pb.shown` bildet die
+  gefilterten Zeilen auf `g_issues` ab.
+- Offen (Folgeschritt): „alle beheben"-Hinweise, MapCheck-Regeln sichtbar.
+- Betroffene Stellen: `src/editor/editor_main.cpp` (Probleme-Dialog/Scan),
   `game/engine/issues.rb`, `tools/issues_test.rb`.
 
 ### [Engine] Spielstand ohne RGSS-Zustand, Slot-Vorschau ohne Gesichter, touch nicht atomar — erledigt (A9)

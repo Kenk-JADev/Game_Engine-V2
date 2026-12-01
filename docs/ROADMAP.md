@@ -880,12 +880,15 @@ genau die Knöpfe, die man erreichen will. Tests: `tools/json_test.cpp`
     Debug-Modus, Battle-Test direkt.
   - **F10 als Live-Problemliste:** ✅ Severity-Filter (Combo „Alle Probleme /
     Nur Fehler / Nur Warnungen" im Probleme-Dialog, Auswahl bleibt über einen
-    Neu-Scan erhalten, Kopfzeile zeigt „X von Y"). ✅ Backend dafür in
-    `Issues`: `filter(severity:, area:)`, `counts` und optionale `location`
+    Neu-Scan erhalten, Kopfzeile zeigt „X von Y"). ✅ **Doppelklick springt zum
+    Auslöser**: der Scan verortet jeden Fund (`IssueLocation`: Event-/Objekt-
+    Index, Seite, Oberbefehl); Objekt-Funde wählen das Objekt in der Liste,
+    Event-Funde öffnen F6 mit Seite und Oberbefehl (`pb_jump_to`, offene
+    Eingaben werden vorher aufgelöst). ✅ Backend in `Issues`:
+    `filter(severity:, area:)`, `counts` und optionale `location`
     (`map`/`event`/`path`/`object`/`command`) je Meldung — kopflos geprüft
-    (`tools/issues_test.rb`). Offen: Klick springt zum Event/Befehl/Objekt
-    (die `location`-Daten stehen bereit), „alle beheben"-Hinweise;
-    MapCheck-Regeln sichtbar.
+    (`tools/issues_test.rb`). Offen: „alle beheben"-Hinweise; MapCheck-Regeln
+    sichtbar.
   - **Backtrace-Fenster** für RGSS-Fehler mit Skript/Zeile und Sprung in F11.
   - Konsolen-/Log-Ansicht im Editor (letzten Meldungen, Filter).
 

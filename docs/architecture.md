@@ -620,6 +620,13 @@ Titel. Auch Karten-Lese-/Schreibfehler landen im Backlog. **B8:** eine
 Combo „Alle Probleme / Nur Fehler / Nur Warnungen“ (`IDPB_FILTER`,
 `pb_matches`) filtert die Liste live; die Auswahl bleibt über einen
 Neu-Scan erhalten und die Kopfzeile zeigt „X von Y Problem(e)“.
+**Doppelklick springt zum Auslöser:** der Scan setzt beim Wandern einen
+`IssueLocation`-Kontext (Event-/Objekt-Index, Seite, Oberbefehl), den
+`issue_report` in jeden Fund kopiert; `pb_jump_to` wählt Objekt-Funde in der
+Objektliste (`select_object`) und öffnet Event-Funde in F6 mit Seite und
+Oberbefehl (`open_event_at` + refs-Suche). Vorher werden offene Eingaben
+aufgelöst, damit nichts verloren geht. Die sichtbaren Zeilen bildet
+`g_pb.shown` auf `g_issues` ab (der Filter blendet Zeilen aus).
 
 **Spiel — `Issues`-Modul (`game/engine/issues.rb`):** Laufzeitfehler
 werden gemeldet und landen **zusätzlich** zum Log in

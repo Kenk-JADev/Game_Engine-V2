@@ -1585,19 +1585,33 @@ const MaterialInfo* mat_find(const std::string& name) {
 enum { IDPB_LIST = 5301, IDPB_SCAN = 5302, IDPB_CLOSE = 5303, IDPB_L_COUNT = 5304,
        IDPB_FILTER = 5305 };
 
+// B8: Ort eines Fundes, damit die F10-Liste per Doppelklick zum Auslöser
+// springt. -1 = nicht verortet. `event`/`object` sind Indizes in den Karten-
+// Arrays, `page`/`command` 0-basiert (command = Oberbefehl der Seite).
+struct IssueLocation {
+    int event = -1;
+    int page = -1;
+    int command = -1;
+    int object = -1;
+};
 struct EditorIssue {
     int severity;          // 1 = Warnung, 2 = Fehler
     std::string area;
     std::string text;
+    IssueLocation loc;     // B8: Sprungziel (leer = nur Karten-Ebene)
 };
 static std::vector<EditorIssue> g_issues;
+// Der Scan setzt diesen Kontext beim Wandern durch Objekte/Events/Seiten/
+// Befehle; issue_report kopiert ihn in jeden Fund. Außerhalb der Schleifen
+// ist er leer, damit Karten-Ebene-Funde (Terrain, Begegnungen) kein Ziel haben.
+static IssueLocation g_issue_ctx;
 
 static void issue_clear() {
     g_issues.clear();
 }
 
 static void issue_report(int severity, const std::string& area, const std::string& text) {
-    g_issues.push_back({ severity, area, text });
+    g_issues.push_back({ severity, area, text, g_issue_ctx });
     core::log_warn("[Backlog] " + area + ": " + text);
 }
 
@@ -1637,7 +1651,11 @@ const int ISSUE_CMD_TYPE_COUNT =
 // Befehlsliste rekursiv prüfen (inkl. Dann-/Sonst-/Choices-Zweige).
 static void issues_scan_commands(const JsonValue& list, const std::string& where) {
     if (!list.is_arr()) return;
+    // B8: Nur die oberste Ebene setzt das Sprungziel (Oberbefehl); verschachtelte
+    // Zweige behalten ihn, damit der Doppelklick den betreffenden Oberbefehl wählt.
+    const bool top = g_issue_ctx.command < 0;
     for (int i = 0; i < static_cast<int>(list.arr.size()); ++i) {
+        if (top) g_issue_ctx.command = i;
         const JsonValue& c = list.arr[i];
         const std::string w = where + " Befehl #" + std::to_string(i + 1);
         if (!c.is_obj()) { issue_report(2, w, "Befehl ist kein Objekt"); continue; }
@@ -1734,6 +1752,7 @@ static void issues_scan_commands(const JsonValue& list, const std::string& where
                 issue_report(2, w, "'name' fehlt oder ist leer");
         }
     }
+    if (top) g_issue_ctx.command = -1;
 }
 
 // Etappe 19k.3: Liegt (x, z) in einer Block-Zone der aktuellen Karte?
@@ -1761,6 +1780,7 @@ static bool blocked_zone_at(float x, float z) {
 // Die geladene Karte komplett prüfen und den Backlog neu füllen.
 void issues_scan_map() {
     issue_clear();
+    g_issue_ctx = {};
     if (g.cur_map < 0 || !g.map_root.is_obj()) return;
     const std::string mapname =
         (g.cur_map >= 0 && g.cur_map < static_cast<int>(g.map_files.size()))
@@ -1769,6 +1789,7 @@ void issues_scan_map() {
     // Objekte: Prefab-Typ + Material-Override
     if (JsonValue* objs = g.map_root.find("objects"); objs && objs->is_arr()) {
         for (int i = 0; i < static_cast<int>(objs->arr.size()); ++i) {
+            g_issue_ctx = {}; g_issue_ctx.object = i;   // B8: Sprungziel Objekt
             const JsonValue& o = objs->arr[i];
             const std::string w = mapname + " Objekt #" + std::to_string(i + 1);
             if (!o.is_obj()) { issue_report(2, w, "ist kein Objekt"); continue; }
@@ -1793,6 +1814,7 @@ void issues_scan_map() {
             }
         }
     }
+    g_issue_ctx = {};
 
     // Etappe 19k.2: Block-Zonen (Passierbarkeit) - wie MapCheck.pruefe_blocked.
     if (JsonValue* bl = g.map_root.find("blocked"); bl) {
@@ -1856,10 +1878,12 @@ void issues_scan_map() {
                 const JsonValue& e = ev2->arr[i];
                 if (!e.is_obj() || !punkt(e, px, pz)) continue;
                 if (blocked_zone_at(px, pz)) {
+                    g_issue_ctx = {}; g_issue_ctx.event = i;   // B8: Sprungziel Event
                     issue_report(1, mapname + " Event #" + std::to_string(i + 1),
                                  "steht in einer Block-Zone (nicht erreichbar)");
                 }
             }
+            g_issue_ctx = {};
         }
         if (JsonValue* np = g.map_root.find("npcs"); np && np->is_arr()) {
             for (int i = 0; i < static_cast<int>(np->arr.size()); ++i) {
@@ -1889,6 +1913,7 @@ void issues_scan_map() {
     JsonValue* evs = g.map_root.find("events");
     if (evs && evs->is_arr()) {
         for (int i = 0; i < static_cast<int>(evs->arr.size()); ++i) {
+            g_issue_ctx = {}; g_issue_ctx.event = i;   // B8: Sprungziel Event
             const JsonValue& e = evs->arr[i];
             std::string w = mapname + " Event #" + std::to_string(i + 1);
             const JsonValue* ename = e.find("name");
@@ -1903,6 +1928,7 @@ void issues_scan_map() {
             const JsonValue* pages = e.find("pages");
             if (pages && pages->is_arr()) {
                 for (int pi = 0; pi < static_cast<int>(pages->arr.size()); ++pi) {
+                    g_issue_ctx.page = pi; g_issue_ctx.command = -1;   // B8: Seite
                     const JsonValue& pg = pages->arr[pi];
                     const std::string pw = w + " Seite " + std::to_string(pi + 1);
                     if (!pg.is_obj()) { issue_report(2, pw, "ist kein Objekt"); continue; }
@@ -1933,6 +1959,7 @@ void issues_scan_map() {
             }
         }
     }
+    g_issue_ctx = {};
 }
 
 // ---- Probleme-Dialog (moduslos, F10) --------------------------------------
@@ -1944,8 +1971,14 @@ struct ProblemsDlgState {
     // B8: Severity-Filter der Live-Problemliste. 0 = alle, 1 = nur Fehler,
     // 2 = nur Warnungen. Die Auswahl bleibt über einen Neu-Scan erhalten.
     int severity_filter = 0;
+    // B8: sichtbare Zeile -> Index in g_issues (der Filter blendet Zeilen aus).
+    std::vector<int> shown;
 };
 static ProblemsDlgState g_pb;
+
+// B8: Doppelklick springt zum Auslöser (Event/Befehl/Objekt). Die Definition
+// steht hinter open_event_at, weil sie g_ev/select_object braucht.
+static void pb_jump_to(const EditorIssue& is);
 
 // Passt ein Eintrag zum gewählten Severity-Filter? (B8)
 static bool pb_matches(const EditorIssue& is) {
@@ -1957,21 +1990,22 @@ static bool pb_matches(const EditorIssue& is) {
 static void pb_refresh() {
     if (!g_pb.list) return;
     SendMessageW(g_pb.list, LB_RESETCONTENT, 0, 0);
-    int shown = 0;
-    for (const EditorIssue& is : g_issues) {
+    g_pb.shown.clear();
+    for (int i = 0; i < static_cast<int>(g_issues.size()); ++i) {
+        const EditorIssue& is = g_issues[static_cast<size_t>(i)];
         if (!pb_matches(is)) continue;
         const std::string line = (is.severity >= 2 ? "[Fehler] " : "[Warnung] ") +
                                  is.area + ": " + is.text;
         const std::wstring w = utf8_to_wide(line);
         SendMessageW(g_pb.list, LB_ADDSTRING, 0,
                      reinterpret_cast<LPARAM>(w.c_str()));
-        ++shown;
+        g_pb.shown.push_back(i);
     }
     if (g_pb.lbl) {
-        std::wstring c = std::to_wstring(shown);
-        if (shown != static_cast<int>(g_issues.size()))
+        std::wstring c = std::to_wstring(g_pb.shown.size());
+        if (g_pb.shown.size() != g_issues.size())
             c += L" von " + std::to_wstring(g_issues.size());
-        c += L" Problem(e) — 'Neu scannen' prüft die aktuelle Karte";
+        c += L" Problem(e) — Doppelklick springt zum Auslöser, 'Neu scannen' prüft die Karte";
         SetWindowTextW(g_pb.lbl, c.c_str());
     }
     if (g_pb.win) {
@@ -2000,6 +2034,17 @@ LRESULT CALLBACK problems_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
                 const LRESULT sel = SendMessageW(g_pb.filter, CB_GETCURSEL, 0, 0);
                 g_pb.severity_filter = sel == CB_ERR ? 0 : static_cast<int>(sel);
                 pb_refresh();
+                return 0;
+            }
+            // B8: Doppelklick auf einen Fund springt zum Event/Befehl/Objekt.
+            if (id == IDPB_LIST && HIWORD(wp) == LBN_DBLCLK) {
+                const LRESULT row = SendMessageW(g_pb.list, LB_GETCURSEL, 0, 0);
+                if (row != LB_ERR && row >= 0 &&
+                    static_cast<size_t>(row) < g_pb.shown.size()) {
+                    const int idx = g_pb.shown[static_cast<size_t>(row)];
+                    if (idx >= 0 && static_cast<size_t>(idx) < g_issues.size())
+                        pb_jump_to(g_issues[static_cast<size_t>(idx)]);
+                }
                 return 0;
             }
             return 0;
@@ -11465,6 +11510,38 @@ void open_event_at(int index) {
     ev_refresh();
     SetForegroundWindow(g_ev.win);
     SetFocus(g_ev.list_events);
+}
+
+// B8: Sprung aus der F10-Problemliste zum Auslöser. Objekt -> Auswahl in der
+// Objektliste; Event -> F6 mit Seite und Oberbefehl. Funde ohne Ziel (Terrain,
+// Begegnungen, Karten-Ebene) tun nichts. open_event_at/select_object lösen
+// vorher offene Eingaben auf, damit keine unbestätigte Änderung verloren geht.
+static void pb_jump_to(const EditorIssue& is) {
+    if (is.loc.object >= 0) {
+        select_object(is.loc.object);
+        SetForegroundWindow(g.main);
+        return;
+    }
+    if (is.loc.event < 0) return;
+    open_event_at(is.loc.event);
+    if (!g_ev.win) return;
+    if (is.loc.page >= 0) g_ev.sel_page = is.loc.page;
+    g_ev.sel_cmd = -1;
+    ev_reset_cmd_search();   // ein aktiver Filter darf den Zielbefehl nicht ausblenden
+    ev_refresh();
+    if (is.loc.command >= 0) {
+        for (size_t i = 0; i < g_ev.refs.size(); ++i) {
+            const EventCmdRef& r = g_ev.refs[i];
+            if (!r.header && r.index == is.loc.command && r.path.empty()) {
+                g_ev.sel_cmd = static_cast<int>(i);
+                break;
+            }
+        }
+        ev_refresh_cmds();
+        ev_load_cmd_form();
+    }
+    SetForegroundWindow(g_ev.win);
+    SetFocus(g_ev.list_cmds);
 }
 
 void close_event_editor() {
