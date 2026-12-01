@@ -139,6 +139,24 @@ check('Pick.scene direkt nutzbar') do
   r = Pick.scene([10, 0, 5], [0, 0, -1], scene.root)
   r && r[0].equal?(target)
 end
+check('Pick.closest (Game.pickables-Pfad) trifft verschachtelten Node in Weltmaß') do
+  r = Pick.closest([10, 0, 5], [0, 0, -1], [target])
+  r && r[0].equal?(target) && near(r[1], 5.0, 1e-3)
+end
+
+puts '== Node#remove (Skript-Aufräumen) =='
+scene = Scene.new('rm'); scene.root.visible = false
+elter = scene.add(Node.new(name: 'basis', position: [10, 0, 0]))
+kind = elter.add(Node.new(name: 'kind', position: [1, 0, 0]))
+check('remove hängt Knoten aus dem Elter aus') do
+  kind.remove
+  !elter.children.include?(kind) && kind.parent.nil?
+end
+check('remove lässt den Kind-Teilbaum intact') do
+  enkel = kind.add(Node.new(position: [0, 1, 0]))
+  kind.children.include?(enkel) && enkel.parent.equal?(kind)
+end
+check('remove gibt self zurück (verkettbar)') { kind.remove.equal?(kind) }
 
 puts($fail.zero? ? 'NODE3D-TEST OK (0 Fehler)' : "NODE3D-TEST FEHLGESCHLAGEN (#{$fail} Fehler)")
 exit($fail.zero? ? 0 : 1)

@@ -85,6 +85,15 @@ class Node
     self
   end
 
+  # B3D: hängt diesen Knoten aus seinem Elter aus (Aufräumhilfe für Skripte).
+  # Der Kind-Teilbaum bleibt am Knoten hängen; Hindernisse danach ggf. mit
+  # Scene#refresh_solids neu melden. Gibt self zurück.
+  def remove
+    @parent.children.delete(self) if @parent
+    @parent = nil
+    self
+  end
+
   def update(dt)
     @on_update&.call(self, dt)
     @children.each { |c| c.update(dt) }

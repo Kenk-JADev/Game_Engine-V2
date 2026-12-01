@@ -179,10 +179,49 @@ den Szenengraph zu einem echten 3D-Werkzeug:
   `Rune::Camera.ray(sx, sy)` können Scripts 3D-Objekte unter dem Mauszeiger
   auswählen. Kinder unsichtbarer Eltern bleiben kandidaten (wie beim Zeichnen).
 
+### 3D aus dem Script-Editor (F11)
+
+Die API ist nicht nur Engine-intern, sondern **direkt aus Projekt-Skripten**
+nutzbar, die im Script-Editor (F11) stehen und beim Start im Namensraum `XP`
+evaluiert werden (`Scripts.run_startup`, danach `089 - Main` als Frame-Fiber).
+Die Brücke zur laufenden Welt ist der öffentliche Zugriff **`Game.scene`**:
+
+```ruby
+# Eigenen Abschnitt im Script-Editor anlegen (nach den XP-Defaults). Beim
+# Spielstart ist die Karte gebaut; auf dem Titel ist Game.scene noch nil.
+scene = Game.scene
+if scene
+  auto = scene.add(Node.new(name: 'auto', position: [5, Game.gy(5, 5) + 0.5, 5]))
+  # Rad als Kind: erbt Versatz/Drehung/Skalierung des Autos.
+  rad = auto.add(Node.new(position: [0.8, -0.3, 1.2], scale: [0.3, 0.6, 0.6],
+                          color: 0x222222))
+  auto.on_update { |n, dt| n.rotation[1] += dt * 0.5 }   # dreht sich pro Frame
+  # OBJ-Modell statt Box:
+  # id = Rune::Gfx.parse_model(File.read('modell.obj'))
+  # scene.add(Node.new(mesh: id, position: [0, 1, 0]))
+end
+```
+
+- `Game.scene` liefert die laufende `Scene` (nil auf dem Titel / vor der ersten
+  Karte; ein Kartenwechsel baut sie neu). Skripte hängen Nodes mit `add` ein,
+  `Node#remove` hängt sie wieder aus. `Game.gy(x, z)` ist die Bodenhöhe.
+- `Node`, `Vec3`, `Pick`, `Scene` sind Top-Level-Konstanten und aus `XP` ohne
+  Präfix erreichbar. Zeichnen/Aktualisieren übernimmt der bestehende Loop
+  (`Game.draw`/`Game.update` → `Scene#draw`/`#update`), Skripte müssen also
+  nichts selbst rendern.
+- Maus-Picking: `Game.hover` (bereits von der Engine berechnet) oder selbst
+  `scene.pick(*Rune::Camera.ray(mx, my).each_slice(3).to_a)`. `Pick.closest`
+  (der `Game.pickables`-Pfad) trifft verschachtelte Nodes jetzt in Weltmaß.
+
 Kopflos geprüft: `tools/vec3_test.rb` (Vektoren, Rotationen, Matrizen-Roundtrip,
 Gimbal-Lock, Komposition) und `tools/node3d_test.rb` (Abwärtskompatibilität,
-hierarchische Welt-Transformationen, Mesh-Nodes, Solid-Weltmaß, Picking). Beide
-laufen über `tools/test_all.rb` (CI, echtes CRuby) und `ruby_wasm.mjs --all`.
+hierarchische Welt-Transformationen, Mesh-Nodes, Solid-Weltmaß, Picking,
+`Node#remove`, `Pick.closest` in Weltmaß). Der Script-Editor-Pfad ist zusätzlich
+in `tools/menu_test.rb` geprüft (echtes `main.rb`: `Game.scene` aus `XP`-Code
+erreichbar, Node hängt in der laufenden Szene, Welt-Transformation, `remove`).
+Alle laufen über `tools/test_all.rb` (CI, echtes CRuby) und `ruby_wasm.mjs --all`
+(`menu_test` nur unter echtem Ruby, da der WASI-Stack für den Kaltstart zu klein
+ist).
 
 ## 2D-Oberflaeche (Text & Fenster)
 

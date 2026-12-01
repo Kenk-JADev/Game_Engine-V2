@@ -99,11 +99,19 @@ module Pick
         center = c.box_center
         t = ray_sphere(origin, dir, center, c.pick_radius)
       elsif c.respond_to?(:position) && c.respond_to?(:scale) && c.position && c.scale
-        rot = c.respond_to?(:rotation) ? c.rotation : nil
-        if rot && (rot[0].abs > 1e-6 || rot[1].abs > 1e-6 || rot[2].abs > 1e-6)
-          t = ray_rot_box(origin, dir, c.position, c.scale, rot)
+        # B3D: Nodes mit Eltern-Transformation in WELTkoordinaten treffen
+        # (Game.pickables/Maus-Hover); Events ohne world_transform bleiben lokal.
+        if c.respond_to?(:world_transform)
+          pos, rot, scale = c.world_transform
         else
-          t = ray_box(origin, dir, c.position, c.scale)
+          pos = c.position
+          scale = c.scale
+          rot = c.respond_to?(:rotation) ? c.rotation : nil
+        end
+        if rot && (rot[0].abs > 1e-6 || rot[1].abs > 1e-6 || rot[2].abs > 1e-6)
+          t = ray_rot_box(origin, dir, pos, scale, rot)
+        else
+          t = ray_box(origin, dir, pos, scale)
         end
       else
         next

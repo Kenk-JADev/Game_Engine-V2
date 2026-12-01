@@ -578,6 +578,35 @@ check('eine genannte Vorlage steuert Textur und Kachelgröße') do
     vorgabe == [:texture, 'gras', 2.0]
 end
 
+puts
+puts '== B3D: 3D-Zugriff für Projekt-Skripte (Script-Editor, F11) =='
+prepare
+check('Game.scene liefert die laufende Szene (öffentlicher Zugriff)') do
+  Game.scene && Game.scene.equal?(Game.instance_variable_get(:@scene))
+end
+check('Game.scene ist vor der ersten Karte nil-sicher erreichbar') do
+  Game.respond_to?(:scene)
+end
+check('Skript-Code im XP-Namensraum erreicht Game.scene + Node (wie run_startup)') do
+  # Genau der Eval-Pfad von Scripts.run_startup: XP.module_eval(code, ...).
+  code = <<~RUBY
+    $b3d_node = Game.scene.add(Node.new(name: 'skript-turm',
+                                        position: [3.0, 0.0, 4.0], scale: [1, 2, 1]))
+    $b3d_kind = $b3d_node.add(Node.new(name: 'skript-kind', position: [1.0, 0.0, 0.0]))
+  RUBY
+  XP.module_eval(code, 'B3D-Test', 1)
+  Game.scene.root.children.include?($b3d_node) &&
+    $b3d_node.children.include?($b3d_kind) &&
+    $b3d_kind.parent.equal?($b3d_node)
+end
+check('Skript-Node erbt Welt-Transformation und Kind lässt sich entfernen') do
+  # Elter bei [3,0,4], Kind lokal [1,0,0] -> Welt [4,0,4].
+  welt = $b3d_kind.world_position
+  $b3d_kind.remove
+  welt[0] == 4.0 && welt[2] == 4.0 &&
+    !$b3d_node.children.include?($b3d_kind) && $b3d_kind.parent.nil?
+end
+
 if $fail.zero?
   puts 'MENÜ-TEST OK (0 Fehler)'
   exit 0

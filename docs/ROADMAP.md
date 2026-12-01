@@ -86,8 +86,12 @@ vec3.rb` (`Vec3`) liefert wiederverwendbare 3D-Mathematik in Engine-Konvention
 (`world_transform`; identische Wurzel = unveränderte flache Karten-Szenen),
 `Node.new(mesh: id)` zeichnet OBJ-Meshes statt Boxen, und `Pick.scene`/
 `Scene#pick` treffen Nodes über Welt-Transformationen (mit `Rune::Camera.ray`
-für Maus-Picking). Kopflos geprüft (`tools/vec3_test.rb`, `tools/node3d_test.rb`);
-Details in `docs/architecture.md` („3D-Szenengraph in Ruby").
+für Maus-Picking). **Aus dem Script-Editor (F11) nutzbar:** der öffentliche
+Zugriff `Game.scene` lässt Projekt-Skripte (Namensraum `XP`) Nodes in die
+laufende Welt hängen (`Game.scene.add(Node.new(...))`), `Node#remove` hängt sie
+wieder aus, und `Pick.closest` trifft verschachtelte Nodes in Weltmaß. Kopflos
+geprüft (`tools/vec3_test.rb`, `tools/node3d_test.rb`, `tools/menu_test.rb`);
+Details und Beispiel in `docs/architecture.md` („3D aus dem Script-Editor").
 
 ## A1. Datenmodell `$data_*` und `RPG::*` — Priorität: Hoch — ✅ umgesetzt
 

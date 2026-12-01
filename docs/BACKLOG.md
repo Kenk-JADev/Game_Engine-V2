@@ -706,11 +706,29 @@ Bereiche: `Engine`, `Editor`, `Ruby`, `Tests`, `Werkzeuge`, `Doku`.
   unverändert. `Node.new(mesh: id)` zeichnet OBJ-Meshes statt Boxen.
   `Pick.scene`/`Scene#pick` treffen den nächsten sichtbaren Node über Welt-
   Transformationen (mit `Rune::Camera.ray` für Maus-Picking in 3D).
-- Tests: `tools/vec3_test.rb` (21 Checks) und `tools/node3d_test.rb` (16 Checks)
+- Tests: `tools/vec3_test.rb` (21 Checks) und `tools/node3d_test.rb` (19 Checks)
   — beide grün, über test_all.rb (CI) und ruby_wasm --all (72 OK/7 bekannte
   WASI-Grenzen). `vec3` in Backend::ROLLEN + boot.rb require (backend_test grün).
 - Betroffene Stellen: `game/engine/vec3.rb`, `node.rb`, `scene.rb`, `pick.rb`,
   `backend.rb`, `boot.rb`.
+
+### [Engine] 3D-API war aus dem Script-Editor nicht erreichbar — erledigt (B3D)
+- Symptom: Die B3D-API stand nur Engine-intern. Projekt-Skripte im Script-Editor
+  (F11, Namensraum `XP`) kamen nicht an die laufende Szene heran (`Game.@scene`
+  war privat), konnten Nodes nicht wieder abhängen, und der Maus-Hover
+  (`Game.pickables` → `Pick.closest`) traf verschachtelte Nodes nur lokal.
+- Fix: öffentlicher Zugriff `Game.scene` (nil-sicher, nil auf dem Titel);
+  `Node#remove` hängt einen Knoten samt Teilbaum aus dem Elter aus;
+  `Pick.closest` nutzt `world_transform`, sobald ein Kandidat ihn anbietet
+  (Nodes in Weltmaß, Events unverändert lokal). Damit erreichen Skripte die
+  laufende Welt: `Game.scene.add(Node.new(...))`, Zeichnen/Update übernimmt der
+  bestehende Loop. Beispiel in `docs/architecture.md` („3D aus dem Script-Editor").
+- Tests: `tools/node3d_test.rb` (+`Node#remove`, `Pick.closest` Weltmaß) und
+  `tools/menu_test.rb` (echtes `main.rb`: `Game.scene` aus `XP`-Code erreichbar,
+  Node in laufender Szene, Welt-Transformation, `remove`). `menu_test` läuft nur
+  unter echtem Ruby (CI), da der WASI-Stack für den Kaltstart zu klein ist.
+- Betroffene Stellen: `game/main.rb` (`Game.scene`), `game/engine/node.rb`
+  (`remove`), `game/engine/pick.rb` (`closest`).
 
 ### [Engine] Spielstand ohne RGSS-Zustand, Slot-Vorschau ohne Gesichter, touch nicht atomar — erledigt (A9)
 - Symptom: Gespeichert wurden nur Karte/Position/Schalter/Variablen/Party;

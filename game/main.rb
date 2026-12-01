@@ -39,6 +39,15 @@ end
     @map
   end
 
+  # B3D: Die laufende 3D-Szene für Projekt-Skripte aus dem Script-Editor (F11).
+  # Skripte hängen eigene (auch verschachtelte) Nodes hinein:
+  #   Game.scene&.add(Node.new(name: 'turm', position: [x, y, z]))
+  # Nil auf dem Titel / vor der ersten Karte - dann erst im Main-Fiber nutzen,
+  # wenn Scene_Map aktiv ist. Ein Kartenwechsel baut die Szene neu auf.
+  def self.scene
+    @scene
+  end
+
   # Aktuelle Karten-ID (Etappe 19d: Teil des Self-Switch-Schlüssels).
   def self.map_id
     @map_id
