@@ -664,8 +664,8 @@ Kopfzeile. `Issues.report(..., location: {...})` nimmt optional einen Ort
 auf, damit die F10-Liste später zum Auslöser springen kann; ohne `location`
 bleibt das Format unverändert.
 
-**Geprüft:** `tools/issues_test.rb` (21 Checks: Modul, Interpreter,
-Scripts, Party, Wetter, Datei-Inhalt), `log/live18h.ps1` (kaputtes
+**Geprüft:** `tools/issues_test.rb` (29 Checks: Modul, B8-Filter/Counts/
+Location, Interpreter, Scripts, Party, Wetter, Datei-Inhalt), `log/live18h.ps1` (kaputtes
 Testevent per Ruby injiziert → Probleme-Dialog zeigt beide Funde mit
 Event-Namen, Rescan, Schließen, `[Backlog]` im editor.log), 16 Tests
 grün, 8-s-Spielrun ohne Fehler und ohne issues.json (dorf ist sauber).
@@ -4019,6 +4019,6 @@ ihn auf den nächstliegenden der fünf Farbnamen zu raffen.
 Kleine Engine-Erweiterungen: `Battler#remove_state/#clear_states`,
 `Interpreter#choose/#choice_index/#number_input`; `advance_choices` pusht keinen
 leeren Zweig mehr. `tools/event_commands_engine_test.rb` prüft die Adapter gegen
-die echte Engine (110 Prüfungen) und tickt pro Frame auch `Mover`, `Fade`,
+die echte Engine (163 Prüfungen) und tickt pro Frame auch `Mover`, `Fade`,
 `Pictures`, `ScreenFx` und `$game_system`. Details:
 `docs/ETAPPE_43_ENGINE_PORTS.md`.

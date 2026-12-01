@@ -764,7 +764,7 @@ Bereiche: `Engine`, `Editor`, `Ruby`, `Tests`, `Werkzeuge`, `Doku`.
   nicht kann, meldet `EnginePorts.fehlt` ins Log und in eine Liste.
   Kleine Engine-Erweiterungen: `Battler#remove_state/#clear_states`,
   `Interpreter#choose/#choice_index/#number_input`.
-- Abdeckung: `tools/event_commands_engine_test.rb` (110 Prüfungen, 0 Fehler),
+- Abdeckung: `tools/event_commands_engine_test.rb` (163 Prüfungen, 0 Fehler),
   `event_commands_arch_test` 1542/0, `event_commands_test` 107/0.
 - Doku: `docs/ETAPPE_43_ENGINE_PORTS.md`.
 - Betroffene Stellen: `game/engine/rpg/event_commands/engine_ports.rb`,
