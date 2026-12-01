@@ -1784,9 +1784,15 @@ lernt ein Held die Fertigkeiten seiner Klasse. Die Lernliste steht in
 lernt beim Setup alle Lernungen **bis** zur Startstufe (`bis: true`) und
 beim Aufstieg (`level_up!` wie `level_up_aus_kurve`) genau die der erreichten
 Stufe; doppelte Einträge ignoriert `learn_skill`. Ohne Klasse/Lernliste
-passiert nichts (Altdaten unverändert). Offen: ein F9-Feld, das die
-Lernliste pflegt. Tests: `tools/level_up_test.rb` (Block „XP-Lernliste der
-Klasse").
+passiert nichts (Altdaten unverändert). **F9-Feld (B5/B9):** Die Klassen-
+Lernliste wird als „Stufe:Fertigkeit"-Paare gepflegt (z. B. `1:Heilung,
+3:Feuerball`); der eigene Feldtyp `DatabaseFieldKind::Learnings`
+(`database_form.h`) parst zu `[{level, skill_id}]` und serialisiert
+verlustfrei zurück. Alte numerische `skill_id` werden als Zahl angezeigt;
+nicht darstellbare Altdaten werden gesperrt statt ersetzt. Das Feld ist
+optional (alte Klassen ohne Lernliste bleiben unverändert). Tests:
+`tools/level_up_test.rb` (Engine, Block „XP-Lernliste der Klasse") und
+`tools/json_test.cpp` (F9-Feld, Round-Trip und Commit).
 
 Im Kampf wählt `Fertigkeit` (zweiter Befehl, XP-Reihenfolge) aus den
 gelernten Skills; das Fenster zeigt Name und MP-Kosten, zu teure Skills

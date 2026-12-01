@@ -182,10 +182,10 @@ Bereiche: `Engine`, `Editor`, `Ruby`, `Tests`, `Werkzeuge`, `Doku`.
   (`game/engine/tilesets.rb`).
 - Restlücken: Textur-Partikel für `animations.sheet` und ein Vorlagen-Wähler in
   F7 (bisher wird `terrain.tileset` in der Karte gepflegt). Die XP-Lernliste der
-  Klasse beim Stufenaufstieg ist seit A9-Nachzug in der Engine umgesetzt
-  (`Party.lernen_bei_stufe`); offen bleibt nur das F9-Feld, das sie pflegt.
-  Die typisierte Schicht aus Etappe 40 (`game/engine/rpg/`) zeigt das Zielmodell,
-  ist aber nicht angeschlossen.
+  Klasse ist seit A9-Nachzug in der Engine umgesetzt (`Party.lernen_bei_stufe`)
+  und wird seit B5/B9 auch in F9 gepflegt (Feldtyp `Learnings`,
+  „Stufe:Fertigkeit"-Paare). Die typisierte Schicht aus Etappe 40
+  (`game/engine/rpg/`) zeigt das Zielmodell, ist aber nicht angeschlossen.
 - Betroffene Stellen: `src/editor/database_catalog.h` (Register-Status),
   `game/engine/party.rb`, `game/engine/battle.rb`, `game/main.rb` (Menü),
   `game/engine/rpg/*` (Etappe 40), `game/engine/textures.rb`.
@@ -535,6 +535,21 @@ Bereiche: `Engine`, `Editor`, `Ruby`, `Tests`, `Werkzeuge`, `Doku`.
 - Gefunden in: Runde 12 (Y4-Nachgang).
 
 ## Erledigt
+### [Editor] F9 konnte die XP-Lernliste einer Klasse nicht pflegen — erledigt (B5/B9)
+- Symptom: `classes[].learnings` wirkte zwar in der Engine (`Party.lernen_bei_stufe`,
+  A9-Nachzug), aber F9 hatte kein Feld dafür — die Lernliste war nur extern editierbar.
+- Fix: eigener Feldtyp `DatabaseFieldKind::Learnings` (`database_form.h`) mit
+  verlustfreier Anzeige „Stufe:Fertigkeit" (komma-getrennt) und Parse zu
+  `[{level, skill_id}]`; `skill_id` als ID oder Name. Alte numerische `skill_id`
+  werden als Zahl angezeigt, nicht darstellbare Altdaten gesperrt statt ersetzt.
+  Feld ist optional (alte Klassen ohne Lernliste bleiben unverändert). In der
+  Klassen-Feldtabelle (`database_catalog.h`) eingehängt; `sync_test.rb` erkennt den
+  Feldtyp und die Optional-Markierung.
+- Tests: `tools/json_test.cpp` (9 neue Checks: Parse, Round-Trip, Altdaten, Commit;
+  1660/0), `tools/level_up_test.rb` (Engine unverändert grün).
+- Betroffene Stellen: `src/editor/database_form.h`, `src/editor/database_catalog.h`,
+  `tools/json_test.cpp`, `tools/sync_test.rb`.
+
 ### [Editor] Karten konnten nicht per Drag&Drop umgehängt werden — erledigt (B3, Teil)
 - Symptom: Der Kartenbaum konnte nur ein-/ausrücken (Tab); ein Knoten ließ sich
   nicht unter eine beliebige andere Karte ziehen (XP-Umhängen).

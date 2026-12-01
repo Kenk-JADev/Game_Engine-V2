@@ -210,7 +210,7 @@ end
 def katalog_felder(index)
   block = KATALOG[/\/\/ #{index} [^\n]*\n\s*\{\n(.*?)\n\s*\},/m, 1]
   raise "Feldtabelle #{index} nicht gefunden" unless block
-  block.scan(/database_(text|int|decimal|ids|json|choice)\("([a-z_]+)"/)
+  block.scan(/database_(text|int|decimal|ids|json|choice|learnings)\("([a-z_]+)"/)
        .map { |art, key| { art: art, key: key, optional: false } }
        .each_with_index do |feld, i|
     zeile = block.lines.reject { |z| z.strip.start_with?('//') }[i].to_s
@@ -259,7 +259,9 @@ check('optionale Felder sind ausdrücklich als optional markiert') do
   optional = BEREICHE.each_with_index.flat_map do |_b, index|
     katalog_felder(index).select { |f| f[:optional] }.map { |f| f[:key] }
   end
-  optional == ['switch']
+  # 'switch' (Common Events) und 'learnings' (Klassen, XP-Lernliste) dürfen in
+  # alten Projekten fehlen; die Engine wirkt auch ohne sie (Array(nil) = []).
+  optional == %w[learnings switch]
 end
 check('jedes verdrahtete Register existiert in der Demo-Datenbank') do
   BEREICHE.select { |b| b[:engine] == 'Wired' }.all? { |b| DATEN.key?(b[:key]) }

@@ -163,6 +163,9 @@ inline DatabaseFieldSpec database_ids(const char* key, const char* label) {
 inline DatabaseFieldSpec database_json(const char* key, const char* label) {
     return { key, DatabaseFieldKind::Json, {}, label };
 }
+inline DatabaseFieldSpec database_learnings(const char* key, const char* label) {
+    return { key, DatabaseFieldKind::Learnings, {}, label };
+}
 inline DatabaseFieldSpec database_choice(const char* key, const char* label,
                                          std::vector<std::string> choices) {
     return { key, DatabaseFieldKind::Choice, std::move(choices), label };
@@ -243,6 +246,7 @@ inline const std::vector<DatabaseFieldSpec>& database_area_fields(int index) {
             database_choice("position", "Kampfposition", database_positions()),
             database_ids("weapons", "Erlaubte Waffen (IDs)"),
             database_ids("armors", "Erlaubte Rüstungen (IDs)"),
+            database_optional(database_learnings("learnings", "Lernliste (Stufe:Fertigkeit, komma-getrennt)")),
             database_text("desc", "Beschreibung"),
         },
         // 2 Fertigkeiten
@@ -379,6 +383,7 @@ inline JsonValue database_field_default(const DatabaseFieldSpec& spec) {
         case DatabaseFieldKind::Decimal: return JsonValue::make_num(0.0, false);
         case DatabaseFieldKind::IdList:  return JsonValue::make_arr();
         case DatabaseFieldKind::Json:    return JsonValue::make_arr();
+        case DatabaseFieldKind::Learnings: return JsonValue::make_arr();
         case DatabaseFieldKind::Choice:
             return JsonValue::make_str(spec.choices.empty() ? std::string() : spec.choices.front());
         case DatabaseFieldKind::Text:    break;

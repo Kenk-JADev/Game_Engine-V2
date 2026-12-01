@@ -1082,6 +1082,53 @@ void database_form_tests(const std::string& wurzel) {
           list.arr[0].str == "wolf" && list.arr[1].str == "wölfchen" && list.arr[2].str == "wolf");
     check("Gegnerlisten lehnen Steuerzeichen ab", !database_ids_parse("wolf,\n bandit", list) &&
           !database_ids_parse(std::string("wolf\0bandit", 11), list));
+
+    // F9/B9: Lernliste der Klasse (classes[].learnings) als Stufe:Fertigkeit-Paare.
+    JsonValue lern;
+    check("Lernliste parst Stufe:Fertigkeit zu [{level, skill_id}]",
+          database_learnings_parse(" 1:Heilung, 3:Feuerball ", lern) && lern.arr.size() == 2 &&
+          lern.arr[0].find("level")->number() == 1 && lern.arr[0].find("skill_id")->str == "Heilung" &&
+          lern.arr[1].find("level")->number() == 3 && lern.arr[1].find("skill_id")->str == "Feuerball");
+    check("Lernliste akzeptiert Semikolon, leere Paare und Stufe 0",
+          database_learnings_parse("0:Passiv; ; 5:Ultima", lern) && lern.arr.size() == 2 &&
+          lern.arr[0].find("level")->number() == 0 && lern.arr[1].find("skill_id")->str == "Ultima");
+    check("leere Lernliste ist eine leere Liste",
+          database_learnings_parse("   ", lern) && lern.is_arr() && lern.arr.empty());
+    check("Lernliste lehnt fehlenden Doppelpunkt, negative/nicht-numerische Stufe und leere Fertigkeit ab",
+          !database_learnings_parse("Heilung", lern) &&
+          !database_learnings_parse("-1:Heilung", lern) &&
+          !database_learnings_parse("x:Heilung", lern) &&
+          !database_learnings_parse("1:", lern) &&
+          !database_learnings_parse("1:Heilung:Extra", lern) &&
+          !database_learnings_parse("1:Heilung,\n2:X", lern));
+    check("Lernliste serialisiert verlustfrei zurück",
+          database_learnings_parse("1:Heilung, 3:Feuerball", lern) &&
+          database_learnings_text(&lern) == "1:Heilung, 3:Feuerball" &&
+          database_learnings_representable(&lern));
+    const JsonValue lern_alt = json_parse(R"([{"level":2,"skill_id":"Heilung"},{"level":4,"skill_id":7}])");
+    check("Lernliste zeigt alte numerische skill_id als Zahl und ist darstellbar",
+          database_learnings_representable(&lern_alt) &&
+          database_learnings_text(&lern_alt) == "2:Heilung, 4:7");
+    const JsonValue lern_kaputt = json_parse(R"([{"level":"x","skill_id":"Heilung"}])");
+    check("nicht darstellbare alte Lernliste wird gesperrt statt ersetzt",
+          !database_learnings_representable(&lern_kaputt) &&
+          database_learnings_text(&lern_kaputt) == "[ungültiger Eintrag]" &&
+          database_field_text(&lern_kaputt, DatabaseFieldKind::Learnings) == "[ungültiger Eintrag]");
+    {
+        JsonValue db = json_parse(R"({"classes":[{"id":"vanguard","name":"Vorhut","learnings":[{"level":1,"skill_id":"Heilung"}]}],"gold":0})");
+        const std::vector<DatabaseFieldSpec> klassen = {
+            {"id", DatabaseFieldKind::Text}, {"name", DatabaseFieldKind::Text},
+            {"learnings", DatabaseFieldKind::Learnings}};
+        const JsonValue* entry = &db.find("classes")->arr[0];
+        DatabaseForm lb = database_form_read(db, entry, klassen);
+        check("F9 liest die Lernliste einer Klasse als Text", lb.fields[2] == "1:Heilung");
+        DatabaseForm la = lb; la.fields[2] = "1:Heilung, 5:Ultima";
+        DatabaseEdit le = database_form_prepare(db, entry, klassen, lb, la);
+        check("Lernlisten-Änderung wird vorbereitet und committed",
+              le.ok && le.entry_changed && database_form_commit(db, "classes", 0, le) &&
+              db.find("classes")->arr[0].find("learnings")->arr.size() == 2 &&
+              db.find("classes")->arr[0].find("learnings")->arr[1].find("skill_id")->str == "Ultima");
+    }
     JsonValue mixed_root = json_parse(R"({"troops":[{"name":"Alt","enemies":["wolf",42," x ","a,b",""]}],"gold":0})");
     const std::vector<DatabaseFieldSpec> troop = {{"name", DatabaseFieldKind::Text},
                                                   {"enemies", DatabaseFieldKind::IdList}};
@@ -1283,6 +1330,7 @@ void database_catalog_tests(const std::string& wurzel) {
                 case DatabaseFieldKind::IdList: ok = database_ids_parse(text, parsed); break;
                 case DatabaseFieldKind::Choice: ok = database_choice_valid(spec, text); break;
                 case DatabaseFieldKind::Json: ok = database_json_parse(text, parsed); break;
+                case DatabaseFieldKind::Learnings: ok = database_learnings_parse(text, parsed); break;
             }
             if (!ok) defaults_ok = false;
             // Jede Vorgabe einmal ausdrücklich schreiben: muss gültig sein und

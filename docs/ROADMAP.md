@@ -780,7 +780,9 @@ die gewählte Form steht in `editor_settings.json`. Tests: `tools/json_test.cpp`
     lernt beim Setup alle Klassen-Fertigkeiten bis zur Startstufe und beim
     Aufstieg (`level_up!`/`level_up_aus_kurve`) genau die der neuen Stufe
     (`classes[].learnings`, `skill_id` als ID oder Name; kopflos geprüft in
-    `tools/level_up_test.rb`). Offen: ein F9-Feld, das die Lernliste pflegt.
+    `tools/level_up_test.rb`). ✅ **F9-Feld** pflegt die Lernliste als
+    „Stufe:Fertigkeit"-Paare (eigener Feldtyp `Learnings`, verlustfrei,
+    optional für Altdaten; kopflos geprüft in `tools/json_test.cpp`).
   - Offen im Umfeld: Textur-Partikel für `animations.sheet` und ein
     Vorlagen-Wähler in F7 (bisher wird `terrain.tileset` in der Karte gepflegt).
   - ✅ **Doppelklick** auf einen Eintrag stellt den Fokus ins erste bearbeitbare
