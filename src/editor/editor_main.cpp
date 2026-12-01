@@ -60,6 +60,7 @@
 #include "editor/event_command_settings.h"
 #include "editor/document_store_win.h"
 #include "editor/encounter_check.h"
+#include "editor/issue_rules.h"      // B8: sichtbare MapCheck-Regeln (F10)
 #include "editor/encounter_form.h"
 #include "editor/event_form.h"
 #include "editor/event_clipboard.h"   // B4: Rechtsklick-Kopieren/Einfügen
@@ -1594,7 +1595,7 @@ const MaterialInfo* mat_find(const std::string& name) {
 //  automatisch nach jedem Kartenladen und per Knopf im Dialog.
 // ============================================================================
 enum { IDPB_LIST = 5301, IDPB_SCAN = 5302, IDPB_CLOSE = 5303, IDPB_L_COUNT = 5304,
-       IDPB_FILTER = 5305 };
+       IDPB_FILTER = 5305, IDPB_REGELN = 5306 };   // B8: „Regeln anzeigen"
 
 // B8: Ort eines Fundes, damit die F10-Liste per Doppelklick zum Auslöser
 // springt. -1 = nicht verortet. `event`/`object` sind Indizes in den Karten-
@@ -2041,6 +2042,12 @@ LRESULT CALLBACK problems_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
             const int id = LOWORD(wp);
             if (id == IDPB_SCAN)  { issues_scan_map(); pb_refresh(); return 0; }
             if (id == IDPB_CLOSE) { DestroyWindow(h); return 0; }
+            // B8: sichtbare MapCheck-Regeln — was der Scan prüft.
+            if (id == IDPB_REGELN) {
+                MessageBoxW(h, utf8_to_wide(issue_rules_text()).c_str(),
+                            L"MapCheck-Regeln", MB_OK | MB_ICONINFORMATION);
+                return 0;
+            }
             if (id == IDPB_FILTER && HIWORD(wp) == CBN_SELCHANGE) {
                 const LRESULT sel = SendMessageW(g_pb.filter, CB_GETCURSEL, 0, 0);
                 g_pb.severity_filter = sel == CB_ERR ? 0 : static_cast<int>(sel);
@@ -2107,6 +2114,7 @@ void open_problems_dialog() {
                            WS_VSCROLL | WS_BORDER | LBS_NOTIFY | LBS_HASSTRINGS,
                            12, 32, 744, 320, IDPB_LIST);
     pb_control(L"Button", L"Neu scannen", BS_PUSHBUTTON, 12, 360, 140, 28, IDPB_SCAN);
+    pb_control(L"Button", L"Regeln anzeigen", BS_PUSHBUTTON, 160, 360, 160, 28, IDPB_REGELN);
     pb_control(L"Button", L"Schließen", BS_PUSHBUTTON, 616, 360, 140, 28, IDPB_CLOSE);
     pb_refresh();
     ShowWindow(g_pb.win, SW_SHOW);

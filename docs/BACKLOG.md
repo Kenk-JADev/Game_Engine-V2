@@ -654,6 +654,22 @@ Bereiche: `Engine`, `Editor`, `Ruby`, `Tests`, `Werkzeuge`, `Doku`.
   11. box-Argument, leer/Whitespace -> nil, Trimmen) — beide grün.
 - Betroffene Stellen: `game/engine/animations.rb`, `game/engine/effects.rb`.
 
+### [Editor] MapCheck-Regeln waren nicht sichtbar — erledigt (B8)
+- Symptom: Der Probleme-Dialog (F10) zeigte Funde, aber nicht, welche Regeln
+  der Scan überhaupt prüft. Wer eine Meldung einordnen wollte, musste den
+  Quelltext von `issues_scan_map` bzw. `mapcheck.rb` lesen.
+- Fix: portabler Regelkatalog `src/editor/issue_rules.h` (23 Regeln in 8
+  Bereichen — Objekte, Block-Zonen, Erreichbarkeit, Zufallskämpfe, Gelände,
+  Atmosphäre, Events, Befehle — je mit typischer Schwere 1/2). Der Katalog
+  beschreibt die Prüfungen, implementiert sie nicht (die bleibt beim Scan,
+  Spiegel von `game/engine/mapcheck.rb`). Neuer Knopf „Regeln anzeigen" im
+  F10-Dialog (`IDPB_REGELN`) zeigt `issue_rules_text()` als MessageBox.
+- Tests: `tools/issue_rules_test.cpp` (Wohlformung, Bereichsabdeckung,
+  zusammenhängende Gruppierung, Textmarker Fehler/Warnung, F10-Verweis) —
+  in CI und build.ps1 -Test registriert.
+- Betroffene Stellen: `src/editor/issue_rules.h`, `src/editor/editor_main.cpp`
+  (Probleme-Dialog: Knopf + Handler).
+
 ### [Engine] Spielstand ohne RGSS-Zustand, Slot-Vorschau ohne Gesichter, touch nicht atomar — erledigt (A9)
 - Symptom: Gespeichert wurden nur Karte/Position/Schalter/Variablen/Party;
   `$game_system`-Musik/Optionen, Bildschirmton, Wetter und Bilder (231-235)

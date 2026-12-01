@@ -421,6 +421,17 @@ if ($Test) {
     & $LogBufferTestExe
     if ($LASTEXITCODE -ne 0) { throw 'Log-Ringpuffer-Test fehlgeschlagen' }
 
+    Write-Step 'MapCheck-Regelkatalog portabel prüfen (B8) ...'
+    $IssueRulesTestExe = Join-Path $BuildDir 'issue_rules_test.exe'
+    $IssueRulesTestFlags = @(
+        '-std=c++20', '-O1', '-Wall', '-Wextra', '-Werror', '-Wno-unused-parameter',
+        "-I$ProjectRoot\src", "$ProjectRoot\tools\issue_rules_test.cpp", '-o', $IssueRulesTestExe
+    )
+    & $Gcc @IssueRulesTestFlags
+    if ($LASTEXITCODE -ne 0) { throw 'issue_rules_test.exe konnte nicht gebaut werden' }
+    & $IssueRulesTestExe
+    if ($LASTEXITCODE -ne 0) { throw 'MapCheck-Regelkatalog-Test fehlgeschlagen' }
+
     Write-Step 'Echtes Terrain kopflos bauen und prüfen ...'
     $TerrainTestExe = Join-Path $BuildDir 'terrain_test.exe'
     $TerrainTestFlags = @(

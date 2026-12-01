@@ -157,6 +157,12 @@ jobs:
             -Isrc tools/log_buffer_test.cpp -o log_buffer_test
           ./log_buffer_test
 
+      - name: MapCheck-Regelkatalog portabel prüfen (B8)
+        run: |
+          g++ -std=c++20 -O2 -Wall -Wextra -Werror \
+            -Isrc tools/issue_rules_test.cpp -o issue_rules_test
+          ./issue_rules_test
+
       - uses: ruby/setup-ruby@v1
         with:
           ruby-version: '3.4'
