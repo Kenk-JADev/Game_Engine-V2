@@ -580,7 +580,11 @@ bool test_playtest_lock(HWND main) {
         ui_detail(dialog_detail(status));
         return false;
     }
-    if (!check("Editor ist nach dem Playtest wieder bedienbar", IsWindowEnabled(main))) return false;
+    // Begrenzt warten statt eine Momentaufnahme zu nehmen: ein dauerhaft
+    // gesperrter Editor fällt weiter durch, aber ein zufälliger Treffer zwischen
+    // Fensterende und Freigabe nicht mehr.
+    if (!check("Editor ist nach dem Playtest wieder bedienbar",
+               wait_until([&] { return IsWindowEnabled(main); }))) return false;
     if (!check("Spielprozess ist nach 'Beenden' beendet",
                wait_until([&] { return !game_process_running(); }))) {
         ui_detail(L"Rune3D.exe-Kindprozess läuft weiter");

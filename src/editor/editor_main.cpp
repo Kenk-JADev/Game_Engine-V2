@@ -13167,6 +13167,15 @@ void playtest_finish() {
         CloseHandle(g_play.process);
         g_play.process = nullptr;
     }
+    // Erst freigeben, dann das Statusfenster zerstören. Umgekehrt entsteht ein
+    // Zeitfenster, in dem das Fenster schon weg, der Editor aber noch gesperrt
+    // ist — wer (wie der UI-Smoke) prozessübergreifend auf das Fensterende
+    // wartet, sieht dann einen gesperrten Editor. Diese Reihenfolge macht das
+    // Fensterende zu einem verlässlichen Zeichen für „Editor ist bedienbar“.
+    for (HWND win : g_play.locked) if (IsWindow(win)) EnableWindow(win, TRUE);
+    g_play.locked.clear();
+    g_play.guard.finish();
+    EnableWindow(g.main, TRUE);
     if (g_play.win) {
         HWND win = g_play.win;
         g_play.win = nullptr;
@@ -13174,10 +13183,6 @@ void playtest_finish() {
         KillTimer(win, IDT_PLAYTEST);
         DestroyWindow(win);
     }
-    for (HWND win : g_play.locked) if (IsWindow(win)) EnableWindow(win, TRUE);
-    g_play.locked.clear();
-    g_play.guard.finish();
-    EnableWindow(g.main, TRUE);
     SetForegroundWindow(g.main);
     core::log_info("Playtest beendet (Exit-Code " + std::to_string(exit_code) + ")");
     status_mode(L"Playtest beendet - Editor wieder bedienbar");
