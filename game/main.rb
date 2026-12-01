@@ -15,6 +15,8 @@ require 'name_input' unless defined?(NameInput)
 require 'screen_fx' unless defined?(ScreenFx)
 require 'image_loader' unless defined?(ImageLoader)
 require 'pictures' unless defined?(Pictures)
+# B5: Boden-Vorlagen aus dem F9-Register Tilesets.
+require 'tilesets' unless defined?(Tilesets)
 
 module Game
   # ---------------------------------------------------------------- Aufbau
@@ -165,8 +167,10 @@ end
 
     # Zuerst die Basistextur setzen: Wenn kein Atlas möglich ist, bleibt ein
     # erkennbarer Einzeltexturboden statt der Textur der vorherigen Karte.
-    base_texture = value.call('texture', 'gras')
-    Rune::Gfx.terrain_texture(base_texture, value.call('tile', 2.0))
+    # B5: Textur und Kachelgröße kommen aus der Karte, sonst aus der benannten
+    # Boden-Vorlage (F9 -> Tilesets), sonst aus der eingebauten Vorgabe.
+    base_texture, kachel = Tilesets.boden(map)
+    Rune::Gfx.terrain_texture(base_texture, kachel)
     t_splats = t['splats']
     if !t_splats.nil? && (!t_splats.is_a?(Array) || !t_splats.empty?)
       Rune::Gfx.terrain_splats(base_texture, t_splats)

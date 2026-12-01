@@ -110,7 +110,7 @@ ist benutzbar. Der grafische Kampf-Live-Test ist noch offen:
 | Event-Editor, Seiten, Bedingungen | 73 Befehle, 4 Trigger, Self-Switches A-D | ✅ |
 | NPCs / Schilder / Objektpositionen | F5-Platzier-Editor, Text, Wegpunkte und Y-Bodenversatz | ✅ teilweise |
 | Schalter & Variablen | `GameState` | ✅ |
-| Datenbank: 13 Register, Liste + Formular | F9 mit allen 13 XP-Registern (Etappe 41): 12 davon liest die Engine, 1 ist vorbereitet (Tilesets); Klassen/Waffen/Rüstungen wirken im Kampf, Animationen steuern den Effekt, das System-Register wählt Startparty und Musik; Gemeinsame Events inkl. Befehlsliste editierbar; „Change Maximum" für Listengrößen | ✅ teilweise |
+| Datenbank: 13 Register, Liste + Formular | F9 mit allen 13 XP-Registern (Etappe 41): alle 13 liest die Engine; Klassen/Waffen/Rüstungen wirken im Kampf, Animationen steuern den Effekt, das System-Register wählt Startparty und Musik, Tilesets sind Boden-Vorlagen; Gemeinsame Events inkl. Befehlsliste editierbar; „Change Maximum" für Listengrößen | ✅ teilweise |
 | Tileset / Boden | Splat-Böden, Höhen-Malwerkzeug | ✅ |
 | Script-Editor (Ruby/RGSS) | Zeilennummern, Syntaxprüfung, opt-in Startscripts; keine Sandbox | ✅ teilweise |
 | Playtest | F4 startet die gewählte Karte im eigenen Spielprozess; keine Sandbox | ✅ teilweise |

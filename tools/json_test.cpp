@@ -1365,6 +1365,14 @@ void database_catalog_tests(const std::string& wurzel) {
         check("B5: Rüstungsfelder der Engine (slot/def/spi/agi/eva)",
               hat_feld(5, "slot") && hat_feld(5, "def") && hat_feld(5, "spi") &&
               hat_feld(5, "agi") && hat_feld(5, "eva"));
+        check("B5: Tilesets sind verdrahtet und pflegen texture/tile/splats",
+              database_area(10).engine == DatabaseEngineState::Wired &&
+              hat_feld(10, "texture") && hat_feld(10, "tile") && hat_feld(10, "splats"));
+        check("B5: alle 13 Register sind verdrahtet", [] {
+            for (int i = 0; i < DATABASE_AREA_COUNT; ++i)
+                if (database_area(i).engine != DatabaseEngineState::Wired) return false;
+            return true;
+        }());
         check("B5: System-Register ist verdrahtet und nennt die Felder der Engine",
               database_area(12).engine == DatabaseEngineState::Wired &&
               database_area(12).kind == DatabaseAreaKind::Object &&

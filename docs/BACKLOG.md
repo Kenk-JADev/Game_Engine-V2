@@ -173,10 +173,10 @@ Bereiche: `Engine`, `Editor`, `Ruby`, `Tests`, `Werkzeuge`, `Doku`.
 - Betroffene Stellen: `src/main.cpp`, `src/core/window.cpp`, `game/main.rb`,
   `tools/encounter_test.rb`, `docs/WINDOWS_BATTLE_LIVE_TEST.md`.
 
-### [Engine] Ein F9-Register hat noch keine Spielwirkung — offen (Feature-Fehlend)
-- Symptom: F9 pflegt seit Etappe 41 alle 13 XP-Register. `tilesets` wird
-  vollständig gespeichert, das Spiel liest es aber nicht. Die Hinweiszeile im
-  Dialog sagt das ausdrücklich ("noch ohne Wirkung").
+### [Engine] F9-Register ohne Spielwirkung — erledigt (B5), Restlücken offen
+- Ursprüngliches Symptom: F9 pflegte seit Etappe 41 alle 13 XP-Register, aber
+  `classes`, `weapons`, `armors`, `animations`, `tilesets` und `system` wurden
+  nur gespeichert. Die Hinweiszeile sagte ausdrücklich "noch ohne Wirkung".
 - erledigt (B5): `weapons`, `armors` und `classes` wirken. Eine Waffe zählt am
   Waffenplatz (nicht mehr am Datenfeld `kind`, das F9 als Waffenart pflegt),
   Rüstungen beachten ihren Platz (`shield/head/body` -> Rüstung, `accessory`
@@ -188,10 +188,13 @@ Bereiche: `Engine`, `Editor`, `Ruby`, `Tests`, `Werkzeuge`, `Doku`.
   in der gepflegten Farbe.
 - erledigt (B5): `system` wählt die Startparty und spielt Titel-/Kampfmusik,
   Game-Over-, Cursor- und Abbruch-Klang (`game/engine/system_settings.rb`).
-- Vermutung/Analyse: Es fehlt die Engine-Seite: benannte Boden-Vorlagen für F7.
-  Offen bleibt außerdem die XP-Lernliste der Klasse beim
-  Stufenaufstieg (`Party.level_up!`) — F9 hat dafür noch kein Feld. Die
-  typisierte Schicht aus Etappe 40 (`game/engine/rpg/`) zeigt das Zielmodell,
+- erledigt (B5): `tilesets` ist eine benannte Boden-Vorlage (`terrain.tileset`,
+  sonst die erste Vorlage); `texture`/`tile` füllen die Lücken der Karte
+  (`game/engine/tilesets.rb`).
+- Restlücken: Textur-Partikel für `animations.sheet`, ein Vorlagen-Wähler in F7
+  (bisher wird `terrain.tileset` in der Karte gepflegt) und die XP-Lernliste der
+  Klasse beim Stufenaufstieg (`Party.level_up!`) — F9 hat dafür noch kein Feld.
+  Die typisierte Schicht aus Etappe 40 (`game/engine/rpg/`) zeigt das Zielmodell,
   ist aber nicht angeschlossen.
 - Betroffene Stellen: `src/editor/database_catalog.h` (Register-Status),
   `game/engine/party.rb`, `game/engine/battle.rb`, `game/main.rb` (Menü),

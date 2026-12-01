@@ -594,7 +594,11 @@
       "tileset_name": "",
       "panorama_name": "",
       "fog_name": "",
-      "battleback_name": ""
+      "battleback_name": "",
+      "texture": "gras",
+      "tile": 2.0,
+      "splats": ["weg", "laub", "fels"],
+      "desc": "Wiesenboden mit Pfaden, Laub und Fels."
     }
   ]
 }

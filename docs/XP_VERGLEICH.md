@@ -143,8 +143,9 @@ XP hat **92 Top-Level-Ereignis-Codes** (101–355 plus 601–603). Rune3D hat
 
 Seit **Etappe 41** hat F9 alle 13 XP-Register als Registerkarten in
 XP-Reihenfolge, mit Liste links und Formular rechts. „Engine" sagt, ob das
-Spiel die Daten heute auswertet; „vorbereitet" heißt: vollständig gepflegt und
-gespeichert, aber noch ohne Spielwirkung (siehe `docs/BACKLOG.md`).
+Spiel die Daten heute auswertet — seit B5 tun das alle 13 Register. Einzelne
+Felder warten weiter auf eine Backend-Funktion (etwa `animations.sheet` auf
+Textur-Partikel); das steht im Hinweistext des Registers und in `docs/BACKLOG.md`.
 Details: `docs/ETAPPE_41_F9_DATENBANK.md`.
 
 | XP (`$data_*`) | Rune3D (F9, `database.json`) | Engine | Status |
@@ -159,7 +160,7 @@ Details: `docs/ETAPPE_41_F9_DATENBANK.md`.
 | Troops | Truppen (4 Felder) | liest | ✅ |
 | States | Zustände (6 Felder, 10 Arten) | liest | ✅ |
 | Animations | Animationen (8 Felder); Partikeleffekt aus frames/duration/position/se/color, `sheet` wartet auf Textur-Partikel | liest | ✅ |
-| Tilesets | Tilesets (6 Felder); Karten-Gelände weiter in F7 | vorbereitet | ⚠️ |
+| Tilesets | Tilesets (6 Felder) als benannte Boden-Vorlage (`terrain.tileset`); Karten-Gelände weiter in F7 | liest | ✅ |
 | Common Events | Gem. Events (5 Felder inkl. Befehlsliste als JSON) | liest | ✅ |
 | System | System als Einzeldatensatz (6 Felder): Startparty, Titel-/Kampfmusik, Game-Over-/Cursor-/Abbruch-Klang; Projektstart weiter in `system.json` | liest | ✅ |
 

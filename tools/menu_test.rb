@@ -559,6 +559,25 @@ Graphics.callback = nil
 prepare
 
 puts
+puts '== B5: Boden-Vorlage aus dem Tileset-Register =='
+check('eine genannte Vorlage steuert Textur und Kachelgröße') do
+  Database.define_singleton_method(:database) do
+    { 'tilesets' => [{ 'id' => 1, 'name' => 'Dorf', 'texture' => 'gras', 'tile' => 2.0 },
+                     { 'id' => 2, 'name' => 'Hoehle', 'texture' => 'fels', 'tile' => 1.5 }] }
+  end
+  Rune::Gfx.reset_calls
+  Game.build_terrain({ 'terrain' => { 'tileset' => 'Hoehle' } })
+  hoehle = Rune::Gfx.calls.reverse.find { |aufruf| aufruf[0] == :texture }
+  Rune::Gfx.reset_calls
+  Game.build_terrain({ 'terrain' => { 'tileset' => 'Hoehle', 'texture' => 'weg', 'tile' => 3.0 } })
+  karte = Rune::Gfx.calls.reverse.find { |aufruf| aufruf[0] == :texture }
+  Rune::Gfx.reset_calls
+  Game.build_terrain({ 'terrain' => {} })
+  vorgabe = Rune::Gfx.calls.reverse.find { |aufruf| aufruf[0] == :texture }
+  hoehle == [:texture, 'fels', 1.5] && karte == [:texture, 'weg', 3.0] &&
+    vorgabe == [:texture, 'gras', 2.0]
+end
+
 if $fail.zero?
   puts 'MENÜ-TEST OK (0 Fehler)'
   exit 0

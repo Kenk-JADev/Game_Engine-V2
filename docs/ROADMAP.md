@@ -620,8 +620,7 @@ die gewählte Form steht in `editor_settings.json`. Tests: `tools/json_test.cpp`
 - **Heute:** 13 Register in XP-Reihenfolge, Liste links/ Formular rechts.
   F9 ist jetzt **scrollbar und am Rand veränderbar** (Rand-Resize, Rad/Shift-Rad,
   DPI-Wechsel, Fokus-Nachführung, Tabulator) — untere Knöpfe bleiben auf kleinen
-  Schirmen und bei 150–200 % DPI erreichbar. Ein Register ohne Spielwirkung
-  (tilesets).
+  Schirmen und bei 150–200 % DPI erreichbar. **Alle 13 Register wirken.**
 - **Ausbau:**
   - ✅ **Scrollbarer, resizable F9-Dialog** über dasselbe Framework wie F6
     (`event_view_win.h`). ✅ **F7 (Tileset) ebenso**: der alte feste Rahmen von
@@ -693,9 +692,19 @@ die gewählte Form steht in `editor_settings.json`. Tests: `tools/json_test.cpp`
     XP-Defaultscripts die Pflege sehen. Kopflos geprüft in
     `tools/system_settings_test.rb`, dazu Startparty-Prüfungen in
     `database_register_test.rb` und Menüklänge in `scenes_test.rb`.
-  - Spielwirkung des letzten Registers (tilesets) — eng mit Teil A verzahnt;
-    Hinweiszeile „noch ohne Wirkung" entfällt dann. Offen bleibt außerdem die
-    XP-Lernliste der Klasse (F9 hat dafür noch kein Feld).
+  - ✅ **Spielwirkung für Tilesets als Boden-Vorlagen.** Rune3D malt Gelände
+    statt Kacheln zu setzen, darum ist ein Tileset hier eine benannte Boden-
+    vorgabe: `game/engine/tilesets.rb` löst `terrain.tileset` (Name, Schlüssel
+    oder Nummer) auf — ohne Namen gilt die erste Vorlage als Projektvorgabe.
+    `texture`/`tile` füllen, was die Karte nicht selbst pflegt; ein Kartenwert
+    hat immer Vorrang (auch ein ungültiger, damit das Binding ihn melden kann).
+    `splats` ist die Texturpalette der Vorlage (`Tilesets.palette`) für F7 und
+    Scripte; die gemalten Flächen bleiben in `terrain.splats` der Karte.
+    Kopflos geprüft in `tools/tilesets_test.rb` und im Bodenaufbau von
+    `tools/menu_test.rb`.
+  - Offen im Umfeld: die XP-Lernliste der Klasse (F9 hat dafür noch kein Feld),
+    Textur-Partikel für `animations.sheet` und ein Vorlagen-Wähler in F7
+    (bisher wird `terrain.tileset` in der Karte gepflegt).
   - ✅ **Doppelklick** auf einen Eintrag stellt den Fokus ins erste bearbeitbare
     Formularfeld; **Rechtsklick** öffnet ein Kontextmenü Neu/Kopieren/Löschen
     (Kopieren dupliziert mit neuer freier ID, portabel `database_duplicate_entry`,

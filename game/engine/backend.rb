@@ -56,6 +56,7 @@ module Backend
     'system_settings'   => :backend, # B5: F9-Systemdaten -> Startparty/Ton
     'terrain_api'       => :backend, # Terrain-API (3D)
     'textures'          => :backend, # Textur-Verwaltung
+    'tilesets'          => :backend, # B5: F9-Bodenvorlagen -> Terrain
     'ui'                => :backend, # UI-Zeichnen -> Rune::Gfx
     'weather'           => :backend, # 3D-Wetter
     'xp_boot'           => :backend, # XP-Game_*-Loader + 3D-Brücken (B-1)
