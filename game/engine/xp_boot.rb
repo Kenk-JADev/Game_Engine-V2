@@ -134,6 +134,16 @@ module XPBoot
     picture_bridge!
     troop_bridge!
     figure_bridge!
+    actor_bridge!
+  end
+
+  # S8: XP-Helden-API auf Party::Actor (siehe XPActor). Additiv - vorhandene
+  # Felder und Projekt-Erweiterungen behalten den Vortritt.
+  def actor_bridge!
+    return false unless defined?(::Party) && ::Party.const_defined?(:Actor)
+
+    ::Party::Actor.include(XPActor)
+    true
   end
 
   # S8: XP::Spriteset_Map baut für jedes Ereignis aus `$game_map.events` einen
@@ -154,6 +164,116 @@ module XPBoot
       klasse.include(FigureSprite) if klasse.respond_to?(:include)
     end
     true
+  end
+
+  # S8: Die XP-Menü-/Status-Fenster lesen `$game_party.actors` mit der XP-API
+  # (maxhp/sp/str/pdef/exp_s/character_name/...). Das sind Rune3D-Helden
+  # (Party::Actor), keine XP Game_Actor - ohne diese Namen lief
+  # XP::Scene_Menu in NoMethodError.
+  #
+  # Eine Quelle: alle Namen lesen dieselben Party-Felder, es entsteht keine
+  # zweite HP/EXP-Wahrheit. Die abgeleiteten Kampfwerte rechnet Combat wie im
+  # Kampf (Operands.kampfwert), nicht eine eigene Formel.
+  #
+  # `include` statt `prepend`: vorhandene Felder/Methoden von Party::Actor
+  # (hp, mp, atk, level, exp, skills, ...) und Projekt-Erweiterungen gewinnen.
+  # Darum zeigt `atk` den Rune3D-Grundwert; die XP-Sicht liefert str/pdef/mdef.
+  module XPActor
+    def maxhp = max_hp
+    def maxsp = max_mp
+    def sp = mp
+
+    def sp=(wert)
+      self.mp = wert
+    end
+
+    # Grafik: Rune3D nutzt Schlüssel statt XP-Dateinamen. Ein leerer Schlüssel
+    # ergibt ein leeres Bitmap - die Engine zeichnet Gesichter prozedural (A10).
+    def character_name = character_key.to_s
+    def character_hue = 0
+    def battler_name = battler_key.to_s
+    def battler_hue = 0
+    def class_name = klass.to_s
+
+    def set_graphic(name, _hue, battler, _battler_hue)
+      self.character_key = name.to_s
+      self.battler_key = battler.to_s
+    end
+
+    def exp_s = exp.to_i.to_s
+
+    def next_rest_exp_s
+      [next_exp.to_i - exp.to_i, 0].max.to_s
+    end
+
+    # XP-Kampfwerte über dieselbe Rechnung wie im Kampf.
+    %w[str dex int pdef mdef eva].each do |feld|
+      define_method(feld) do
+        next 0 unless defined?(::Operands) && ::Operands.respond_to?(:kampfwert)
+
+        ::Operands.kampfwert(self, feld).to_i
+      end
+    end
+
+    # Ausrüstung: Rune3D führt String-IDs, der RPG-Adapter ($data_weapons/
+    # $data_armors) liest sie direkt. 0 heißt leerer Platz wie in XP.
+    def weapon_id = (equipment || {})['weapon'] || 0
+    def armor1_id = (equipment || {})['armor'] || 0
+    def armor2_id = (equipment || {})['accessory'] || 0
+    def armor3_id = 0
+    def armor4_id = 0
+
+    # XP: equip(0, weapon_id), equip(1..4, armor_id). Rune3D hat drei Plätze.
+    def equip(typ, id)
+      platz = case typ.to_i
+              when 0 then 'weapon'
+              when 1 then 'armor'
+              when 2 then 'accessory'
+              else return false
+              end
+      self.equipment ||= {}
+      # Leer ist nil/0/"" - nicht eine String-ID wie 'schwert' (deren to_i 0 ist).
+      leer = id.nil? || id == 0 || id.to_s.empty?
+      equipment[platz] = leer ? nil : id
+      true
+    end
+
+    def equippable?(item) = !item.nil?
+
+    def skill_learn?(id) = skills.include?(id)
+
+    def skill_can_use?(id)
+      return false unless skill_learn?(id)
+
+      defi = defined?(::Party) && ::Party.respond_to?(:skill_def) ? ::Party.skill_def(id) : nil
+      kosten = defi.is_a?(Hash) ? (defi['sp_cost'] || defi['mp_cost'] || 0).to_i : 0
+      hp.to_i.positive? && mp.to_i >= kosten
+    end
+
+    def add_state(id, _force = false)
+      return false if state?(id)
+
+      states << { id: id.to_s, turns: 0 }
+      true
+    end
+
+    def remove_state(id)
+      states.reject! { |s| s[:id] == id.to_s }
+      true
+    end
+
+    def recover_all
+      self.hp = max_hp
+      self.mp = max_mp
+      states.clear
+      true
+    end
+
+    def dead? = hp.to_i <= 0
+
+    # Kampfszene-Positionen: die Engine zeichnet den 3D-Kampf (A10).
+    def screen_x = 0
+    def screen_y = 0
   end
 
   # Lese-API eines XP Game_Character, soweit Sprite_Character sie braucht.

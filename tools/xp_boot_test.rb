@@ -291,6 +291,53 @@ check('S8: Spriteset_Map liest Wetter über $game_screen (Backend-Vertrag)') do
   Weather.set('kein', 0.0)
   typ == 1 && intensitaet.to_f == 2.0 && $game_screen.weather_type.zero?
 end
+def xp_test_held
+  Party::Actor.new(id: 'held_xp', name: 'Pruefheld', klass: 'Krieger', level: 1,
+                   max_hp: 50, max_mp: 20, hp: 50, mp: 20,
+                   atk: 10, def: 5, spi: 4, agi: 6, exp: 0)
+end
+check('S8: XP-Helden-API auf Party::Actor (Menüfenster)') do
+  held = xp_test_held
+  held.maxhp == 50 && held.sp == 20 && held.maxsp == 20 &&
+    held.character_name == '' && held.character_hue.zero? &&
+    held.battler_name == '' && held.class_name == 'Krieger' && held.exp_s == '0' &&
+    held.weapon_id.zero? && held.armor1_id.zero? && held.dead? == false
+end
+check('S8: XP-Kampfwerte kommen aus Combat (eine Rechnung)') do
+  require 'combat'
+  require 'operands'
+  held = xp_test_held
+  werte = Combat.parameter(Operands.hash_von(held)) { |k, i| Party.equipment_def(k, i) }
+  held.str == werte['str'].to_i && held.pdef == werte['pdef'].to_i &&
+    held.eva == werte['eva'].to_i && held.mdef == werte['mdef'].to_i
+end
+check('S8: Zustände/Erholung über die XP-Namen, eine Quelle') do
+  held = xp_test_held
+  held.add_state('gift')
+  hinzu = held.state?('gift')
+  held.remove_state('gift')
+  weg = !held.state?('gift')
+  held.hp = 1
+  tod = held.dead? == false
+  held.recover_all
+  hinzu && weg && tod && held.hp == 50 && held.mp == 20 && held.states.empty?
+end
+check('S8: XP-Grafik setzen und Ausrüstung platzieren') do
+  held = xp_test_held
+  held.set_graphic('held_a', 0, 'kampf_a', 0)
+  held.equip(0, 'schwert')
+  held.equip(1, 'panzer')
+  held.character_name == 'held_a' && held.battler_name == 'kampf_a' &&
+    held.weapon_id == 'schwert' && held.armor1_id == 'panzer' &&
+    held.equip(0, 0) && held.weapon_id.zero?
+end
+check('S8: eigene Felder von Party::Actor gewinnen (include, nicht prepend)') do
+  held = xp_test_held
+  held.hp = 7
+  held.mp = 3
+  # hp/mp/atk bleiben die Struct-Felder; die XP-Namen lesen dieselben Werte.
+  held.hp == 7 && held.sp == 3 && held.maxhp == held.max_hp && held.atk == 10
+end
 check('S8: FigureSprite liefert die XP-Lese-API für 3D-Figuren') do
   figur = Class.new { include XPBoot::FigureSprite }.new
   figur.tile_id.zero? && figur.character_name == '' && figur.transparent &&

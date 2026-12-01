@@ -1188,8 +1188,14 @@ else
   kampf_szene = $scene.class
   kampf_aktiv = Battle.active?
   kampf_issues = Issues.entries.dup
+  kampf_diag = { zaehler: $game_player.encounter_count, liste: $game_map.encounter_list,
+                 mode: Game.instance_variable_get(:@mode),
+                 laeuft: Game.interpreter.running?,
+                 gesperrt: ($game_system.encounter_disabled if $game_system),
+                 letzter_pos: !Game.instance_variable_get(:@last_pos).nil? }
   check("Begegnung startet den Kampf und wechselt auf die XP-Kampfszene " \
-        "(kampf: #{kampf_aktiv}, szene: #{kampf_szene}, issues: #{kampf_issues.inspect})") do
+        "(kampf: #{kampf_aktiv}, szene: #{kampf_szene}, #{kampf_diag.inspect}, " \
+        "issues: #{kampf_issues.inspect})") do
     kampf_aktiv && kampf_szene <= XP::Scene_Battle
   end
   check('Karten-Interpreter ist der der Engine (kein zweiter)') do
