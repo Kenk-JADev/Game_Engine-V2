@@ -27,6 +27,7 @@
 #include "editor/script_syntax.h"
 #include "editor/script_search.h"
 #include "editor/script_error.h"
+#include "editor/script_list_ops.h"
 #include "editor/xp_default_scripts.h"
 #include <filesystem>
 #include "editor/database_layout.h"
@@ -1991,6 +1992,121 @@ void script_replace_tests() {
     const ScriptSearchResult rest = script_search_all(mut, "puts");
     check("alter Begriff nur noch im geschützten Script", rest.total == 1 && rest.hits[0].script == 3);
     check("neuer Begriff ist da", script_search_all(mut, "print").total == 3);
+}
+
+void script_list_ops_tests() {
+    using namespace rune::editor;
+    std::printf("== Editor: F11 Scriptliste kopieren, einfügen, umhängen ==\n");
+
+    const std::string text = R"({"scripts":[
+        {"name":"000 - Game_Temp","code":"a","autoload":true,"xp_default":"000"},
+        {"name":"Projekt","code":"b","autoload":true,"extra":7},
+        {"name":"089 - Main","code":"c","autoload":false,"xp_default":"089"}
+    ],"custom":true})";
+    const JsonValue doc = json_parse(text);
+
+    // Ablage
+    ScriptClipboard clip;
+    check("leere Ablage hat nichts", !clip.has_value());
+    check("Kopieren legt eine tiefe Kopie ab", script_clipboard_copy(clip, doc.find("scripts")->arr[1]) &&
+          clip.has_value());
+    check("Ablage ist unabhängig", clip.entry.find("code")->str == "b");
+    check("kein Objekt wird abgelehnt", !script_clipboard_copy(clip, JsonValue::make_integer("4")));
+    check("Eintrag ohne Code wird abgelehnt", !script_clipboard_copy(clip, JsonValue::make_obj()));
+
+    // Freie Namen
+    check("freier Name bleibt frei", script_available_name(doc, "Neu") == "Neu");
+    check("belegter Name wird nummeriert", script_available_name(doc, "Projekt") == "Projekt (2)");
+    check("leere Basis bekommt einen Namen", script_available_name(doc, "") == "Script");
+
+    // Kopie vorbereiten: neuer Name, kein xp_default, autoload aus.
+    const ScriptEdit copy = script_copy_prepare(doc, doc.find("scripts")->arr[0]);
+    check("Kopie wird vorbereitet", copy.ok && copy.changed);
+    check("Kopie heißt vorangestellt", copy.value.find("name")->str == "Kopie von 000 - Game_Temp");
+    check("Kopie verliert xp_default", copy.value.find("xp_default") == nullptr);
+    check("Kopie läuft nicht still mit", copy.value.find("autoload") &&
+          copy.value.find("autoload")->type == JsonValue::Type::Bool && !copy.value.find("autoload")->b);
+    check("Code bleibt gleich", copy.value.find("code")->str == "a");
+    check("Vorbereiten verändert nichts", doc.find("scripts")->arr.size() == 3);
+
+    // Der entscheidende Schutz: eine Main-Kopie darf nicht als Main gelten.
+    const ScriptEdit main_copy = script_copy_prepare(doc, doc.find("scripts")->arr[2]);
+    check("Main-Kopie ist vorbereitet", main_copy.ok);
+    const std::string main_name = main_copy.value.find("name")->str;
+    check("Main-Kopie beginnt nicht mit 089", main_name.compare(0, 3, "089") != 0);
+    check("Main-Kopie heißt Kopie von", main_name == "Kopie von 089 - Main");
+    check("Main-Kopie hat kein xp_default", main_copy.value.find("xp_default") == nullptr);
+    check("Main-Kopie läuft nicht", !main_copy.value.find("autoload")->b);
+
+    // Zusatzfelder bleiben erhalten, mehrdeutige Schlüssel werden abgelehnt.
+    const ScriptEdit extra = script_copy_prepare(doc, doc.find("scripts")->arr[1]);
+    check("Zusatzfeld bleibt erhalten", extra.value.find("extra") && extra.value.find("extra")->number() == 7);
+    const JsonValue ambiguous = json_parse(R"({"name":"x","code":"a","code":"b"})");
+    check("mehrdeutiges code-Feld wird abgelehnt", !script_copy_prepare(doc, ambiguous).ok);
+    const JsonValue bad_name = json_parse(R"({"name":5,"code":"a"})");
+    check("Name als Zahl wird abgelehnt", !script_copy_prepare(doc, bad_name).ok);
+
+    // Duplizieren stellt die Kopie HINTER das Original.
+    JsonValue dup = json_parse(text);
+    const ScriptListEdit d = script_duplicate(dup, 1);
+    check("Duplizieren erfolgreich", d.ok && d.index == 2);
+    check("Kopie steht hinter dem Original", dup.find("scripts")->arr[2].find("name")->str == "Kopie von Projekt");
+    check("Original bleibt stehen", dup.find("scripts")->arr[1].find("name")->str == "Projekt");
+    check("Liste wächst um eins", dup.find("scripts")->arr.size() == 4);
+    check("Wurzel-Zusatzdaten bleiben", dup.find("custom") != nullptr);
+    check("ohne Auswahl kein Duplikat", !script_duplicate(dup, -1).ok);
+    check("Index hinter dem Ende", !script_duplicate(dup, 99).ok);
+    // Zweites Duplikat bekommt einen freien Namen.
+    const ScriptListEdit d2 = script_duplicate(dup, 1);
+    check("zweites Duplikat heißt anders", d2.ok &&
+          dup.find("scripts")->arr[2].find("name")->str == "Kopie von Projekt (2)");
+
+    // Einfügen vor der Auswahl, ohne Auswahl vor Main.
+    JsonValue paste = json_parse(text);
+    const ScriptListEdit p = script_paste(paste, clip.entry, 1);
+    check("Einfügen vor der Auswahl", p.ok && p.index == 1 &&
+          paste.find("scripts")->arr[1].find("name")->str == "Kopie von Projekt");
+    JsonValue paste2 = json_parse(text);
+    const ScriptListEdit p2 = script_paste(paste2, clip.entry, -1);
+    check("ohne Auswahl wird vor Main eingefügt", p2.ok && p2.index == 2);
+    check("ungültige Ablage wird abgelehnt", !script_paste(paste2, JsonValue::make_obj(), 0).ok);
+
+    // Umhängen verändert keinen Inhalt.
+    JsonValue move = json_parse(text);
+    const std::string before_first = json_write(move.find("scripts")->arr[0]);
+    const ScriptListEdit m = script_move(move, 0, 2);
+    check("Umhängen erfolgreich", m.ok && m.index == 2);
+    check("Reihenfolge geändert", move.find("scripts")->arr[2].find("name")->str == "000 - Game_Temp" &&
+          move.find("scripts")->arr[0].find("name")->str == "Projekt");
+    check("verschobener Eintrag bytegleich", json_write(move.find("scripts")->arr[2]) == before_first);
+    check("xp_default bleibt beim Umhängen", move.find("scripts")->arr[2].find("xp_default")->str == "000");
+    check("autoload bleibt beim Umhängen", move.find("scripts")->arr[2].find("autoload")->b);
+    check("gleicher Index ist erlaubt", script_move(move, 1, 1).ok);
+    check("Verschiebung außerhalb wird abgelehnt", !script_move(move, 0, 3).ok);
+    check("negativer Index wird abgelehnt", !script_move(move, -1, 0).ok);
+    check("Liste bleibt vollständig", move.find("scripts")->arr.size() == 3);
+    // Rückwärts verschieben
+    JsonValue back = json_parse(text);
+    check("rückwärts umhängen", script_move(back, 2, 0).ok &&
+          back.find("scripts")->arr[0].find("name")->str == "089 - Main");
+
+    // Section-Zählung folgt der neuen Reihenfolge (Fehlerzeile bleibt korrekt).
+    // Nach dem Umhängen: Projekt ist Section000, Game_Temp Section001
+    // (Main hat autoload = false und zählt nicht mit).
+    const ScriptErrorLocation sec0 = script_error_parse_line("Section000:1:in 'x'");
+    const ScriptErrorLocation sec1 = script_error_parse_line("Section001:1:in 'x'");
+    check("Section 0 folgt der neuen Reihenfolge", script_error_resolve(move, sec0, 0) == 0);
+    check("Section 1 folgt der neuen Reihenfolge", script_error_resolve(move, sec1, 0) == 2);
+
+    // Drag-Ziel
+    check("Ziel innerhalb der Liste", script_drop_target(3, 1, true) == 1);
+    check("Ziel außerhalb wird verworfen", script_drop_target(3, 1, false) == -1);
+    check("Ziel hinter dem Ende", script_drop_target(3, 3, true) == -1);
+    check("leere Liste hat kein Ziel", script_drop_target(0, 0, true) == -1);
+
+    // Roundtrip: alles zusammen bleibt serialisierbar und verlustfrei.
+    const std::string saved = json_write(move);
+    check("Ergebnis ist roundtrip-fähig", json_write(json_parse(saved)) == saved);
 }
 
 void script_error_tests() {
@@ -5423,6 +5539,7 @@ int main(int argc, char** argv) {
     script_syntax_tests();
     script_search_tests();
     script_replace_tests();
+    script_list_ops_tests();
     script_error_tests();
     script_replace_default_tests(wurzel);
     map_dialog_layout_tests();

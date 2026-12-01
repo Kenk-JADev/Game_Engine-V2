@@ -13,7 +13,9 @@ enum {
     IDSC_FIND = 6024, IDSC_FIND_NEXT = 6025, IDSC_FIND_LABEL = 6026,
     IDSC_REPLACE = 6027, IDSC_REPLACE_ONE = 6028, IDSC_REPLACE_ALL = 6029,
     IDSC_REPLACE_LABEL = 6030,  // Etappe 36: Suchen/Ersetzen wie XP
-    IDSC_FIND_ALL = 6031        // B6: Suche über alle Scripts (Trefferliste)
+    IDSC_FIND_ALL = 6031,       // B6: Suche über alle Scripts (Trefferliste)
+    IDSC_COPY = 6032, IDSC_PASTE = 6033, IDSC_DUP = 6034,
+    IDSC_UP = 6035, IDSC_DOWN = 6036   // B6: Scriptliste bearbeiten
 };
 
 // B6: steht in script_search_win.h (braucht g_sc und sc_jump_to_hit).
@@ -36,6 +38,13 @@ struct ScriptDlgState {
     bool syncing = false, ready = false, select_queued = false, select_delayed = false;
     bool rich = false;   // B6: Codebereich ist ein RichEdit (Syntaxfarben möglich)
     int error_line = 0;  // B6: markierte Fehlerzeile des aktuellen Scripts (0 = keine)
+    // B6: Scriptliste kopieren/einfügen und per Drag umhängen.
+    ScriptClipboard clipboard;
+    // Quelle ist immer die aktuelle Auswahl (nicht eine gemerkte Zeile): nach
+    // dem Klick lädt der Editor das Script nach und baut die Liste neu auf.
+    bool drag_armed = false, dragging = false;
+    int drag_to = -1;
+    POINT drag_start{};
 };
 static ScriptDlgState g_sc;
 
@@ -439,6 +448,74 @@ void sc_goto_error() {
     sc_mark_error_line(loc.line, loc.source == ScriptErrorSource::Name ? loc.name : "Fehlerzeile");
 }
 
+// ---- B6: Scriptliste bearbeiten -------------------------------------------
+// Jede Änderung übernimmt zuerst offene Änderungen des angezeigten Scripts,
+// damit beim Umhängen nichts verloren geht und der Vergleichsstand stimmt.
+
+void sc_copy() {
+    if (!g_sc.loaded || !sc_flush_selection() || !sc_apply()) return;
+    const JsonValue* item = sc_item();
+    if (!item) { sc_status("Kein Script ausgewählt"); return; }
+    if (!script_clipboard_copy(g_sc.clipboard, *item)) {
+        sc_status("Dieses Script hat keinen Text-Code und kann nicht kopiert werden");
+        return;
+    }
+    sc_status("Script kopiert — „Einfügen“ legt eine Kopie vor der Auswahl an");
+}
+
+void sc_paste() {
+    if (!g_sc.loaded || !sc_flush_selection() || !sc_apply()) return;
+    if (!g_sc.clipboard.has_value()) { sc_status("Die Script-Ablage ist leer — erst kopieren"); return; }
+    const ScriptListEdit r = script_paste(g_sc.root, g_sc.clipboard.entry, g_sc.sel);
+    if (!r.ok) {
+        data_prompt(g_sc.win, utf8_to_wide(r.error).c_str(), L"Script nicht eingefügt", MB_OK | MB_ICONWARNING);
+        return;
+    }
+    g_sc.sel = r.index;
+    g_sc.dirty = true;
+    sc_refresh_list();
+    sc_refresh_fields();
+    sc_status("Kopie eingefügt — sie läuft nicht automatisch (Startscript-Haken setzen); Speichern nicht vergessen");
+}
+
+void sc_duplicate() {
+    if (!g_sc.loaded || !sc_flush_selection() || !sc_apply()) return;
+    const ScriptListEdit r = script_duplicate(g_sc.root, g_sc.sel);
+    if (!r.ok) {
+        data_prompt(g_sc.win, utf8_to_wide(r.error).c_str(), L"Script nicht dupliziert", MB_OK | MB_ICONWARNING);
+        return;
+    }
+    g_sc.sel = r.index;
+    g_sc.dirty = true;
+    sc_refresh_list();
+    sc_refresh_fields();
+    sc_status("Duplikat angelegt — es läuft nicht automatisch; Speichern nicht vergessen");
+}
+
+// Umhängen. Der angezeigte Eintrag bleibt derselbe, nur sein Platz ändert sich:
+// darum genügt ein Neuaufbau der Liste (kein Nachladen, keine neue Färbung).
+void sc_move_to(int from, int to) {
+    const ScriptListEdit r = script_move(g_sc.root, from, to);
+    if (!r.ok) {
+        data_prompt(g_sc.win, utf8_to_wide(r.error).c_str(), L"Script nicht verschoben", MB_OK | MB_ICONWARNING);
+        return;
+    }
+    g_sc.sel = r.index;
+    g_sc.dirty = true;
+    sc_refresh_list();
+    sc_title();
+    sc_status("Script auf Platz " + std::to_string(r.index + 1) + " verschoben — Speichern nicht vergessen");
+}
+
+void sc_move_selection(int delta) {
+    if (!g_sc.loaded || delta == 0 || !sc_flush_selection() || !sc_apply()) return;
+    const JsonValue* list = sc_list();
+    if (!list || g_sc.sel < 0) { sc_status("Kein Script ausgewählt"); return; }
+    const int to = g_sc.sel + delta;
+    if (to < 0 || to >= static_cast<int>(list->arr.size())) { sc_status("Ende der Scriptliste erreicht"); return; }
+    sc_move_to(g_sc.sel, to);
+}
+
 void sc_queue_selection() {
     if (g_sc.select_queued || !g_sc.win) return;
     g_sc.select_queued = PostMessageW(g_sc.win, WM_SCRIPT_SELECT, 0, 0) != 0;
@@ -814,6 +891,70 @@ LRESULT CALLBACK sc_replace_subclass(HWND h, UINT msg, WPARAM wp, LPARAM lp, UIN
     return DefSubclassProc(h, msg, wp, lp);
 }
 
+// B6: Scriptliste — Tastatur (Strg+C/V/D, Alt+Hoch/Runter) und Drag zum
+// Umhängen. Während des Ziehens wird die AUSWAHL nicht verändert: sie bleibt
+// die Quellzeile, damit beim Loslassen die offenen Änderungen dem richtigen
+// Eintrag zugeordnet werden (die Übernahme läuft erst dann).
+LRESULT CALLBACK sc_list_subclass(HWND h, UINT msg, WPARAM wp, LPARAM lp, UINT_PTR, DWORD_PTR) {
+    if (msg == WM_KEYDOWN) {
+        const bool ctrl = (GetKeyState(VK_CONTROL) & 0x8000) != 0;
+        const bool alt = (GetKeyState(VK_MENU) & 0x8000) != 0;
+        if (ctrl && wp == 'C') { sc_copy(); return 0; }
+        if (ctrl && wp == 'V') { sc_paste(); return 0; }
+        if (ctrl && wp == 'D') { sc_duplicate(); return 0; }
+        if (alt && wp == VK_UP) { sc_move_selection(-1); return 0; }
+        if (alt && wp == VK_DOWN) { sc_move_selection(1); return 0; }
+    }
+    if (msg == WM_LBUTTONDOWN) {
+        POINT local{GET_X_LPARAM(lp), GET_Y_LPARAM(lp)};
+        const LRESULT hit = SendMessageW(h, LB_ITEMFROMPOINT, 0, MAKELPARAM(local.x, local.y));
+        g_sc.drag_armed = HIWORD(hit) == 0;
+        g_sc.drag_to = -1;
+        g_sc.dragging = false;
+        g_sc.drag_start = local;
+        return DefSubclassProc(h, msg, wp, lp);
+    }
+    if (msg == WM_MOUSEMOVE && (wp & MK_LBUTTON) && g_sc.drag_armed) {
+        POINT local{GET_X_LPARAM(lp), GET_Y_LPARAM(lp)};
+        const int dx = local.x - g_sc.drag_start.x, dy = local.y - g_sc.drag_start.y;
+        const int limit = std::max(1, main_layout_scale(6, g_sc.dpi));
+        if (!g_sc.dragging) {
+            if (dx * dx + dy * dy < limit * limit) return DefSubclassProc(h, msg, wp, lp);
+            g_sc.dragging = true;
+            SetCapture(h);
+        }
+        const LRESULT hit = SendMessageW(h, LB_ITEMFROMPOINT, 0, MAKELPARAM(local.x, local.y));
+        const int count = static_cast<int>(SendMessageW(h, LB_GETCOUNT, 0, 0));
+        g_sc.drag_to = script_drop_target(count, static_cast<int>(LOWORD(hit)), HIWORD(hit) == 0);
+        if (g_sc.drag_to >= 0)
+            sc_status("Auf Platz " + std::to_string(g_sc.drag_to + 1) + " ziehen — Loslassen hängt um");
+        else
+            sc_status("Außerhalb der Scriptliste — Loslassen bricht ab");
+        return 0;   // Auswahl bleibt die Quellzeile
+    }
+    if (msg == WM_LBUTTONUP) {
+        if (!g_sc.dragging) { g_sc.drag_armed = false; return DefSubclassProc(h, msg, wp, lp); }
+        const int target = g_sc.drag_to;
+        g_sc.dragging = false;
+        g_sc.drag_armed = false;
+        g_sc.drag_to = -1;
+        ReleaseCapture();
+        // Erst jetzt übernehmen: sc_reconcile_selection ordnet die offenen
+        // Änderungen noch dem alten g_sc.sel zu und lädt dann die Quellzeile.
+        if (target >= 0 && sc_flush_selection() && g_sc.sel >= 0 && g_sc.sel != target)
+            sc_move_to(g_sc.sel, target);
+        else if (target < 0) sc_status("Verschieben abgebrochen");
+        return 0;
+    }
+    if (msg == WM_CAPTURECHANGED) {
+        g_sc.dragging = false;
+        g_sc.drag_armed = false;
+        g_sc.drag_to = -1;
+    }
+    if (msg == WM_NCDESTROY) RemoveWindowSubclass(h, sc_list_subclass, 4);
+    return DefSubclassProc(h, msg, wp, lp);
+}
+
 LRESULT CALLBACK sc_code_subclass(HWND h, UINT msg, WPARAM wp, LPARAM lp, UINT_PTR, DWORD_PTR) {
     if (msg == WM_GETDLGCODE) return DefSubclassProc(h, msg, wp, lp) | DLGC_WANTTAB | DLGC_WANTALLKEYS;
     // Etappe 36: Strg+F = Suchfeld, F3 = weiter suchen (wie XP-Script-Editor).
@@ -938,7 +1079,9 @@ HWND sc_control(const wchar_t* cls, const wchar_t* text, DWORD style, int id) {
 }
 
 LRESULT CALLBACK script_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
-    if (g.data_prompt_active || (g.props_dlg && g.dlg_mode != 1)) {
+    // B6: während eines Drags wird die Auswahl nicht nachgeführt — sonst lädt
+    // ein Neuaufbau der Liste mitten im Ziehen und die Zuordnung geht verloren.
+    if (g.data_prompt_active || g_sc.dragging || (g.props_dlg && g.dlg_mode != 1)) {
         if (msg == WM_SCRIPT_SELECT && g_sc.select_queued) {
             g_sc.select_queued = false; g_sc.select_delayed = true; return 0;
         }
@@ -974,9 +1117,25 @@ LRESULT CALLBACK script_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
                 sc_refresh_fields();
             }
             if (HMENU menu = CreatePopupMenu()) {
-                AppendMenuW(menu, MF_STRING, IDSC_NEW, L"Einfügen (vor Auswahl)");
+                // „Neu“ heißt hier ausdrücklich neues Script; „Einfügen“ ist
+                // das Einfügen aus der Script-Ablage (B6).
+                AppendMenuW(menu, MF_STRING, IDSC_NEW, L"Neues Script (vor Auswahl)");
                 AppendMenuW(menu, MF_STRING, IDSC_DEL, L"Löschen");
-                EnableMenuItem(menu, IDSC_DEL, g_sc.sel >= 0 ? MF_ENABLED : MF_GRAYED);
+                AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+                AppendMenuW(menu, MF_STRING, IDSC_COPY, L"Kopieren\tStrg+C");
+                AppendMenuW(menu, MF_STRING, IDSC_PASTE, L"Einfügen (vor Auswahl)\tStrg+V");
+                AppendMenuW(menu, MF_STRING, IDSC_DUP, L"Duplizieren\tStrg+D");
+                AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+                AppendMenuW(menu, MF_STRING, IDSC_UP, L"Hoch\tAlt+Hoch");
+                AppendMenuW(menu, MF_STRING, IDSC_DOWN, L"Runter\tAlt+Runter");
+                const bool has_sel = g_sc.sel >= 0;
+                const int count = g_sc.loaded && sc_list() ? static_cast<int>(sc_list()->arr.size()) : 0;
+                EnableMenuItem(menu, IDSC_DEL, has_sel ? MF_ENABLED : MF_GRAYED);
+                EnableMenuItem(menu, IDSC_COPY, has_sel ? MF_ENABLED : MF_GRAYED);
+                EnableMenuItem(menu, IDSC_DUP, has_sel ? MF_ENABLED : MF_GRAYED);
+                EnableMenuItem(menu, IDSC_PASTE, g_sc.clipboard.has_value() ? MF_ENABLED : MF_GRAYED);
+                EnableMenuItem(menu, IDSC_UP, has_sel && g_sc.sel > 0 ? MF_ENABLED : MF_GRAYED);
+                EnableMenuItem(menu, IDSC_DOWN, has_sel && g_sc.sel + 1 < count ? MF_ENABLED : MF_GRAYED);
                 TrackPopupMenu(menu, TPM_LEFTALIGN | TPM_RIGHTBUTTON,
                                screen.x, screen.y, 0, h, nullptr);
                 DestroyMenu(menu);
@@ -1022,6 +1181,11 @@ LRESULT CALLBACK script_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
             if (code != BN_CLICKED) return 0;
             if (id == IDSC_NEW) sc_add();
             else if (id == IDSC_DEL) sc_delete();
+            else if (id == IDSC_COPY) sc_copy();
+            else if (id == IDSC_PASTE) sc_paste();
+            else if (id == IDSC_DUP) sc_duplicate();
+            else if (id == IDSC_UP) sc_move_selection(-1);
+            else if (id == IDSC_DOWN) sc_move_selection(1);
             else if (id == IDSC_FIND_NEXT) sc_find_next();
             else if (id == IDSC_FIND_ALL) sc_open_search();
             else if (id == IDSC_REPLACE_ONE) sc_replace(false);
@@ -1037,7 +1201,11 @@ LRESULT CALLBACK script_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         case WM_NCDESTROY:
             if (g_sc.win == h) {
                 HFONT ui = g_sc.ui_font, code = g_sc.code_font;
+                // Die Script-Ablage überlebt das Schließen des Editors, damit
+                // Kopieren auch nach einem Neuöffnen noch einfügen kann.
+                ScriptClipboard kept = std::move(g_sc.clipboard);
                 g_sc = ScriptDlgState{};
+                g_sc.clipboard = std::move(kept);
                 if (ui) DeleteObject(ui);
                 if (code) DeleteObject(code);
             }
@@ -1088,7 +1256,7 @@ void open_script_editor() {
         g.main, nullptr, wc.hInstance, nullptr);
     if (!g_sc.win) { g_sc = ScriptDlgState{}; return; }
     sc_set_fonts(g_sc.dpi);
-    sc_control(L"Static", L"PROJEKT-SCRIPTS", 0, IDSC_LIST_LABEL);
+    sc_control(L"Static", L"PROJEKT-SCRIPTS  ·  ziehen zum Umhängen", 0, IDSC_LIST_LABEL);
     g_sc.list = sc_control(L"ListBox", nullptr, WS_TABSTOP | WS_VSCROLL | WS_BORDER | LBS_NOTIFY | LBS_HASSTRINGS, IDSC_LIST);
     sc_control(L"Button", L"Neu", WS_TABSTOP | BS_PUSHBUTTON, IDSC_NEW);
     sc_control(L"Button", L"Löschen", WS_TABSTOP | BS_PUSHBUTTON, IDSC_DEL);
@@ -1123,7 +1291,8 @@ void open_script_editor() {
     if (!g_sc.list || !g_sc.name || !g_sc.code || !g_sc.gutter || !g_sc.status || !g_sc.cursor || !g_sc.autoload ||
         !find_edit || !replace_edit || !SetWindowSubclass(g_sc.code, sc_code_subclass, 1, 0) ||
         !SetWindowSubclass(find_edit, sc_find_subclass, 2, 0) ||
-        !SetWindowSubclass(replace_edit, sc_replace_subclass, 3, 0)) {
+        !SetWindowSubclass(replace_edit, sc_replace_subclass, 3, 0) ||
+        !SetWindowSubclass(g_sc.list, sc_list_subclass, 4, 0)) {
         DestroyWindow(g_sc.win);
         data_prompt(g.main, L"Der Script-Editor konnte seine Steuerelemente nicht anlegen.",
                     L"Script-Editor", MB_OK | MB_ICONERROR);

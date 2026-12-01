@@ -72,6 +72,7 @@
 #include "editor/script_syntax.h"    // B6: RGSS-Tokenizer und Palette
 #include "editor/script_search.h"    // B6: Suche über alle Scripts
 #include "editor/script_error.h"     // B6: Fehlerzeile aus Prüfung und Backtrace
+#include "editor/script_list_ops.h"  // B6: Scriptliste kopieren/einfügen/umhängen
 #include "editor/map_dialog_layout.h" // B5: Inhaltsflächen F2 / Neue Karte
 #include "editor/event_rules.h"
 #include "editor/listbox_win.h"

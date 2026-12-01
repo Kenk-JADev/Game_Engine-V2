@@ -739,7 +739,21 @@ genau die Knöpfe, die man erreichen will. Tests: `tools/json_test.cpp`
     geladene Script und wird beim Wechsel verworfen.
     Offen: Laufzeitfehler automatisch vom Spielprozess in den Editor melden
     (bisher wird die Meldung kopiert und eingefügt).
-  - Skript-Reihenfolge per Drag, Neu/Löschen/Kopieren/Einfügen, Autoload-Flag.
+  - **Scriptliste bearbeiten** (✅): Neu/Löschen, Autoload-Flag und jetzt
+    Kopieren/Einfügen/Duplizieren sowie Reihenfolge per **Drag** und
+    **Alt+Hoch/Runter** (`script_list_ops.h`). Rechtsklick bietet alles, dazu
+    Strg+C/V/D. Die Ablage überlebt das Schließen des Editors.
+    Zwei Schutzregeln für die tragenden Defaultscripts: eine Kopie verliert
+    `xp_default` (nicht zwei Ansprüche auf eine XP-Sektion) und ihr `autoload`
+    ist aus — sie läuft nicht still mit. Der Name wird **vorangestellt**
+    („Kopie von X“), weil `Scripts.main_script?` den Systemeinstieg am
+    Namensanfang erkennt: „089 - Main (Kopie)“ würde weiter als Main gelten und
+    `@main_code` überschreiben, auch ohne autoload. Beim Umhängen wird kein
+    Eintrag inhaltlich verändert (`xp_default`/`autoload` bleiben bytegleich).
+    Quelle eines Drags ist immer die aktuelle Auswahl, nicht eine gemerkte
+    Zeile — nach dem Klick lädt der Editor nach und baut die Liste neu auf.
+    Offene Änderungen werden beim Loslassen übernommen, bevor umgehängt wird;
+    während des Ziehens wird die Auswahl nicht nachgeführt.
   - Optional: einfache Autovervollständigung der RGSS-API (`$game_*`, Klassen).
 
 **Dateien:** `script_dialog_win.h`, `script_document.h`, `scripts.rb`.
