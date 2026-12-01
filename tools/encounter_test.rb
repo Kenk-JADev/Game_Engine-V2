@@ -1162,23 +1162,30 @@ else
   Scripts.stop_main   # alter Fiber steckt in der Engine-Karte: neu starten
   prepare
 
-  check("Default-Karte ist XP::Scene_Map (ist: #{$scene.class}, " \
-        "quelle: #{Game.xp_szene_quelle?}, fiber: #{Scripts.main_active?})") do
-    $scene.is_a?(XP::Scene_Map) && Scripts.main_active?
+  # Diagnosen nur im Fehlerfall ausgeben - sie haben die S8-Lücken gefunden
+  # (Weather-Attrappe, Figuren-API, Helden-API) und bleiben dafür nützlich.
+  def diag(text, ok)
+    puts "       #{text}" unless ok
+    ok
   end
-  check("XP-Karte läuft ohne Skriptfehler (#{Issues.entries.inspect})") do
-    Issues.entries.empty?
+
+  check('Default-Karte ist XP::Scene_Map aus den Defaultscripts') do
+    diag("szene: #{$scene.class}, quelle: #{Game.xp_szene_quelle?}, " \
+         "fiber: #{Scripts.main_active?}, issues: #{Issues.entries.inspect}",
+         $scene.is_a?(XP::Scene_Map) && Scripts.main_active?)
   end
+  check('XP-Karte läuft ohne Skriptfehler') do
+    diag(Issues.entries.inspect, Issues.entries.empty?)
+  end
+
   Rune::Input.keys = [:escape]
   game_frame
   esc_menu = !Game.instance_variable_get(:@menu).nil?
-  esc_szene = $scene.class
-  esc_issues = Issues.entries.dup
+  esc_diag = "menu: #{esc_menu}, szene: #{$scene.class}, issues: #{Issues.entries.inspect}"
   Rune::Input.keys = []
   game_frame
-  check("Esc gehört der XP-Karte: kein eingebautes Menü darüber " \
-        "(menu: #{esc_menu}, szene: #{esc_szene}, issues: #{esc_issues.inspect})") do
-    !esc_menu
+  check('Esc gehört der XP-Karte: kein eingebautes Menü darüber') do
+    diag(esc_diag, !esc_menu)
   end
 
   # Der Esc-Check hat das eingebaute Menü geöffnet (Fallback nach Skriptfehler)
@@ -1190,18 +1197,13 @@ else
   Game.map['encounters']['troops'] = ['waldweg']
   counter(1)
   step
-  kampf_szene = $scene.class
-  kampf_aktiv = Battle.active?
-  kampf_issues = Issues.entries.dup
-  kampf_diag = { zaehler: $game_player.encounter_count, liste: $game_map.encounter_list,
-                 mode: Game.instance_variable_get(:@mode),
-                 laeuft: Game.interpreter.running?,
-                 gesperrt: ($game_system.encounter_disabled if $game_system),
-                 letzter_pos: !Game.instance_variable_get(:@last_pos).nil? }
-  check("Begegnung startet den Kampf und wechselt auf die XP-Kampfszene " \
-        "(kampf: #{kampf_aktiv}, szene: #{kampf_szene}, #{kampf_diag.inspect}, " \
-        "issues: #{kampf_issues.inspect})") do
-    kampf_aktiv && kampf_szene <= XP::Scene_Battle
+  kampf_ok = Battle.active? && $scene.class <= XP::Scene_Battle
+  kampf_diag = "kampf: #{Battle.active?}, szene: #{$scene.class}, " \
+               "zaehler: #{$game_player.encounter_count}, " \
+               "liste: #{$game_map.encounter_list.inspect}, " \
+               "issues: #{Issues.entries.inspect}"
+  check('Begegnung startet den Kampf und wechselt auf die XP-Kampfszene') do
+    diag(kampf_diag, kampf_ok)
   end
   check('Karten-Interpreter ist der der Engine (kein zweiter)') do
     $game_system.map_interpreter.equal?(Game.interpreter)

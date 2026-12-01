@@ -1848,18 +1848,48 @@ Tileset, sonst bekäme die nächste Karte (Kampf → Karte) ein entsorgtes.
 eigenen Code erben die Brücke. `Game_Map`-Leser werden nicht überschrieben,
 `BlankMap` ruft `super`.
 
+**Figuren und Helden: die XP-Lese-API.** Zwei weitere Brücken waren nötig,
+damit der XP-Spielablauf nicht in `NoMethodError` läuft — beide fand der
+CRuby-Lauf in `encounter_test`, nicht die kopflose Prüfung:
+
+* `XPBoot::FigureSprite` (in `Event`/`Npc` *include*d): `XP::Spriteset_Map`
+  baut für jedes Ereignis aus `$game_map.events` einen `Sprite_Character`.
+  Das sind Rune3D-Figuren, keine XP `Game_Event` — ihnen fehlten
+  `tile_id/character_name/screen_x/...`. Bewusste Abweichung (A10/A2): der
+  2D-Sprite bleibt unsichtbar (`transparent`, kein Charset, keine Kachel),
+  die Engine zeichnet die Figur in 3D.
+* `XPBoot::XPActor` (in `Party::Actor` *include*d): die XP-Menü-/Status-
+  Fenster lesen `$game_party.actors` mit der XP-API (`maxhp/sp/str/pdef/
+  exp_s/next_exp_s/character_name/...`). Eine Quelle: alle Namen lesen
+  dieselben Party-Felder, es entsteht keine zweite HP/EXP-Wahrheit. Die
+  abgeleiteten Kampfwerte rechnet `Operands.kampfwert` über `Combat` — die
+  Rechnung des Kampfes, keine eigene Formel. Zustände laufen über
+  `Party.state_def`, Ausrüstung über die drei Rune3D-Plätze (String-IDs,
+  die der RPG-Adapter direkt liest; leer ist `nil`/`0`/`""`, nicht eine
+  String-ID wie `'schwert'`, deren `to_i` 0 ist).
+
+Beide Brücken nutzen `include`, nicht `prepend`: vorhandene Felder/Methoden
+der Engine-Klassen und Projekt-Erweiterungen behalten den Vortritt. Der
+Helden-Vertrag ist ein permanenter Test — `tools/xp_boot_test.rb` sammelt
+alle `actor.`/`@actor.`-Namen der 90 Defaults und prüft `respond_to?`, damit
+ein neuer XP-Aufruf sofort auffällt statt erst im Spiel.
+
 **Tests.** `tools/xp_battle_test.rb` (34 Checks: Brücke, Ergebnis-Codes,
 Karten-Anhalten, Klassenwahl, Fallbacks, Custom-Code, Interpreter-Takt),
-`tools/xp_boot_test.rb` (Blank-Werte, Setup, Interpreter-Identität),
-`tools/rgss_graphics_test.rb` (Cache nach `dispose`). `tools/encounter_test.rb`
-prüft die Engine-Begegnungslogik gegen den Engine-Fallback und am Dateiende
-dieselbe Welt mit XP-Quelle — volle XP-Szenen sprengen auf ruby.wasm das
-Stacklimit, darum wird dieser Teil dort übersprungen und auf CRuby (CI)
-gefahren.
+`tools/xp_boot_test.rb` (Blank-Werte, Setup, Interpreter-Identität,
+Helden-API/Vertrag, Figuren-API), `tools/rgss_graphics_test.rb` (Cache nach
+`dispose`). `tools/encounter_test.rb` prüft die Engine-Begegnungslogik gegen
+den Engine-Fallback und am Dateiende dieselbe Welt mit XP-Quelle: Default-
+Karte ist `XP::Scene_Map`, kein Skriptfehler, Esc öffnet kein eingebautes
+Menü darüber, Begegnung startet den Kampf und wechselt auf
+`XP::Scene_Battle`, ein Karten-Interpreter. Volle XP-Szenen sprengen auf
+ruby.wasm das Stacklimit, darum wird dieser Teil dort übersprungen und auf
+CRuby gefahren — **CI (Ruby 3.4.13) fährt ihn grün**.
 
 **Offen:** Die Sichtprüfung am Windows-Build (2D-Sprites/Fenster über der
 3D-Welt, Kampfübergang, Rückkehr auf die Karte) steht aus — kopflos ist die
-Renderung nicht verifizierbar.
+Renderung nicht verifizierbar. Die XP-Untermenüs (Equip/Status) haben die
+Helden-API, ihre Vollständigkeit ist aber erst am Fenster geprüft.
 
 **$game_temp:** `message_text/message_proc/common_event_id/player_passable/
 transition_processing/...` - flüchtig pro `RGSS.reset!`, das jetzt

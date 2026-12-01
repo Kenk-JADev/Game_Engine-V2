@@ -773,12 +773,24 @@ Bereiche: `Engine`, `Editor`, `Ruby`, `Tests`, `Werkzeuge`, `Doku`.
 - Custom-Code: `XPBattleBridge.install!` nach den Defaults, vor
   `Scripts.run_startup` — Projekt-Overrides/Unterklassen gewinnen; `BlankMap`
   ruft `super` und überschreibt keine Leser.
+- XP-Lese-API für Figuren (`FigureSprite` in Event/Npc) und Helden
+  (`XPActor` in Party::Actor), beide per `include` — Engine-Felder und
+  Projekt-Erweiterungen gewinnen. Figuren: 2D-Sprite unsichtbar, die Engine
+  zeichnet 3D (A10). Helden: eine Quelle (Party-Felder), Kampfwerte über
+  `Operands.kampfwert`/`Combat`, Zustände über `Party.state_def`, Ausrüstung
+  über die drei Rune3D-Plätze. Ohne diese Namen liefen Spriteset_Map und
+  Scene_Menu in NoMethodError — gefunden vom CRuby-Lauf, nicht kopflos.
+- Helden-Vertrag als permanenter Test: `xp_boot_test` sammelt alle
+  `actor.`/`@actor.`-Namen der 90 Defaults und prüft `respond_to?`.
 - Tests: `tools/xp_battle_test.rb` neu (34 Checks), `xp_boot_test`
-  (Blank-Werte/Setup/Interpreter-Identität), `rgss_graphics_test` (Cache),
-  `encounter_test` (Engine-Fallback + XP-Quelle; letztere auf ruby.wasm
-  übersprungen, CRuby/CI fährt sie). WASI --all 74 OK/7 bekannte Grenzen.
+  (Blank-Werte/Setup/Interpreter-Identität/Helden-API+Vertrag/Figuren-API),
+  `rgss_graphics_test` (Cache), `encounter_test` (Engine-Fallback + XP-Quelle;
+  letztere auf ruby.wasm übersprungen, **CRuby/CI fährt sie grün**: Default-
+  Karte XP, kein Skriptfehler, Esc ohne Doppelmenü, Begegnung → Kampfszene,
+  ein Interpreter). WASI --all 74 OK/7 bekannte Grenzen.
 - Offen: Windows-Sichtprüfung der Renderung (2D-Sprites/Fenster über der
-  3D-Welt, Kampfübergang, Rückkehr auf die Karte).
+  3D-Welt, Kampfübergang, Rückkehr auf die Karte); XP-Untermenüs
+  (Equip/Status) erst am Fenster geprüft.
 - Betroffene Stellen: `game/main.rb` (`neue_karten_szene`, `xp_szene_quelle?`,
   `kampf_szene_uebernehmen!`, `xp_szene_fallback!`, `menu_szene?`, Esc-Block,
   Titel-Draw), `game/engine/xp_scenes.rb` (`XPBattleBridge`),
