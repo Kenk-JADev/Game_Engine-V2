@@ -590,17 +590,26 @@ die gewählte Form steht in `editor_settings.json`. Tests: `tools/json_test.cpp`
 ## B3. Kartenbaum — Priorität: Mittel
 
 - **Heute:** Neu/Umbenennen/Löschen, Doppelklick = Eigenschaften, Rechtsklick
-  wählt; Ein-/Ausrücken per Tab/Kontextmenü; ✅ **Drag&Drop-Umhängen**.
+  wählt; Ein-/Ausrücken per Tab/Kontextmenü; ✅ **Drag&Drop-Umhängen**;
+  ✅ **Als Startkarte festlegen**.
 - **Ausbau (XP-Verhalten):**
   - Rechtsklick: **Neue Karte als Unterkarte**, **Kopieren/Einfügen**, Löschen,
-    Eigenschaften, Startkarte festlegen.
+    Eigenschaften, ✅ Startkarte festlegen.
   - ✅ **Karten per Drag&Drop umhängen** (Elternkarte wechseln): Ziehen eines
     Knotens hängt den ganzen Teilbaum als Kind der Zielkarte ein (direkt hinter
     ihr, Tiefe = Ziel+1); Esc/Fangverlust bricht ab. Kern portabel in
-    `map_tree_move` (`map_tree.h`), kopflos geprüft
-    (`tools/editor_workflow_test.cpp`); die modale Zieh-Schleife
-    (`maptree_drag_drop`, `TVN_BEGINDRAG`) wird über den Windows-CI-Job
-    compile-geprüft.
+    `map_tree_move`/`map_tree_reorder`/`map_tree_block_size` (`map_tree.h`),
+    kopflos geprüft (`tools/editor_workflow_test.cpp`). **Dateiliste, Namen und
+    Tiefen wandern gemeinsam** (gleiches Block-Remove/Insert), die aktuelle Karte
+    wird über den Dateinamen neu aufgelöst; die Reihenfolge wird als `map_order`
+    in `system.json` gespeichert und beim Scan wieder angewandt
+    (`map_tree_order_permutation`), damit Umhängen einen Neustart übersteht. Die
+    modale Zieh-Schleife (`maptree_drag_drop`, `TVN_BEGINDRAG`) wird über den
+    Windows-CI-Job compile-geprüft.
+  - ✅ **Als Startkarte festlegen** (Rechtsklick): übernimmt die Startposition
+    der Karte (`map["start"]`, sonst Kartenmitte) und schreibt `system.json`
+    über dieselbe Transaktion wie der Spielerstart; Startkarte fett, Häkchen im
+    Menü, 3D-Marker aufgefrischt.
   - Karten-Gruppen/Ordner, Startkarte fett (✅), Icon je Karte.
   - Mehrfachauswahl für Löschen/Verschieben.
 

@@ -3747,16 +3747,29 @@ ihn nach dem Laden; die aktuelle Karte ist markiert
   `maptree_drag_drop`, modale Zieh-Schleife mit Drop-Target-Highlight) und über
   einer anderen Karte loslassen hängt den ganzen Teilbaum als ihr Kind ein
   (direkt hinter ihr, Tiefe = Ziel+1); Esc/Fangverlust bricht ab. Der Kern
-  `map_tree_move` (`editor/map_tree.h`) entfernt den Block, fügt ihn an der
-  Zielposition mit neuer Tiefe ein und normalisiert — portabel geprüft.
-  `maptree_move` speichert mit demselben Rückroll-Weg wie `maptree_indent`.
+  `map_tree_move`/`map_tree_reorder`/`map_tree_block_size` (`editor/map_tree.h`)
+  entfernt den Block, fügt ihn an der Zielposition mit neuer Tiefe ein und
+  normalisiert — portabel geprüft. **Wichtig:** `maptree_move` ordnet Dateiliste,
+  Namen und Tiefen mit DEMSELBEN Block um (sonst laufen Namen und Tiefen
+  auseinander), löst die aktuelle Karte über den Dateinamen neu auf und
+  speichert mit demselben Rückroll-Weg wie `maptree_indent`. Die Reihenfolge
+  steht in `system.json` → `map_order` und wird beim Scan über
+  `map_tree_order_permutation` wieder angewandt (neue Karten ans Ende).
+- **Seit B3: Als Startkarte festlegen.** Rechtsklick → `maptree_set_start`
+  übernimmt die Startposition der Karte (`map["start"]`, sonst Kartenmitte 0,0)
+  und schreibt `system.json` über `project_start_prepare` (dieselbe Transaktion
+  wie der Spielerstart per Klick). Startkarte wird fett markiert, das Menü zeigt
+  ein Häkchen, `refresh_project_start_marker` frischt den 3D-Marker auf.
 
-**Hierarchie (Z8):** Die Tiefe steht **nicht** in den Kartendaten, sondern im
+**Hierarchie (Z8/B3):** Die Tiefe steht **nicht** in den Kartendaten, sondern im
 Projekt: `system.json` → `"map_tree": { "<karten-id>": tiefe }`. Die Engine
 ignoriert den Schlüssel; `Project.touch` und die Editor-Transaktionen lassen
-ihn unangetastet. Die **Reihenfolge** der Dateiliste bleibt unverändert
-(Indizes bleiben stabil, `cur_map` wird weiterhin über den Dateinamen
-aufgelöst), nur die Einrücktiefe kommt dazu. Beim Laden normalisiert
+ihn unangetastet. Seit B3 steht auch die **Reihenfolge** im Projekt:
+`"map_order": [ "<karten-id>", ... ]`. `scan_maps` wendet sie über
+`map_tree_order_permutation` auf Dateiliste und Namen an (nur vorhandene IDs,
+jede einmal, neue Karten ans Ende); ohne `map_order` bleibt die
+Dateilisten-Reihenfolge. `cur_map` wird über den Dateinamen aufgelöst und folgt
+beim Umhängen mit. Beim Laden normalisiert
 `map_tree_normalize()` (in `editor/map_tree.h`, portabel geprüft von
 `tools/editor_workflow_test.cpp`): erste Karte auf Stufe 0, jede weitere
 höchstens eine Stufe tiefer als ihre Vorgängerin, Maximum 8 - so gibt es

@@ -181,6 +181,59 @@ int main() {
         check("Wurzel mit Teilbaum hinter eine andere Karte ziehen",
               map_tree_move(wurzel, 0, 1, 0) &&
               wurzel == std::vector<int>{0, 0, 1});
+
+        // B3: Blockgröße und generisches Umordnen (Dateiliste/Namen/Tiefen
+        // müssen mit DEMSELBEN Block wandern, sonst laufen Namen und Tiefen
+        // auseinander — der Kern des Drag&Drop-Bugfixes).
+        std::vector<int> blockTiefen{0, 1, 2, 0, 0};
+        check("Blockgröße umfasst den ganzen Teilbaum",
+              map_tree_block_size(blockTiefen, 1) == 2 &&
+              map_tree_block_size(blockTiefen, 0) == 3 &&
+              map_tree_block_size(blockTiefen, 3) == 1 &&
+              map_tree_block_size(blockTiefen, -1) == 0 &&
+              map_tree_block_size(blockTiefen, 5) == 0);
+
+        std::vector<std::string> namen{"A", "B", "C", "D", "E"};
+        check("generisches Umordnen schneidet den Block aus und fügt ihn ein",
+              map_tree_reorder(namen, 1, 2, 3) &&
+              namen == std::vector<std::string>{"A", "D", "E", "B", "C"});
+        std::vector<std::string> noopNamen{"A", "B", "C"};
+        check("gleiche Position lässt die Reihenfolge unverändert",
+              map_tree_reorder(noopNamen, 1, 1, 1) &&
+              noopNamen == std::vector<std::string>{"A", "B", "C"});
+        std::vector<std::string> badNamen{"A", "B"};
+        check("ungültige Blöcke/Ziele werden abgelehnt",
+              !map_tree_reorder(badNamen, 0, 0, 0) &&
+              !map_tree_reorder(badNamen, 1, 2, 0) &&
+              !map_tree_reorder(badNamen, 0, 1, 2) &&
+              !map_tree_reorder(badNamen, -1, 1, 0));
+
+        // Deckungsgleichheit: Tiefen per map_tree_move, Namen per
+        // map_tree_reorder mit demselben von/block/nach -> jede Karte behält
+        // ihre Tiefe. A0,B1,C2,D0,E0 ; C(2) wird Kind von E(4).
+        std::vector<int> alignTiefen{0, 1, 2, 0, 0};
+        std::vector<std::string> alignNamen{"A", "B", "C", "D", "E"};
+        const int alignBlock = map_tree_block_size(alignTiefen, 2);
+        check("Tiefen und Namen wandern mit demselben Block deckungsgleich",
+              map_tree_move(alignTiefen, 2, 4, 1) &&
+              map_tree_reorder(alignNamen, 2, alignBlock, 4) &&
+              alignNamen == std::vector<std::string>{"A", "B", "D", "E", "C"} &&
+              alignTiefen == std::vector<int>{0, 1, 0, 0, 1});
+
+        // B3: gespeicherte Reihenfolge (map_order) -> Permutation in die
+        // Dateiliste. Nur vorhandene IDs, jede höchstens einmal, Rest ans Ende.
+        const std::vector<std::string> diskIds{"welt01", "welt02", "welt03"};
+        check("gespeicherte Reihenfolge ordnet die Dateiliste um",
+              map_tree_order_permutation(diskIds, {"welt03", "welt01", "welt02"}) ==
+              std::vector<int>{2, 0, 1});
+        check("unbekannte IDs werden ignoriert, fehlende ans Ende gehängt",
+              map_tree_order_permutation(diskIds, {"welt02", "ghost"}) ==
+              std::vector<int>{1, 0, 2});
+        check("doppelte IDs in der Reihenfolge zählen nur einmal",
+              map_tree_order_permutation(diskIds, {"welt03", "welt03", "welt01"}) ==
+              std::vector<int>{2, 0, 1});
+        check("leere Reihenfolge lässt die Dateilisten-Reihenfolge unverändert",
+              map_tree_order_permutation(diskIds, {}) == std::vector<int>{0, 1, 2});
     }
 
     // Z8: gemeinsame Regeln für Editor-Issue-Scan und MapCheck.

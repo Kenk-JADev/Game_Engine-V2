@@ -538,14 +538,27 @@ Bereiche: `Engine`, `Editor`, `Ruby`, `Tests`, `Werkzeuge`, `Doku`.
 ### [Editor] Karten konnten nicht per Drag&Drop umgehängt werden — erledigt (B3, Teil)
 - Symptom: Der Kartenbaum konnte nur ein-/ausrücken (Tab); ein Knoten ließ sich
   nicht unter eine beliebige andere Karte ziehen (XP-Umhängen).
-- Fix: portabler Kern `map_tree_move` (`map_tree.h`) verschiebt den Teilbaum
-  (Knoten + Block tieferer Stufen) an eine neue Position/Tiefe und normalisiert;
-  kopflos geprüft (`tools/editor_workflow_test.cpp`, 6 neue Checks). Win32:
-  `maptree_drag_drop` (modale Zieh-Schleife ab `TVN_BEGINDRAG`, Drop-Target-
-  Highlight, Esc/Fangverlust bricht ab) hängt als Kind der Zielkarte ein;
-  `maptree_move` speichert mit demselben Rückroll-Weg wie `maptree_indent`.
+- Fix: portabler Kern `map_tree_move`/`map_tree_reorder`/`map_tree_block_size`
+  (`map_tree.h`) verschiebt den Teilbaum (Knoten + Block tieferer Stufen) an eine
+  neue Position/Tiefe und normalisiert; kopflos geprüft
+  (`tools/editor_workflow_test.cpp`). Win32: `maptree_drag_drop` (modale
+  Zieh-Schleife ab `TVN_BEGINDRAG`, Drop-Target-Highlight, Esc/Fangverlust bricht
+  ab) hängt als Kind der Zielkarte ein.
+- **Folgefix (Deckungsgleichheit + Persistenz):** Der erste Wurf ordnete nur die
+  Tiefen um, nicht Dateiliste/Namen — Namen liefen von den Tiefen weg und wurden
+  falschen IDs gespeichert; zudem hielt `map_tree` nur Tiefen, die Ordnung ging
+  beim Neustart verloren. Jetzt ordnet `maptree_move` Dateiliste, Namen und
+  Tiefen mit DEMSELBEN Block (`map_tree_reorder`), löst `cur_map` über den
+  Dateinamen neu auf und speichert die Reihenfolge als `map_order` in
+  `system.json`; `scan_maps` wendet sie über `map_tree_order_permutation` wieder
+  an. Kopflos geprüft (Blockgröße, generisches Umordnen, Deckungsgleichheit,
+  Permutation; Stub-Tests für Drop-Zielrechnung und Lockstep+cur_map-Remap).
+- **Startkarte festlegen:** Rechtsklick → `maptree_set_start` übernimmt die
+  Startposition der Karte (`map["start"]`, sonst Kartenmitte) und schreibt
+  `system.json` über `project_start_prepare`; Startkarte fett, Menü-Häkchen,
+  3D-Marker aufgefrischt.
 - Offen (Folgeschritte): Kopieren/Einfügen, Neue Karte als Unterkarte,
-  Startkarte festlegen, Mehrfachauswahl.
+  Mehrfachauswahl.
 - Betroffene Stellen: `src/editor/map_tree.h`, `src/editor/editor_main.cpp`,
   `tools/editor_workflow_test.cpp`.
 

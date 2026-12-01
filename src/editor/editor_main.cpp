@@ -219,6 +219,7 @@ enum {
     // Z8: Kartenbaum-Hierarchie wie XP (Einrücken/Ausrücken)
     IDM_TREE_INDENT   = 3114,
     IDM_TREE_OUTDENT  = 3115,
+    IDM_TREE_SETSTART = 3116,   // B3: Karte als Projekt-Startkarte festlegen
 };
 
 // ------------------------------------------------------------ Prefabs
@@ -805,6 +806,7 @@ void maptree_select_index(int index);
 bool maptree_indent(int delta);
 bool maptree_move(int von, int nach, int neue_tiefe);   // B3: Drag&Drop-Umhängen
 void maptree_drag_drop(int von);                        // B3: modale Zieh-Schleife
+void maptree_set_start(int index);                      // B3: Karte als Startkarte
 bool map_tree_save();
 int maptree_selected();
 void maptree_update_buttons();
@@ -3388,11 +3390,11 @@ static std::string map_file_id(const std::string& file) {
     return file.size() > 5 ? file.substr(0, file.size() - 5) : file;
 }
 
-// Z8: Karten-Hierarchie speichern - "map_tree": { "<karten-id>": tiefe } in
-// system.json. Die Reihenfolge der Dateiliste bleibt unverändert (Indizes
-// bleiben stabil), nur die Einrücktiefe gehört zum Projekt. Geschrieben wird
-// über dieselbe Dateitransaktion wie der Spielerstart: beobachten, prüfen,
-// schreiben, Konflikt melden - fremde Felder bleiben erhalten.
+// Z8/B3: Karten-Hierarchie speichern - "map_tree": { "<karten-id>": tiefe } und
+// "map_order": [ "<karten-id>", ... ] in system.json. Die Tiefen UND die
+// Reihenfolge gehören zum Projekt (Drag&Drop-Umhängen bleibt so erhalten).
+// Geschrieben wird über dieselbe Dateitransaktion wie der Spielerstart:
+// beobachten, prüfen, schreiben, Konflikt melden - fremde Felder bleiben erhalten.
 bool map_tree_save() {
     if (g.project_name.empty()) return false;
     DocumentStore store;
@@ -3413,11 +3415,17 @@ bool map_tree_save() {
         return false;
     }
     JsonValue tree = JsonValue::make_obj();
+    JsonValue order = JsonValue::make_arr();
     for (size_t i = 0; i < g.map_files.size(); ++i) {
         const int tiefe = i < g.map_depth.size() ? g.map_depth[i] : 0;
-        tree.set(map_file_id(g.map_files[i]), JsonValue::make_num(tiefe, true));
+        const std::string id = map_file_id(g.map_files[i]);
+        tree.set(id, JsonValue::make_num(tiefe, true));
+        order.arr.push_back(JsonValue::make_str(id));
     }
     system.set("map_tree", std::move(tree));
+    // B3: Reihenfolge mitspeichern, damit Drag&Drop-Umhängen einen Neustart
+    // übersteht (map_tree hält nur Tiefen; die Ordnung steht in map_order).
+    system.set("map_order", std::move(order));
     result = store.save(snapshot, json_write(system), recovery);
     if (result != assets::Result::Ok) {
         document_result_notice(g.main, L"Kartenbaum nicht gespeichert", result, recovery, g.project_dir);
@@ -3455,6 +3463,26 @@ void scan_maps() {
     JsonValue system;
     if (read_file(g.project_dir + "\\system.json", system_text)) {
         try { system = json_parse(system_text); } catch (...) { system = JsonValue{}; }
+    }
+    // B3: gespeicherte Reihenfolge (map_order) anwenden, damit Drag&Drop-Umhängen
+    // einen Neustart übersteht. Dateiliste und Namen wandern gemeinsam; neue
+    // Karten (nicht in map_order) bleiben in Dateilisten-Reihenfolge am Ende.
+    const JsonValue* order = system.find("map_order");
+    if (order && order->is_arr() && !order->arr.empty()) {
+        std::vector<std::string> ids, want;
+        ids.reserve(g.map_files.size());
+        for (const std::string& f : g.map_files) ids.push_back(map_file_id(f));
+        for (const JsonValue& e : order->arr) if (e.is_str()) want.push_back(e.str);
+        const std::vector<int> perm = map_tree_order_permutation(ids, want);
+        std::vector<std::string> neue_files, neue_names;
+        neue_files.reserve(g.map_files.size());
+        neue_names.reserve(g.map_names.size());
+        for (int idx : perm) {
+            neue_files.push_back(g.map_files[static_cast<size_t>(idx)]);
+            neue_names.push_back(g.map_names[static_cast<size_t>(idx)]);
+        }
+        g.map_files = std::move(neue_files);
+        g.map_names = std::move(neue_names);
     }
     const JsonValue* tree = system.find("map_tree");
     if (tree && tree->is_obj()) {
@@ -3661,12 +3689,36 @@ bool maptree_indent(int delta) {
 // ohne den Block, `neue_tiefe` die Ziel-Tiefe der Wurzel. Gleicher Speicher-/
 // Rückroll-Weg wie maptree_indent; die Auswahl folgt der verschobenen Wurzel.
 bool maptree_move(int von, int nach, int neue_tiefe) {
-    if (von < 0 || von >= static_cast<int>(g.map_depth.size())) return false;
-    const std::vector<int> vorher = g.map_depth;
-    if (!map_tree_move(g.map_depth, von, nach, neue_tiefe)) return false;
-    if (!map_tree_save()) {
-        g.map_depth = vorher;
+    const int n = static_cast<int>(g.map_depth.size());
+    if (von < 0 || von >= n) return false;
+    // Dateiliste, Namen und Tiefen müssen dieselbe Länge haben, sonst würden
+    // sie beim gemeinsamen Umordnen auseinanderlaufen.
+    if (g.map_files.size() != g.map_depth.size() || g.map_names.size() != g.map_depth.size())
         return false;
+    const int block = map_tree_block_size(g.map_depth, von);
+    if (block == 0 || nach < 0 || nach > n - block) return false;
+    const std::vector<int> vorher_tiefen = g.map_depth;
+    const std::vector<std::string> vorher_files = g.map_files;
+    const std::vector<std::string> vorher_names = g.map_names;
+    const std::string cur_file =
+        (g.cur_map >= 0 && static_cast<size_t>(g.cur_map) < g.map_files.size())
+            ? g.map_files[static_cast<size_t>(g.cur_map)] : std::string();
+    // Tiefen zuerst (liefert false bei echtem Noop); dann Dateien/Namen mit
+    // DEMSELBEN Block, damit jede Karte ihre Tiefe behält.
+    if (!map_tree_move(g.map_depth, von, nach, neue_tiefe)) return false;
+    map_tree_reorder(g.map_files, von, block, nach);
+    map_tree_reorder(g.map_names, von, block, nach);
+    if (!map_tree_save()) {
+        g.map_depth = vorher_tiefen;
+        g.map_files = vorher_files;
+        g.map_names = vorher_names;
+        return false;
+    }
+    // Die aktuelle Karte folgt ihrem Dateinamen (Index kann sich verschoben haben).
+    g.cur_map = -1;
+    if (!cur_file.empty()) {
+        const auto it = std::find(g.map_files.begin(), g.map_files.end(), cur_file);
+        if (it != g.map_files.end()) g.cur_map = static_cast<int>(it - g.map_files.begin());
     }
     maptree_fill();
     // Die Wurzel steht jetzt an `nach` (Einfügeindex in der Restliste).
@@ -3741,6 +3793,79 @@ void maptree_drag_drop(int von) {
     const int block = ende - von;
     const int t_rest = (drop >= ende) ? drop - block : drop;
     maptree_move(von, t_rest + 1, g.map_depth[static_cast<size_t>(drop)] + 1);
+}
+
+// B3: Die markierte Karte zur Projekt-Startkarte machen. Übernimmt die
+// Startposition der Karte (map["start"], sonst Kartenmitte 0,0) und schreibt
+// system.json über dieselbe Transaktion wie der Spielerstart per Klick. Der
+// Baum markiert die Startkarte danach fett; der 3D-Marker wird aufgefrischt
+// (er erscheint nur, wenn die Startkarte die gerade geladene Karte ist).
+void maptree_set_start(int index) {
+    if (g.props_dlg || index < 0 || static_cast<size_t>(index) >= g.map_files.size()) return;
+    const std::string filename = g.map_files[static_cast<size_t>(index)];
+    std::string map_id;
+    if (!playtest_map_id(filename, map_id)) {
+        data_prompt(g.main, L"Die Karte hat keine gültige Karten-ID.", L"Startkarte", MB_OK | MB_ICONERROR);
+        return;
+    }
+    int matches = 0;
+    for (const auto& file : g.map_files) {
+        std::string id;
+        if (playtest_map_id(file, id) && id == map_id) ++matches;
+    }
+    if (matches != 1) {
+        data_prompt(g.main, L"Diese Karten-ID ist mehrdeutig. Bitte die doppelten Kartendateien prüfen.",
+                    L"Startkarte", MB_OK | MB_ICONERROR);
+        return;
+    }
+    // Startposition der Karte lesen (map["start"]); fehlt sie, Kartenmitte (0,0).
+    double x = 0.0, z = 0.0;
+    DocumentStore mstore;
+    DocumentSnapshot msnap;
+    if (mstore.open(g.root, g.project_name, true, filename) == assets::Result::Ok &&
+        mstore.observe(msnap) == assets::Result::Ok && msnap.present) {
+        JsonValue map;
+        if (project_start_parse(msnap.bytes, map)) {
+            const JsonValue* st = map.find("start");
+            if (st && st->is_obj()) {
+                const JsonValue* sx = st->find("x");
+                const JsonValue* sz = st->find("z");
+                if (sx && sx->is_num() && std::isfinite(sx->number())) x = sx->number();
+                if (sz && sz->is_num() && std::isfinite(sz->number())) z = sz->number();
+            }
+        }
+    }
+    DocumentStore store;
+    DocumentSnapshot snapshot;
+    DocumentRecovery recovery;
+    assets::Result result = store.open(g.root, g.project_name, false, "system.json");
+    if (result == assets::Result::Ok) result = store.observe(snapshot);
+    if (result == assets::Result::Ok && !snapshot.present) result = assets::Result::Missing;
+    if (result != assets::Result::Ok) {
+        document_result_notice(g.main, L"Startkarte nicht gespeichert", result, recovery, g.project_dir);
+        return;
+    }
+    JsonValue system;
+    if (!project_start_parse(snapshot.bytes, system)) {
+        data_prompt(g.main, L"system.json ist nicht als gültiges Projektobjekt lesbar. Die Datei bleibt unverändert.",
+                    L"Startkarte", MB_OK | MB_ICONERROR);
+        return;
+    }
+    const ProjectStartEdit edit = project_start_prepare(system, map_id, x, z);
+    if (!edit.ok) {
+        data_prompt(g.main, utf8_to_wide(edit.error).c_str(), L"Startkarte", MB_OK | MB_ICONERROR);
+        return;
+    }
+    if (edit.changed) result = store.save(snapshot, json_write(edit.value), recovery);
+    if (result != assets::Result::Ok) {
+        document_result_notice(g.main, L"Startkarte nicht gespeichert", result, recovery, g.project_dir);
+        return;
+    }
+    refresh_project_start_marker();
+    maptree_fill();
+    maptree_select_index(index);
+    status_mode(L"Startkarte festgelegt: " + utf8_to_wide(g.map_names[static_cast<size_t>(index)]));
+    core::log_info("Startkarte festgelegt: " + map_id);
 }
 
 // Karten-Index des markierten Baum-Eintrags (-1 = Wurzel/nichts markiert).
@@ -7789,6 +7914,12 @@ LRESULT CALLBACK main_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
             AppendMenuW(popup, MF_STRING | (kann_ausruecken ? MF_ENABLED : MF_GRAYED),
                         IDM_TREE_OUTDENT, L"Ausrücken\tShift+Tab");
             AppendMenuW(popup, MF_SEPARATOR, 0, nullptr);
+            // B3: Startkarte festlegen (Häkchen markiert die aktuelle Startkarte).
+            const bool ist_start = idx >= 0 && idx == map_tree_start_index();
+            AppendMenuW(popup, MF_STRING | (idx >= 0 ? MF_ENABLED : MF_GRAYED) |
+                                   (ist_start ? MF_CHECKED : MF_UNCHECKED),
+                        IDM_TREE_SETSTART, L"Als Startkarte festlegen");
+            AppendMenuW(popup, MF_SEPARATOR, 0, nullptr);
             AppendMenuW(popup, MF_STRING, IDM_TREE_NEW, L"Neue Karte...");
             AppendMenuW(popup, MF_STRING | (idx >= 0 ? MF_ENABLED : MF_GRAYED),
                         IDM_TREE_DELETE, L"Löschen");
@@ -7808,6 +7939,7 @@ LRESULT CALLBACK main_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
                     break;
                 case IDM_TREE_INDENT:   maptree_indent(1); break;
                 case IDM_TREE_OUTDENT:  maptree_indent(-1); break;
+                case IDM_TREE_SETSTART: if (idx >= 0) maptree_set_start(idx); break;
                 case IDM_TREE_NEW:    open_map_new(); break;
                 case IDM_TREE_DELETE: if (idx >= 0) delete_current_map(); break;
                 default: break;
