@@ -353,6 +353,11 @@ check('Gehschritt übersetzt') { route && route.schritte.include?('move_up') }
 einzeln('screen_flash', { 'color' => { 'red' => 255, 'green' => 74, 'blue' => 74 }, 'duration' => 0.5 }, ticks: false)
 check('Blitz aktiv') { !ScreenFx.flash_aktuell.nil? }
 check('Blitzfarbe rot erkannt') { ScreenFx.flash_aktuell[:farbe] == 'rot' }
+# A9-Nachzug: ein RGB-Wert ausserhalb der fünf Namen bleibt jetzt EXAKT
+# (ScreenFx.flash kann seit A4 echte RGB), statt auf einen Namen gerafft.
+einzeln('screen_flash', { 'color' => { 'red' => 1, 'green' => 2, 'blue' => 3 }, 'duration' => 0.1 }, ticks: false)
+check('A9: RGB-Blitz bleibt exakt (kein Namen-Raten mehr)') { ScreenFx.flash_aktuell[:hex] == 0x010203 }
+check('A9: exakter RGB-Blitz meldet keine Grenze') { !Rpg::EventCommands::EnginePorts.fehlt?('screen_flash') }
 
 einzeln('screen_shake', { 'strength' => 6, 'speed' => 4, 'duration' => 0.5 }, ticks: false)
 check('Wackeln aktiv') { !ScreenFx.shake_aktuell.nil? }
@@ -613,9 +618,11 @@ check('Kampf abgebrochen (XP 340)') { !Battle.active? }
 
 puts '== Ehrliche Grenzen: was die Engine nicht kann, wird weiter gemeldet =='
 Rpg::EventCommands::EnginePorts.reset_warnungen!
-# Ein RGB-Blitz, den ScreenFx nur näherungsweise abbildet, bleibt eine gemeldete Grenze.
-einzeln('screen_flash', { 'color' => { 'red' => 1, 'green' => 2, 'blue' => 3 }, 'duration' => 0.1 }, ticks: false)
-check('screen_flash_RGB wird als Grenze gemeldet') { Rpg::EventCommands::EnginePorts.fehlt?('screen_flash') }
+# Ein Ziel-Event, das es nicht gibt, kann die Engine nicht positionieren ->
+# gemeldete Grenze (der RGB-Blitz ist seit A9 exakt und keine Grenze mehr).
+einzeln('set_event_location', { 'target' => 'event', 'event_id' => 999_999,
+                                'x' => 1, 'y' => 2 }, ticks: false)
+check('unbekanntes Ziel-Event wird als Grenze gemeldet') { Rpg::EventCommands::EnginePorts.fehlt?('set_event_location') }
 check('Warnungen stehen im Engine-Log') do
   Rune::Log.meldungen.any? { |stufe, text| stufe == :warn && text.include?('Rpg-Event:') }
 end

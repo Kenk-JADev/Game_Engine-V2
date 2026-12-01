@@ -595,7 +595,7 @@ module Rpg
         end
 
         def flash(color: {}, duration: 0.0, strength: nil, **_rest)
-          effekte.flash(blitz_name(color), strength: (strength || effekte::MAX_STAERKE).to_i,
+          effekte.flash(blitz_farbe(color), strength: (strength || effekte::MAX_STAERKE).to_i,
                                             frames: frames(duration))
         end
 
@@ -603,23 +603,17 @@ module Rpg
           effekte.shake(power: strength.to_i, speed: speed.to_i, frames: frames(duration))
         end
 
-        # ScreenFx kennt weiss/rot/gruen/blau/gelb. Ein XP-RGB-Wert wird auf
-        # den naechsten dieser Namen abgebildet und die Näherung gemeldet.
-        def blitz_name(color)
+        # A9-Nachzug: ScreenFx.flash nimmt seit A4 echte RGB-Werte (Array/
+        # Integer/Color/Hex-String) und bildet sie EXAKT ab - ein XP-RGB-Blitz
+        # wird darum nicht mehr auf die fünf Namen weiss/rot/gruen/blau/gelb
+        # gerafft. Wir reichen [r, g, b] durch; ScreenFx setzt selbst den
+        # passenden Namen, wenn der Wert einem entspricht (sonst 'rgb').
+        # Ein leerer Farb-Hash bleibt beim XP-Standard 'weiss'.
+        def blitz_farbe(color)
           werte = ScreenEffectService.kanaele(color)
-          rot = werte[:r].to_i.clamp(0, 255)
-          gruen = werte[:g].to_i.clamp(0, 255)
-          blau = werte[:b].to_i.clamp(0, 255)
-          kandidat = effekte::FARBEN.min_by do |_name, hex|
-            dr = ((hex >> 16) & 255) - rot
-            dg = ((hex >> 8) & 255) - gruen
-            db = (hex & 255) - blau
-            (dr * dr) + (dg * dg) + (db * db)
-          end
-          name = kandidat.first
-          exakt = effekte::FARBEN[name] == ((rot << 16) | (gruen << 8) | blau)
-          EnginePorts.fehlt('screen_flash', "RGB(#{rot},#{gruen},#{blau}) naechstliegend '#{name}'") unless exakt
-          name
+          return effekte::STANDARD_FARBE if werte[:r].nil? && werte[:g].nil? && werte[:b].nil?
+
+          [werte[:r].to_i.clamp(0, 255), werte[:g].to_i.clamp(0, 255), werte[:b].to_i.clamp(0, 255)]
         end
 
         private

@@ -3939,7 +3939,10 @@ Was die Engine nicht ausdrücken kann, wird gemeldet statt vorgetäuscht:
 in `EnginePorts.warnungen` (`fehlt?`, `reset_warnungen!`). Dazu gehören
 Waffen/Rüstungs-Bestand, Ausrüstung/Klasse/Grafik, freies Scrollen, Nebel,
 Animationen, erzwungene Kampfaktionen, Gegner-Verwandlung, benannte Übergänge,
-Sturm, RGB-Blitz (nächstliegender Farbname), Textgeschwindigkeit und Lagermengen.
+Sturm, Textgeschwindigkeit und Lagermengen. Ein RGB-Blitz ist seit dem
+A9-Nachzug KEINE Grenze mehr: `ScreenEffectService.flash` reicht den RGB-Wert
+exakt an `ScreenFx.flash` durch (das seit A4 echte RGB-Werte annimmt), statt
+ihn auf den nächstliegenden der fünf Farbnamen zu raffen.
 
 Kleine Engine-Erweiterungen: `Battler#remove_state/#clear_states`,
 `Interpreter#choose/#choice_index/#number_input`; `advance_choices` pusht keinen
