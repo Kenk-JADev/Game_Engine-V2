@@ -535,6 +535,20 @@ Bereiche: `Engine`, `Editor`, `Ruby`, `Tests`, `Werkzeuge`, `Doku`.
 - Gefunden in: Runde 12 (Y4-Nachgang).
 
 ## Erledigt
+### [Editor] Karten konnten nicht per Drag&Drop umgehängt werden — erledigt (B3, Teil)
+- Symptom: Der Kartenbaum konnte nur ein-/ausrücken (Tab); ein Knoten ließ sich
+  nicht unter eine beliebige andere Karte ziehen (XP-Umhängen).
+- Fix: portabler Kern `map_tree_move` (`map_tree.h`) verschiebt den Teilbaum
+  (Knoten + Block tieferer Stufen) an eine neue Position/Tiefe und normalisiert;
+  kopflos geprüft (`tools/editor_workflow_test.cpp`, 6 neue Checks). Win32:
+  `maptree_drag_drop` (modale Zieh-Schleife ab `TVN_BEGINDRAG`, Drop-Target-
+  Highlight, Esc/Fangverlust bricht ab) hängt als Kind der Zielkarte ein;
+  `maptree_move` speichert mit demselben Rückroll-Weg wie `maptree_indent`.
+- Offen (Folgeschritte): Kopieren/Einfügen, Neue Karte als Unterkarte,
+  Startkarte festlegen, Mehrfachauswahl.
+- Betroffene Stellen: `src/editor/map_tree.h`, `src/editor/editor_main.cpp`,
+  `tools/editor_workflow_test.cpp`.
+
 ### [Engine] XP-Lernliste der Klasse wirkte nicht beim Stufenaufstieg — erledigt (A9-Nachzug)
 - Symptom: `classes[].learnings` war im Datenmodell vorhanden (RPG::Class,
   Loader), aber `Party.level_up!`/`setup` lernte darüber keine Fertigkeiten —

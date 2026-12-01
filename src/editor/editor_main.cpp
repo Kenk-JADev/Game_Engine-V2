@@ -803,6 +803,8 @@ void maptree_fill();
 void maptree_select_current();
 void maptree_select_index(int index);
 bool maptree_indent(int delta);
+bool maptree_move(int von, int nach, int neue_tiefe);   // B3: Drag&Drop-Umhängen
+void maptree_drag_drop(int von);                        // B3: modale Zieh-Schleife
 bool map_tree_save();
 int maptree_selected();
 void maptree_update_buttons();
@@ -3653,6 +3655,92 @@ bool maptree_indent(int delta) {
     maptree_select_index(index);
     status_mode(delta > 0 ? L"Karte eingerückt" : L"Karte ausgerückt");
     return true;
+}
+
+// B3: Teilbaum per Drag&Drop umhängen. `nach` ist der Einfügeindex in der Liste
+// ohne den Block, `neue_tiefe` die Ziel-Tiefe der Wurzel. Gleicher Speicher-/
+// Rückroll-Weg wie maptree_indent; die Auswahl folgt der verschobenen Wurzel.
+bool maptree_move(int von, int nach, int neue_tiefe) {
+    if (von < 0 || von >= static_cast<int>(g.map_depth.size())) return false;
+    const std::vector<int> vorher = g.map_depth;
+    if (!map_tree_move(g.map_depth, von, nach, neue_tiefe)) return false;
+    if (!map_tree_save()) {
+        g.map_depth = vorher;
+        return false;
+    }
+    maptree_fill();
+    // Die Wurzel steht jetzt an `nach` (Einfügeindex in der Restliste).
+    maptree_select_index(nach);
+    status_mode(L"Karte umgehängt");
+    return true;
+}
+
+// B3: modale Zieh-Schleife für den Kartenbaum (Standard-TreeView-Drag&Drop).
+// Loslassen über einer Karte hängt den Teilbaum als ihr Kind ein (direkt hinter
+// ihr). Esc/Fangverlust bricht ab. Die Zielrechnung (Block entfernen, hinter
+// das Ziel einfügen, Tiefe = Ziel+1) ist portabel in map_tree_move geprüft.
+void maptree_drag_drop(int von) {
+    static bool s_dragging = false;
+    if (s_dragging || !g.map_tree || g.props_dlg || von < 0) return;
+    const int n = static_cast<int>(g.map_depth.size());
+    if (von >= n) return;
+    const int wurzel = g.map_depth[static_cast<size_t>(von)];
+    int ende = von + 1;
+    while (ende < n && g.map_depth[static_cast<size_t>(ende)] > wurzel) ++ende;
+
+    s_dragging = true;
+    SetCapture(g.map_tree);
+    int drop = -1;
+    bool done = false, cancel = false;
+    MSG msg;
+    while (!done && GetMessageW(&msg, nullptr, 0, 0) > 0) {
+        if (msg.message == WM_MOUSEMOVE) {
+            POINT pt{ GET_X_LPARAM(msg.lParam), GET_Y_LPARAM(msg.lParam) };
+            MapWindowPoints(msg.hwnd, g.map_tree, &pt, 1);
+            TVHITTESTINFO hit{};
+            hit.pt = pt;
+            HTREEITEM h = TreeView_HitTest(g.map_tree, &hit);
+            int idx = -1;
+            if (h && (hit.flags & TVHT_ONITEM)) {
+                TVITEMW it{};
+                it.mask = TVIF_PARAM;
+                it.hItem = h;
+                if (TreeView_GetItem(g.map_tree, &it)) idx = static_cast<int>(it.lParam);
+            }
+            // Kein Ziel auf sich selbst, im eigenen Teilbaum oder auf der Wurzel.
+            if (idx < 0 || idx == von || (idx > von && idx < ende)) {
+                idx = -1;
+                h = nullptr;
+            }
+            drop = idx;
+            TreeView_SelectDropTarget(g.map_tree, h);
+            continue;
+        }
+        if (msg.message == WM_LBUTTONUP) { done = true; continue; }
+        if (msg.message == WM_KEYDOWN) {
+            if (msg.wParam == VK_ESCAPE) { cancel = true; done = true; }
+            continue;
+        }
+        if (msg.message == WM_CAPTURECHANGED) {
+            if (msg.hwnd == g.map_tree && msg.lParam != 0) { cancel = true; done = true; }
+            continue;
+        }
+        TranslateMessage(&msg);
+        DispatchMessageW(&msg);
+    }
+    TreeView_SelectDropTarget(g.map_tree, nullptr);
+    ReleaseCapture();
+    s_dragging = false;
+    if (cancel || !done || drop < 0) return;
+    if (!g.map_tree || !IsWindow(g.map_tree)) return;   // Fenster mitten im Zug geschlossen
+    if (g.props_dlg || drop >= static_cast<int>(g.map_depth.size())) return;
+    if (g.map_depth[static_cast<size_t>(drop)] >= MAP_TREE_MAX_DEPTH) {
+        status_mode(L"Umhängen nicht möglich: maximale Tiefe erreicht");
+        return;
+    }
+    const int block = ende - von;
+    const int t_rest = (drop >= ende) ? drop - block : drop;
+    maptree_move(von, t_rest + 1, g.map_depth[static_cast<size_t>(drop)] + 1);
 }
 
 // Karten-Index des markierten Baum-Eintrags (-1 = Wurzel/nichts markiert).
@@ -7591,6 +7679,17 @@ LRESULT CALLBACK main_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
                     // versehentlich Eigenschaften der alten Karte öffnen.
                     const int selected = maptree_selected();
                     if (selected >= 0) maptree_queue_action(MapTreeActionKind::Properties, selected);
+                    return 0;
+                }
+                case TVN_BEGINDRAG: {
+                    // B3: Karte per Drag&Drop umhängen (Teilbaum wandert mit).
+                    if (g.props_dlg) return 0;
+                    const NMTREEVIEWW* tv = reinterpret_cast<const NMTREEVIEWW*>(lp);
+                    TVITEMW it{};
+                    it.mask = TVIF_PARAM;
+                    it.hItem = tv->itemNew.hItem;
+                    if (TreeView_GetItem(g.map_tree, &it) && it.lParam >= 0)
+                        maptree_drag_drop(static_cast<int>(it.lParam));
                     return 0;
                 }
                 case TVN_KEYDOWN: {

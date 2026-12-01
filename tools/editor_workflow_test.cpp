@@ -149,6 +149,38 @@ int main() {
         map_tree_normalize(unveraendert);
         check("gültige Tiefen bleiben beim Normalisieren unverändert",
               unveraendert[0] == 0 && unveraendert[1] == 1 && unveraendert[2] == 0);
+
+        // B3: Teilbaum verschieben (Drag&Drop-Umhängen).
+        std::vector<int> ansEnde{0, 1, 2, 0, 0};
+        check("Teilbaum ans Ende verschieben nimmt die Kinder mit",
+              map_tree_move(ansEnde, 1, 3, 1) &&
+              ansEnde == std::vector<int>{0, 0, 0, 1, 2});
+
+        std::vector<int> umhaengen{0, 1, 2, 0, 0};
+        check("Knoten wird Kind einer anderen Karte (neue Tiefe)",
+              map_tree_move(umhaengen, 2, 3, 1) &&
+              umhaengen == std::vector<int>{0, 1, 0, 1, 0});
+
+        std::vector<int> noop{0, 1, 0};
+        check("gleiche Position und Tiefe ist ein Noop",
+              !map_tree_move(noop, 1, 1, 1) && noop == std::vector<int>{0, 1, 0});
+
+        std::vector<int> ungueltig{0, 1, 0};
+        check("ungültige Quellen/Ziele werden abgelehnt",
+              !map_tree_move(ungueltig, -1, 0, 0) &&
+              !map_tree_move(ungueltig, 3, 0, 0) &&
+              !map_tree_move(ungueltig, 0, -1, 0) &&
+              !map_tree_move(ungueltig, 0, 4, 0));
+
+        std::vector<int> geklemmt{0, 1, 2, 0};
+        check("Verschieben normalisiert und klemmt die Tiefe",
+              map_tree_move(geklemmt, 1, 2, MAP_TREE_MAX_DEPTH + 5) &&
+              geklemmt[0] == 0 && geklemmt[3] <= MAP_TREE_MAX_DEPTH);
+
+        std::vector<int> wurzel{0, 1, 0};
+        check("Wurzel mit Teilbaum hinter eine andere Karte ziehen",
+              map_tree_move(wurzel, 0, 1, 0) &&
+              wurzel == std::vector<int>{0, 0, 1});
     }
 
     // Z8: gemeinsame Regeln für Editor-Issue-Scan und MapCheck.

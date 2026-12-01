@@ -590,15 +590,22 @@ die gewählte Form steht in `editor_settings.json`. Tests: `tools/json_test.cpp`
 ## B3. Kartenbaum — Priorität: Mittel
 
 - **Heute:** Neu/Umbenennen/Löschen, Doppelklick = Eigenschaften, Rechtsklick
-  wählt; Ein-/Ausrücken per Tab/Kontextmenü.
+  wählt; Ein-/Ausrücken per Tab/Kontextmenü; ✅ **Drag&Drop-Umhängen**.
 - **Ausbau (XP-Verhalten):**
   - Rechtsklick: **Neue Karte als Unterkarte**, **Kopieren/Einfügen**, Löschen,
     Eigenschaften, Startkarte festlegen.
-  - **Karten per Drag&Drop umhängen** (Elternkarte wechseln).
+  - ✅ **Karten per Drag&Drop umhängen** (Elternkarte wechseln): Ziehen eines
+    Knotens hängt den ganzen Teilbaum als Kind der Zielkarte ein (direkt hinter
+    ihr, Tiefe = Ziel+1); Esc/Fangverlust bricht ab. Kern portabel in
+    `map_tree_move` (`map_tree.h`), kopflos geprüft
+    (`tools/editor_workflow_test.cpp`); die modale Zieh-Schleife
+    (`maptree_drag_drop`, `TVN_BEGINDRAG`) wird über den Windows-CI-Job
+    compile-geprüft.
   - Karten-Gruppen/Ordner, Startkarte fett (✅), Icon je Karte.
   - Mehrfachauswahl für Löschen/Verschieben.
 
-**Dateien:** `main_tree_win.h`, `map_tree.h`, `map_tree_icons.h`.
+**Dateien:** `main_tree_win.h`, `map_tree.h`, `map_tree_icons.h`,
+`editor_main.cpp` (Baum-Aktionen), `tools/editor_workflow_test.cpp`.
 
 ## B4. Event-Editor (F6) & Befehls-Einstellfenster — Priorität: Hoch
 

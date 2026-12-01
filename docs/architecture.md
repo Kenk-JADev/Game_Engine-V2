@@ -3743,6 +3743,13 @@ ihn nach dem Laden; die aktuelle Karte ist markiert
   die Karte zum Kind der Karte darüber, *Ausrücken* bzw. `Shift+Tab` holt sie
   eine Stufe heraus; der Teilbaum wandert mit. Elternkarten lassen sich
   aufklappen und sind (anders als früher) auch umbenennbar.
+- **Seit B3: Drag&Drop-Umhängen.** Einen Knoten ziehen (`TVN_BEGINDRAG` →
+  `maptree_drag_drop`, modale Zieh-Schleife mit Drop-Target-Highlight) und über
+  einer anderen Karte loslassen hängt den ganzen Teilbaum als ihr Kind ein
+  (direkt hinter ihr, Tiefe = Ziel+1); Esc/Fangverlust bricht ab. Der Kern
+  `map_tree_move` (`editor/map_tree.h`) entfernt den Block, fügt ihn an der
+  Zielposition mit neuer Tiefe ein und normalisiert — portabel geprüft.
+  `maptree_move` speichert mit demselben Rückroll-Weg wie `maptree_indent`.
 
 **Hierarchie (Z8):** Die Tiefe steht **nicht** in den Kartendaten, sondern im
 Projekt: `system.json` → `"map_tree": { "<karten-id>": tiefe }`. Die Engine

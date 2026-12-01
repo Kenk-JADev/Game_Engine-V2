@@ -37,6 +37,31 @@ inline void map_tree_normalize(std::vector<int>& tiefen) {
     }
 }
 
+// B3: Einen Teilbaum (Knoten + zusammenhängender Block tieferer Stufen) an
+// eine neue Position verschieben und auf eine neue Tiefe setzen — das Herz
+// des Drag&Drop-Umhängens. `von` ist der Wurzel-Index des Blocks, `nach` der
+// Einfügeindex in der Liste NACH dem Entfernen des Blocks (0..n-Blockgröße),
+// `neue_tiefe` die Tiefe der Wurzel am Ziel (der ganze Block wandert um die
+// Differenz mit). Danach wird normalisiert. Rückgabe false bei ungültigen
+// Indizes oder einem echten Noop (gleiche Position UND gleiche Tiefe).
+inline bool map_tree_move(std::vector<int>& tiefen, int von, int nach, int neue_tiefe) {
+    const int n = static_cast<int>(tiefen.size());
+    if (von < 0 || von >= n) return false;
+    const int wurzel = tiefen[static_cast<std::size_t>(von)];
+    int ende = von + 1;
+    while (ende < n && tiefen[static_cast<std::size_t>(ende)] > wurzel) ++ende;
+    const int block = ende - von;
+    if (nach < 0 || nach > n - block) return false;
+    if (nach == von && neue_tiefe == wurzel) return false;
+    const int delta = neue_tiefe - wurzel;
+    std::vector<int> teil(tiefen.begin() + von, tiefen.begin() + ende);
+    for (int& t : teil) t = std::clamp(t + delta, 0, MAP_TREE_MAX_DEPTH);
+    tiefen.erase(tiefen.begin() + von, tiefen.begin() + ende);
+    tiefen.insert(tiefen.begin() + nach, teil.begin(), teil.end());
+    map_tree_normalize(tiefen);
+    return true;
+}
+
 // Einrücken (+1) oder Ausrücken (-1) für einen Knoten. Der Teilbaum (der
 // zusammenhängende Block tieferer Stufen) wandert mit, damit die Invariante
 // erhalten bleibt. Rückgabe false, wenn die Bewegung nicht möglich ist:
