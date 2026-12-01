@@ -80,6 +80,32 @@ Dir.mktmpdir('issues_test') do |tmp|
     Issues.clear!
     check('clear! leert und löscht') { Issues.count.zero? && !File.exist?('log/issues.json') }
 
+    # --- B8: Severity-Filter, Zähler und Ort für die F10-Problemliste --------
+    Issues.clear!
+    Issues.report('Karte', 'Blockzone am Start', severity: 'error',
+                  location: { 'map' => 'welt01', 'event' => 'waechter', 'path' => 'commands[2]' })
+    Issues.report('Karte', 'unbenutztes Event', severity: 'warn', location: { map: 'welt01' })
+    Issues.report('Party', 'unbekanntes Item', severity: 'warn')
+    check('B8: filter nur Fehler') { Issues.filter(severity: 'error').size == 1 }
+    check('B8: filter nur Warnungen') { Issues.filter(severity: 'warn').size == 2 }
+    check('B8: filter alle') { Issues.filter.size == 3 }
+    check('B8: filter nach Bereich (Teilstring, ohne Case)') do
+      Issues.filter(area: 'kart').size == 2 && Issues.filter(severity: 'warn', area: 'party').size == 1
+    end
+    check('B8: counts zählt Fehler/Warnungen/gesamt') do
+      Issues.counts == { 'error' => 1, 'warn' => 2, 'total' => 3 }
+    end
+    check('B8: location wird übernommen (String- und Symbol-Schlüssel)') do
+      ort = Issues.all[0]['location']
+      ort == { 'map' => 'welt01', 'event' => 'waechter', 'path' => 'commands[2]' } &&
+        Issues.all[1]['location'] == { 'map' => 'welt01' }
+    end
+    check('B8: ohne location bleibt das Format unverändert') { !Issues.all[2].key?('location') }
+    check('B8: location steht in issues.json') do
+      JSON.parse(File.read('log/issues.json'))['issues'][0]['location']['event'] == 'waechter'
+    end
+    Issues.clear!
+
     # --- Interpreter meldet unbekannte Kommandos -----------------------------
     interp = Interpreter.new
     interp.start([{ 'cmd' => 'quatsch' }, { 'cmd' => 'text', 'lines' => ['weiter'] }])

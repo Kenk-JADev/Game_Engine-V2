@@ -614,9 +614,12 @@ ohne geladene Textur, Events mit unbekanntem Trigger, kaputte Seiten
 Schlüssel) und Befehlslisten rekursiv (unbekannter Befehlstyp, fehlende
 `then`/`else`/`options`/`branches`/`lines`). Jeder Fund geht zusätzlich
 als `[Backlog]`-Zeile ins editor.log. Der moduslose Dialog
-`RuneEditorProblemsDlg` (IDs 5301–5304) zeigt Bereich + Schwere
+`RuneEditorProblemsDlg` (IDs 5301–5305) zeigt Bereich + Schwere
 (`[Fehler]`/`[Warnung]`), hat „Neu scannen“ und zählt die Funde im
-Titel. Auch Karten-Lese-/Schreibfehler landen im Backlog.
+Titel. Auch Karten-Lese-/Schreibfehler landen im Backlog. **B8:** eine
+Combo „Alle Probleme / Nur Fehler / Nur Warnungen“ (`IDPB_FILTER`,
+`pb_matches`) filtert die Liste live; die Auswahl bleibt über einen
+Neu-Scan erhalten und die Kopfzeile zeigt „X von Y Problem(e)“.
 
 **Spiel — `Issues`-Modul (`game/engine/issues.rb`):** Laufzeitfehler
 werden gemeldet und landen **zusätzlich** zum Log in
@@ -628,6 +631,14 @@ bei `Issues.clear!` in `Game.setup` — also pro Session/F5 neu):
 - Party: unbekanntes Item beim Benutzen
 - Weather: unbekannter Wetter-Typ (fällt auf 'kein' zurück)
 - Texturen: fehlende/defekte Projekt-Texturdatei
+
+**B8 — Filter und Ort:** `Issues.filter(severity:, area:)` liefert die
+passenden Meldungen (severity `nil`/`'error'`/`'warn'`, area als Teilstring
+ohne Groß/Klein), `Issues.counts` zählt `error`/`warn`/`total` für die
+Kopfzeile. `Issues.report(..., location: {...})` nimmt optional einen Ort
+(`map`/`event`/`path`/`object`/`command`, String- oder Symbol-Schlüssel) mit
+auf, damit die F10-Liste später zum Auslöser springen kann; ohne `location`
+bleibt das Format unverändert.
 
 **Geprüft:** `tools/issues_test.rb` (21 Checks: Modul, Interpreter,
 Scripts, Party, Wetter, Datei-Inhalt), `log/live18h.ps1` (kaputtes

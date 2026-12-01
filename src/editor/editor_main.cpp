@@ -1582,7 +1582,8 @@ const MaterialInfo* mat_find(const std::string& name) {
 //  Materialien) und zeigt sie im Probleme-Dialog (F10) an. Der Scan läuft
 //  automatisch nach jedem Kartenladen und per Knopf im Dialog.
 // ============================================================================
-enum { IDPB_LIST = 5301, IDPB_SCAN = 5302, IDPB_CLOSE = 5303, IDPB_L_COUNT = 5304 };
+enum { IDPB_LIST = 5301, IDPB_SCAN = 5302, IDPB_CLOSE = 5303, IDPB_L_COUNT = 5304,
+       IDPB_FILTER = 5305 };
 
 struct EditorIssue {
     int severity;          // 1 = Warnung, 2 = Fehler
@@ -1939,22 +1940,38 @@ struct ProblemsDlgState {
     HWND win = nullptr;
     HWND list = nullptr;
     HWND lbl = nullptr;
+    HWND filter = nullptr;
+    // B8: Severity-Filter der Live-Problemliste. 0 = alle, 1 = nur Fehler,
+    // 2 = nur Warnungen. Die Auswahl bleibt über einen Neu-Scan erhalten.
+    int severity_filter = 0;
 };
 static ProblemsDlgState g_pb;
+
+// Passt ein Eintrag zum gewählten Severity-Filter? (B8)
+static bool pb_matches(const EditorIssue& is) {
+    if (g_pb.severity_filter == 1) return is.severity >= 2;   // nur Fehler
+    if (g_pb.severity_filter == 2) return is.severity < 2;    // nur Warnungen
+    return true;                                              // alle
+}
 
 static void pb_refresh() {
     if (!g_pb.list) return;
     SendMessageW(g_pb.list, LB_RESETCONTENT, 0, 0);
+    int shown = 0;
     for (const EditorIssue& is : g_issues) {
+        if (!pb_matches(is)) continue;
         const std::string line = (is.severity >= 2 ? "[Fehler] " : "[Warnung] ") +
                                  is.area + ": " + is.text;
         const std::wstring w = utf8_to_wide(line);
         SendMessageW(g_pb.list, LB_ADDSTRING, 0,
                      reinterpret_cast<LPARAM>(w.c_str()));
+        ++shown;
     }
     if (g_pb.lbl) {
-        const std::wstring c = std::to_wstring(g_issues.size()) +
-                               L" Problem(e) — 'Neu scannen' prüft die aktuelle Karte";
+        std::wstring c = std::to_wstring(shown);
+        if (shown != static_cast<int>(g_issues.size()))
+            c += L" von " + std::to_wstring(g_issues.size());
+        c += L" Problem(e) — 'Neu scannen' prüft die aktuelle Karte";
         SetWindowTextW(g_pb.lbl, c.c_str());
     }
     if (g_pb.win) {
@@ -1979,13 +1996,19 @@ LRESULT CALLBACK problems_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
             const int id = LOWORD(wp);
             if (id == IDPB_SCAN)  { issues_scan_map(); pb_refresh(); return 0; }
             if (id == IDPB_CLOSE) { DestroyWindow(h); return 0; }
+            if (id == IDPB_FILTER && HIWORD(wp) == CBN_SELCHANGE) {
+                const LRESULT sel = SendMessageW(g_pb.filter, CB_GETCURSEL, 0, 0);
+                g_pb.severity_filter = sel == CB_ERR ? 0 : static_cast<int>(sel);
+                pb_refresh();
+                return 0;
+            }
             return 0;
         }
         case WM_CLOSE:
             DestroyWindow(h);
             return 0;
         case WM_DESTROY:
-            if (g_pb.win == h) g_pb.win = nullptr;
+            if (g_pb.win == h) { g_pb.win = nullptr; g_pb.filter = nullptr; }
             return 0;
     }
     return DefWindowProcW(h, msg, wp, lp);
@@ -2016,7 +2039,14 @@ void open_problems_dialog() {
                                WS_POPUP | WS_CAPTION | WS_SYSMENU,
                                mr.left + ui_px(200), mr.top + ui_px(140), ui_px(780), ui_px(430),
                                g.main, nullptr, GetModuleHandleW(nullptr), nullptr);
-    g_pb.lbl = pb_control(L"Static", L"", 0, 12, 8, 740, 20, IDPB_L_COUNT);
+    g_pb.lbl = pb_control(L"Static", L"", 0, 12, 8, 520, 20, IDPB_L_COUNT);
+    // B8: Severity-Filter rechts oben (alle / nur Fehler / nur Warnungen).
+    g_pb.filter = pb_control(L"ComboBox", nullptr,
+                             CBS_DROPDOWNLIST | WS_VSCROLL, 556, 6, 200, 200, IDPB_FILTER);
+    SendMessageW(g_pb.filter, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"Alle Probleme"));
+    SendMessageW(g_pb.filter, CB_ADDSTRING, 1, reinterpret_cast<LPARAM>(L"Nur Fehler"));
+    SendMessageW(g_pb.filter, CB_ADDSTRING, 2, reinterpret_cast<LPARAM>(L"Nur Warnungen"));
+    SendMessageW(g_pb.filter, CB_SETCURSEL, static_cast<WPARAM>(g_pb.severity_filter), 0);
     g_pb.list = pb_control(L"ListBox", nullptr,
                            WS_VSCROLL | WS_BORDER | LBS_NOTIFY | LBS_HASSTRINGS,
                            12, 32, 744, 320, IDPB_LIST);

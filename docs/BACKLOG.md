@@ -534,6 +534,20 @@ Bereiche: `Engine`, `Editor`, `Ruby`, `Tests`, `Werkzeuge`, `Doku`.
 - Gefunden in: Runde 12 (Y4-Nachgang).
 
 ## Erledigt
+### [Editor/Engine] F10-Problemliste ohne Severity-Filter — erledigt (B8, Teil)
+- Symptom: Der Probleme-Dialog (F10) listete alle Meldungen ungefiltert; keine
+  Unterscheidung Fehler/Warnung, keine Ort-Information für einen Sprung zum
+  Auslöser.
+- Fix: Combo „Alle Probleme / Nur Fehler / Nur Warnungen" im Probleme-Dialog
+  (`pb_matches`/`pb_refresh`, `IDPB_FILTER`); die Auswahl bleibt über einen
+  Neu-Scan erhalten, die Kopfzeile zeigt „X von Y Problem(e)". Backend in
+  `Issues`: `filter(severity:, area:)`, `counts` und optionale `location`
+  (`map`/`event`/`path`/`object`/`command`) je Meldung, abwärtskompatibel.
+- Offen (Folgeschritt): Klick in der Liste springt zum Event/Befehl/Objekt
+  (die `location`-Daten stehen bereit), „alle beheben"-Hinweise.
+- Betroffene Stellen: `src/editor/editor_main.cpp` (Probleme-Dialog),
+  `game/engine/issues.rb`, `tools/issues_test.rb`.
+
 ### [Engine] Spielstand ohne RGSS-Zustand, Slot-Vorschau ohne Gesichter, touch nicht atomar — erledigt (A9)
 - Symptom: Gespeichert wurden nur Karte/Position/Schalter/Variablen/Party;
   `$game_system`-Musik/Optionen, Bildschirmton, Wetter und Bilder (231-235)

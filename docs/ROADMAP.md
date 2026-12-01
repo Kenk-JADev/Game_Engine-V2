@@ -874,8 +874,14 @@ genau die Knöpfe, die man erreichen will. Tests: `tools/json_test.cpp`
 - **Ausbau:**
   - **Playtest-Optionen:** Startkarte/Startposition wählen, mit/ohne Titel,
     Debug-Modus, Battle-Test direkt.
-  - **F10 als Live-Problemliste:** Klick springt zum Event/Befehl/Objekt,
-    Severity-Filter, „alle beheben"-Hinweise; MapCheck-Regeln sichtbar.
+  - **F10 als Live-Problemliste:** ✅ Severity-Filter (Combo „Alle Probleme /
+    Nur Fehler / Nur Warnungen" im Probleme-Dialog, Auswahl bleibt über einen
+    Neu-Scan erhalten, Kopfzeile zeigt „X von Y"). ✅ Backend dafür in
+    `Issues`: `filter(severity:, area:)`, `counts` und optionale `location`
+    (`map`/`event`/`path`/`object`/`command`) je Meldung — kopflos geprüft
+    (`tools/issues_test.rb`). Offen: Klick springt zum Event/Befehl/Objekt
+    (die `location`-Daten stehen bereit), „alle beheben"-Hinweise;
+    MapCheck-Regeln sichtbar.
   - **Backtrace-Fenster** für RGSS-Fehler mit Skript/Zeile und Sprung in F11.
   - Konsolen-/Log-Ansicht im Editor (letzten Meldungen, Filter).
 
