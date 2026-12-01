@@ -172,16 +172,19 @@ Bereiche: `Engine`, `Editor`, `Ruby`, `Tests`, `Werkzeuge`, `Doku`.
   -> Schmuck), die Klasse begrenzt die erlaubte Ausrüstung und ihre
   Kampfposition dämpft körperliche Treffer (100/85/70 %).
 - erledigt (B5): `animations` steuert den Effekt in Kampf (XP 337) und Karte
-  (XP 207) über `game/engine/animations.rb`. Offen bleibt dort nur das Bild:
-  `sheet` braucht Textur-Partikel im Backend, gezeichnet wird der Partikeleffekt
-  in der gepflegten Farbe.
+  (XP 207) über `game/engine/animations.rb`. ✅ C13: auch das Bild wirkt —
+  `sheet` (XP `animation_name`) wird als Textur-Partikel gezeichnet
+  (`Animations.werte['sheet']` → `Effects.burst(texture:)` → `Gfx.box` mit
+  roher UV); ohne gepflegte Farbe gilt Weiss, ohne geladene Textur bleibt der
+  Effekt farbig.
 - erledigt (B5): `system` wählt die Startparty und spielt Titel-/Kampfmusik,
   Game-Over-, Cursor- und Abbruch-Klang (`game/engine/system_settings.rb`).
 - erledigt (B5): `tilesets` ist eine benannte Boden-Vorlage (`terrain.tileset`,
   sonst die erste Vorlage); `texture`/`tile` füllen die Lücken der Karte
   (`game/engine/tilesets.rb`).
-- Restlücken: Textur-Partikel für `animations.sheet` und ein Vorlagen-Wähler in
-  F7 (bisher wird `terrain.tileset` in der Karte gepflegt). Die XP-Lernliste der
+- Restlücken: ein Vorlagen-Wähler in F7 (bisher wird `terrain.tileset` in der
+  Karte gepflegt); die Textur-Partikel für `animations.sheet` sind seit C13
+  erledigt. Die XP-Lernliste der
   Klasse ist seit A9-Nachzug in der Engine umgesetzt (`Party.lernen_bei_stufe`)
   und wird seit B5/B9 auch in F9 gepflegt (Feldtyp `Learnings`,
   „Stufe:Fertigkeit"-Paare). Die typisierte Schicht aus Etappe 40
@@ -632,6 +635,24 @@ Bereiche: `Engine`, `Editor`, `Ruby`, `Tests`, `Werkzeuge`, `Doku`.
   Schwere-Klemmen 0..2, clear, Kapazität 0 -> 1) — in CI und build.ps1 registriert.
 - Betroffene Stellen: `src/core/log_buffer.h`, `src/core/log.cpp`/`.h`,
   `src/editor/editor_main.cpp` (Log-Dialog, Ansicht-Menü, F1-Hilfe).
+
+### [Engine] Animationen ohne Textur-Partikel (`animations.sheet`) — erledigt (C13)
+- Symptom: Eine im F9-Register „Animationen" gepflegte Animation erschien nur
+  als farbiger Box-Partikeleffekt; das Bild-Feld `sheet` (XP `animation_name`)
+  wurde gelesen, aber nicht gezeichnet.
+- Fix: reine Ruby-Leitung, das Backend kann längst Texturboxen (`Gfx.box` mit
+  Texturname als 11. Argument, Kachel 0 = rohe UV, ganze Textur pro Fläche).
+  `Animations.sheet` löst `sheet`/`animation_name` (trimmt, leer -> nil);
+  `Animations.werte` trägt `sheet` und wählt Weiss als Farbe, wenn eine Textur
+  ohne eigens gepflegte Farbe vorliegt (eine gepflegte Farbe tönt weiter).
+  `Animations.spiele` reicht `texture:` an `Effects.burst`; das merkt die
+  Textur pro Partikel und `Effects.draw` gibt sie als 11. box-Argument weiter.
+  Ohne geladene Textur zeichnet `Gfx.box` automatisch farbig weiter (graceful).
+  Kampf (`Battle`) und Karte (`MapEffects`) erben die Textur ohne eigene Änderung.
+- Tests: `tools/animations_test.rb` (sheet-Lesart, Weiss-Standard, Tönung,
+  Weitergabe an Effects) und `tools/effects_test.rb` (Textur pro Partikel,
+  11. box-Argument, leer/Whitespace -> nil, Trimmen) — beide grün.
+- Betroffene Stellen: `game/engine/animations.rb`, `game/engine/effects.rb`.
 
 ### [Engine] Spielstand ohne RGSS-Zustand, Slot-Vorschau ohne Gesichter, touch nicht atomar — erledigt (A9)
 - Symptom: Gespeichert wurden nur Karte/Position/Schalter/Variablen/Party;

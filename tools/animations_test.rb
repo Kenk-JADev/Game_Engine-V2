@@ -134,6 +134,34 @@ check('die Beschreibung verändert den Eintrag nicht') do
   Animations.werte(eintrag)['count'] == 16 && eintrag.size == 2
 end
 
+puts '== Textur (C13) =='
+check('sheet wird gelesen und getrimmt') do
+  Animations.sheet({ 'sheet' => ' funke ' }) == 'funke' &&
+    Animations.sheet({ 'sheet' => 'feuer' }) == 'feuer'
+end
+check('XP animation_name gilt wie sheet, sheet hat Vorrang') do
+  Animations.sheet({ 'animation_name' => 'alt' }) == 'alt' &&
+    Animations.sheet({ 'sheet' => 'neu', 'animation_name' => 'alt' }) == 'neu'
+end
+check('leeres/fehlendes sheet ergibt keine Textur') do
+  Animations.sheet({ 'sheet' => '' }).nil? && Animations.sheet({ 'sheet' => '  ' }).nil? &&
+    Animations.sheet({}).nil? && Animations.sheet(nil).nil?
+end
+check('die Beschreibung trägt das sheet') do
+  Animations.werte({ 'sheet' => 'feuer' })['sheet'] == 'feuer' &&
+    Animations.werte({})['sheet'].nil?
+end
+check('mit Textur und ohne eigene Farbe gilt Weiss (echte Textur)') do
+  Animations.werte({ 'sheet' => 'feuer' })['color'] == 0xFFFFFF
+end
+check('eine gepflegte Farbe tönt die Textur weiterhin') do
+  Animations.werte({ 'sheet' => 'feuer', 'color' => 0xFF0000 })['color'] == 0xFF0000 &&
+    Animations.werte({ 'sheet' => 'feuer', 'color' => 0 })['color'].zero?
+end
+check('ohne Textur bleibt die Standardfarbe') do
+  Animations.werte({})['color'] == 0xFFE14A
+end
+
 puts '== Ausspielen =='
 # Vor den Attrappen: ohne Effects/Sound darf nichts passieren außer der
 # Beschreibung - die Engine startet die Module später.
@@ -162,6 +190,22 @@ check('Effekt übernimmt Farbe, Menge, Dauer und Höhe') do
   e = Effects::LETZTER
   e[:x] == 1.0 && (e[:y] - 2.6).abs < 1e-9 && e[:z] == 3.0 &&
     e[:color] == 0xFF0000 && e[:count] == 16 && (e[:life] - 0.6).abs < 1e-9
+end
+check('Animation mit sheet reicht die Textur an Effects weiter') do
+  Animations.spiele(0.0, 0.0, 0.0, { 'sheet' => 'feuer', 'frames' => 4 })
+  Effects::LETZTER[:texture] == 'feuer' && Effects::LETZTER[:color] == 0xFFFFFF
+end
+check('XP animation_name wird als Textur weitergereicht') do
+  Animations.spiele(0.0, 0.0, 0.0, { 'animation_name' => 'alt_tex', 'frames' => 2 })
+  Effects::LETZTER[:texture] == 'alt_tex'
+end
+check('gepflegte Farbe tönt die Textur beim Ausspielen') do
+  Animations.spiele(0.0, 0.0, 0.0, { 'sheet' => 'feuer', 'color' => 0xFF0000 })
+  Effects::LETZTER[:texture] == 'feuer' && Effects::LETZTER[:color] == 0xFF0000
+end
+check('Animation ohne sheet bleibt farbig (texture nil)') do
+  Animations.spiele(0.0, 0.0, 0.0, Animations.defi(1))
+  Effects::LETZTER[:texture].nil?
 end
 check('Klang der Animation wird gespielt') { Rune::Sound::LETZTER == ['schlag', 0.7] }
 check('XP-Klang mit Lautstärke wird gespielt') do

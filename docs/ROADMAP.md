@@ -751,9 +751,13 @@ die gewählte Form steht in `editor_settings.json`. Tests: `tools/json_test.cpp`
     (XP 337, `Battle.animation_an`/`animation_at`) und Karte (XP 207,
     `MapEffects.show_animation`) spielen dieselbe Beschreibung; ein unbekannter
     Schlüssel bleibt beim bisherigen Standard. XP-Altdaten gelten weiter
-    (`frame_max`, numerische `position` 0..3). Gezeichnet wird der Partikeleffekt —
-    `sheet` ist als Bild gepflegt, braucht aber Textur-Partikel im Backend
-    (Backlog). Kopflos geprüft in `tools/animations_test.rb`.
+    (`frame_max`, numerische `position` 0..3, `animation_name` als `sheet`).
+    ✅ **C13 Textur-Partikel:** `sheet` (XP `animation_name`) wird als Texturname
+    über `Animations.werte['sheet']` → `Effects.burst(texture:)` → `Gfx.box`
+    (11. Argument, rohe UV) gereicht; die Partikelbox trägt dann die Textur,
+    die Farbe tönt sie. Ohne gepflegte Farbe gilt Weiss (echte Textur), ohne
+    geladene Textur bleibt der Effekt farbig. Kopflos geprüft in
+    `tools/animations_test.rb` und `tools/effects_test.rb`.
   - ✅ **Spielwirkung für das System-Register.** `game/engine/system_settings.rb`
     liest den Einzeldatensatz: `party` wählt die Startparty (F9 nennt Helden-IDs,
     XP `party_members` zählt 1-basiert; leer = alle, eine Liste ohne Treffer
@@ -783,8 +787,9 @@ die gewählte Form steht in `editor_settings.json`. Tests: `tools/json_test.cpp`
     `tools/level_up_test.rb`). ✅ **F9-Feld** pflegt die Lernliste als
     „Stufe:Fertigkeit"-Paare (eigener Feldtyp `Learnings`, verlustfrei,
     optional für Altdaten; kopflos geprüft in `tools/json_test.cpp`).
-  - Offen im Umfeld: Textur-Partikel für `animations.sheet` und ein
-    Vorlagen-Wähler in F7 (bisher wird `terrain.tileset` in der Karte gepflegt).
+  - Offen im Umfeld: ein Vorlagen-Wähler in F7 (bisher wird `terrain.tileset`
+    in der Karte gepflegt). Die Textur-Partikel für `animations.sheet` sind
+    seit C13 umgesetzt (siehe oben).
   - ✅ **Doppelklick** auf einen Eintrag stellt den Fokus ins erste bearbeitbare
     Formularfeld; **Rechtsklick** öffnet ein Kontextmenü Neu/Kopieren/Löschen
     (Kopieren dupliziert mit neuer freier ID, portabel `database_duplicate_entry`,

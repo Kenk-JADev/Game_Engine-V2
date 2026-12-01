@@ -316,6 +316,14 @@ Spiel: Landestaub beim Aufkommen, Funken beim Kristall-Bergen (neuer
 Interpreter-Befehl `{"cmd":"effect","name":"sparkle"}` — Ursprung ist
 die Event-Position, sonst der Spieler). Update/Draw hängt in `main.rb`
 vor bzw. nach dem Szenen-Zeichnen; Kopflos-Test: `tools/effects_test.rb`.
+**C13 Textur-Partikel:** `Effects.burst(..., texture: 'name')` merkt einen
+Texturnamen pro Partikel; `Effects.draw` gibt ihn als 11. `Gfx.box`-Argument
+weiter (Kachel 0 = rohe UV, die ganze Textur liegt einmal auf jeder Fläche,
+die Farbe tönt sie). Ohne Textur bleibt es beim 10-Argument-Box-Partikel.
+Das Backend kann das längst (`push_box(..., tex, tile)`); leerer/Whitespace-
+Name gilt als keine Textur, eine nicht geladene Textur zeichnet `Gfx.box`
+automatisch farbig weiter. Genutzt von den Animationen (`Animations.spiele`
+reicht `sheet` als `texture:` durch — Kampf und Karte erben es ohne Änderung).
 ## NPCs im Savegame und Kollision (Etappe 15)
 
 **Speichern/Laden:** `Npc#snapshot` liefert Name, Position und Wegpunkt-
@@ -3278,7 +3286,7 @@ für F5, Layout/Tab und Playtest steht noch aus.
 | API | Bedeutung |
 |---|---|
 | `Rune::Gfx.clear_color = 0xRRGGBB` | Himmelsfarbe |
-| `Rune::Gfx.box(px,py,pz, sx,sy,sz, color, rx=0, ry=0, rz=0)` | Box in die Draw-List |
+| `Rune::Gfx.box(px,py,pz, sx,sy,sz, color, rx=0, ry=0, rz=0, texname=nil, kachel=0)` | Box in die Draw-List (Texturname + Kachel in Metern; Kachel <=0 = rohe UV, C13-Textur-Partikel) |
 | `Rune::Gfx.rect(x, y, w, h, color, alpha = 1.0)` | Bildschirm-Rechteck |
 | `Rune::Gfx.text(x, y, s, color = 0xFFFFFF, size = 18)` | Bildschirm-Text |
 | `Rune::Camera.mode = :first \| :third` | Kameramodus |

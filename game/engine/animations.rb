@@ -13,8 +13,10 @@
 #    position  top/middle/bottom/screen -> Höhenversatz bzw. Bildschirmmitte
 #    color     RGB-Zahl      -> Partikelfarbe
 #    se        Klangname     -> Rune::Sound (auch XP-Hash {name:, volume:})
-#    sheet     Bild          -> zeichnet das Backend noch nicht (Backlog):
-#                               die Animation erscheint als Partikeleffekt.
+#    sheet     Bild          -> C13: Texturname der Partikel (Textur-Partikel
+#                               über Effects.burst texture:); ohne geladene
+#                               Textur bleibt der Effekt farbig. Ohne eigene
+#                               Farbe gilt Weiss, damit die Textur echt bleibt.
 #
 #  Altdaten im XP-Format bleiben gültig: `frame_max` zählt wie `frames`,
 #  `animation_name` wie `sheet`, eine numerische `position` (0..3) wie
@@ -85,6 +87,17 @@ module Animations
     end
   end
 
+  # C13: Texturname der Animation. F9 pflegt `sheet`, XP-Altdaten nennen es
+  # `animation_name`. Leer/fehlend ergibt nil: die Partikel bleiben dann
+  # farbig statt texturiert. Der Name wird unverändert ans Backend gegeben -
+  # ist die Textur nicht geladen, zeichnet Gfx.box automatisch farbig weiter.
+  def sheet(defi)
+    return nil unless defi.is_a?(Hash)
+
+    name = (defi['sheet'] || defi['animation_name']).to_s.strip
+    name.empty? ? nil : name
+  end
+
   # Die reine Beschreibung - ohne Effects/Sound, damit sie prüfbar bleibt.
   def werte(defi)
     h = defi.is_a?(Hash) ? defi : {}
@@ -92,15 +105,22 @@ module Animations
     bilder = [(h['frames'] || h['frame_max'] || STANDARD_BILDER).to_i, 1].max
     dauer = (h['duration'] || bilder * 6).to_i
     dauer = bilder * 6 if dauer <= 0
+    textur = sheet(h)
+    # Mit Textur und ohne eigens gepflegte Farbe gilt Weiss, damit die Textur
+    # unverfärbt erscheint; eine gepflegte Farbe tönt sie weiterhin.
+    farbe = if h.key?('color') then h['color'].to_i
+            elsif textur then 0xFFFFFF
+            else STANDARD_FARBE end
     {
       'position' => pos,
-      'color' => h.key?('color') ? h['color'].to_i : STANDARD_FARBE,
+      'color' => farbe,
       'count' => (bilder * 4).clamp(4, 64),
       'life' => (dauer / FRAME_RATE).clamp(0.1, 3.0),
       'speed' => pos == 'screen' ? 3.2 : 2.4,
       'size' => pos == 'screen' ? 0.22 : 0.14,
       'offset' => VERSATZ.fetch(pos, 0.0),
-      'screen' => pos == 'screen'
+      'screen' => pos == 'screen',
+      'sheet' => textur
     }
   end
 
@@ -117,7 +137,8 @@ module Animations
     end
     if defined?(Effects) && Effects.respond_to?(:burst)
       Effects.burst(px, py, pz, color: w['color'], count: w['count'],
-                    speed: w['speed'], size: w['size'], life: w['life'])
+                    speed: w['speed'], size: w['size'], life: w['life'],
+                    texture: w['sheet'])
     end
     klang = se(defi)
     if klang && defined?(Rune::Sound) && Rune::Sound.respond_to?(:play)
