@@ -556,9 +556,13 @@ Bereiche: `Engine`, `Editor`, `Ruby`, `Tests`, `Werkzeuge`, `Doku`.
 - **Startkarte festlegen:** Rechtsklick → `maptree_set_start` übernimmt die
   Startposition der Karte (`map["start"]`, sonst Kartenmitte) und schreibt
   `system.json` über `project_start_prepare`; Startkarte fett, Menü-Häkchen,
-  3D-Marker aufgefrischt.
-- Offen (Folgeschritte): Kopieren/Einfügen, Neue Karte als Unterkarte,
-  Mehrfachauswahl.
+  3D-Marker aufgefrischt. (Statuszeile nutzt `.c_str()` — `status_mode` nimmt
+  `const wchar_t*`, kein `std::wstring`.)
+- **Neue Karte als Unterkarte:** Rechtsklick → `open_map_new(parent_file)` merkt
+  die Elternkarte vor; nach dem Anlegen hängt `apply_new_from_dlg` die neue Karte
+  mit derselben Zielrechnung wie Drag&Drop hinter die Elternkarte (Tiefe =
+  Eltern+1, `maptree_move` speichert Tiefen + Reihenfolge). Stub-geprüft.
+- Offen (Folgeschritte): Kopieren/Einfügen, Mehrfachauswahl.
 - Betroffene Stellen: `src/editor/map_tree.h`, `src/editor/editor_main.cpp`,
   `tools/editor_workflow_test.cpp`.
 

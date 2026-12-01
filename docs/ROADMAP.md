@@ -591,9 +591,9 @@ die gewählte Form steht in `editor_settings.json`. Tests: `tools/json_test.cpp`
 
 - **Heute:** Neu/Umbenennen/Löschen, Doppelklick = Eigenschaften, Rechtsklick
   wählt; Ein-/Ausrücken per Tab/Kontextmenü; ✅ **Drag&Drop-Umhängen**;
-  ✅ **Als Startkarte festlegen**.
+  ✅ **Als Startkarte festlegen**; ✅ **Neue Karte als Unterkarte**.
 - **Ausbau (XP-Verhalten):**
-  - Rechtsklick: **Neue Karte als Unterkarte**, **Kopieren/Einfügen**, Löschen,
+  - Rechtsklick: ✅ Neue Karte als Unterkarte, **Kopieren/Einfügen**, Löschen,
     Eigenschaften, ✅ Startkarte festlegen.
   - ✅ **Karten per Drag&Drop umhängen** (Elternkarte wechseln): Ziehen eines
     Knotens hängt den ganzen Teilbaum als Kind der Zielkarte ein (direkt hinter
@@ -610,6 +610,11 @@ die gewählte Form steht in `editor_settings.json`. Tests: `tools/json_test.cpp`
     der Karte (`map["start"]`, sonst Kartenmitte) und schreibt `system.json`
     über dieselbe Transaktion wie der Spielerstart; Startkarte fett, Häkchen im
     Menü, 3D-Marker aufgefrischt.
+  - ✅ **Neue Karte als Unterkarte** (Rechtsklick): öffnet den Neue-Karte-Dialog
+    mit vorgemerkter Elternkarte; nach dem Anlegen wird die neue Karte direkt
+    hinter die Elternkarte gehängt (Tiefe = Eltern+1, dieselbe Zielrechnung wie
+    Drag&Drop, `maptree_move` speichert Tiefen + Reihenfolge). Nur aktiv, wenn
+    die Elternkarte noch Platz in der Tiefe hat.
   - Karten-Gruppen/Ordner, Startkarte fett (✅), Icon je Karte.
   - Mehrfachauswahl für Löschen/Verschieben.
 

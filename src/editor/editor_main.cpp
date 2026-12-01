@@ -220,6 +220,7 @@ enum {
     IDM_TREE_INDENT   = 3114,
     IDM_TREE_OUTDENT  = 3115,
     IDM_TREE_SETSTART = 3116,   // B3: Karte als Projekt-Startkarte festlegen
+    IDM_TREE_NEWCHILD = 3117,   // B3: Neue Karte als Unterkarte der markierten Karte
 };
 
 // ------------------------------------------------------------ Prefabs
@@ -396,6 +397,7 @@ struct Editor {
     std::vector<std::string> map_files;   // Dateinamen in maps/
     std::vector<std::string> map_names;   // Anzeigenamen
     std::vector<int> map_depth;           // Z8: Einrücktiefe im Kartenbaum
+    std::string map_new_parent;           // B3: Eltern-Datei für "Neue Unterkarte" (leer = oberste Ebene)
     int cur_map = -1;
     std::uint64_t map_epoch = 0, project_epoch = 0; // auch A → B → A erkennen
     rune::editor::EditorLayer layer = rune::editor::EditorLayer::Objects; // Etappe 30
@@ -761,7 +763,7 @@ bool editor_prompt_text(HWND owner, const wchar_t* title, const wchar_t* label,
 void apply_map_atmosphere_editor();
 void rebuild_map_menu();
 void open_map_props();
-void open_map_new();
+void open_map_new(const std::string& parent_file = "");   // B3: leer = oberste Ebene, sonst Unterkarte
 void delete_current_map();
 bool apply_props_from_dlg();
 bool apply_new_from_dlg();
@@ -7921,6 +7923,11 @@ LRESULT CALLBACK main_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
                         IDM_TREE_SETSTART, L"Als Startkarte festlegen");
             AppendMenuW(popup, MF_SEPARATOR, 0, nullptr);
             AppendMenuW(popup, MF_STRING, IDM_TREE_NEW, L"Neue Karte...");
+            // B3: Unterkarte unter der markierten Karte (nur wenn Platz in der Tiefe).
+            const bool kann_unterkarte = hat_tiefe &&
+                                         g.map_depth[static_cast<size_t>(idx)] < MAP_TREE_MAX_DEPTH;
+            AppendMenuW(popup, MF_STRING | (kann_unterkarte ? MF_ENABLED : MF_GRAYED),
+                        IDM_TREE_NEWCHILD, L"Neue Karte als Unterkarte...");
             AppendMenuW(popup, MF_STRING | (idx >= 0 ? MF_ENABLED : MF_GRAYED),
                         IDM_TREE_DELETE, L"Löschen");
             const int cmd = TrackPopupMenu(popup, TPM_RIGHTBUTTON | TPM_RETURNCMD,
@@ -7941,6 +7948,10 @@ LRESULT CALLBACK main_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
                 case IDM_TREE_OUTDENT:  maptree_indent(-1); break;
                 case IDM_TREE_SETSTART: if (idx >= 0) maptree_set_start(idx); break;
                 case IDM_TREE_NEW:    open_map_new(); break;
+                case IDM_TREE_NEWCHILD:
+                    if (idx >= 0 && idx < static_cast<int>(g.map_files.size()))
+                        open_map_new(g.map_files[static_cast<size_t>(idx)]);
+                    break;
                 case IDM_TREE_DELETE: if (idx >= 0) delete_current_map(); break;
                 default: break;
             }
@@ -9056,10 +9067,11 @@ bool apply_props_from_dlg() {
 }
 
 // Neue Karte: kleiner Dialog (Name, Breite, Höhe, Berge) -> JSON-Datei.
-void open_map_new() {
+void open_map_new(const std::string& parent_file) {
     if (g.props_dlg) { SetForegroundWindow(g.props_dlg); return; }   // schon offen
     cancel_object_drag();
     if (!resolve_object_edits()) return;
+    g.map_new_parent = parent_file;   // B3: Unterkarte unter dieser Eltern-Datei (leer = oberste Ebene)
 
     WNDCLASSW wc{};
     wc.lpfnWndProc = dlg_proc;
@@ -9188,6 +9200,28 @@ bool apply_new_from_dlg() {
                     L"Neue Karte", MB_OK | MB_ICONERROR);
         maptree_select_current();
         return false;
+    }
+    // B3: Neue Unterkarte direkt hinter die Elternkarte hängen (Tiefe = Eltern+1).
+    // Gleiche Zielrechnung wie das Drag&Drop-Umhängen; maptree_move speichert
+    // Tiefen und Reihenfolge und lässt die aktuelle Karte (die neue) mitwandern.
+    if (!g.map_new_parent.empty()) {
+        const std::string parent = g.map_new_parent;
+        g.map_new_parent.clear();
+        const auto pit = std::find(g.map_files.begin(), g.map_files.end(), parent);
+        const auto cit = std::find(g.map_files.begin(), g.map_files.end(), id + ".json");
+        const int n = static_cast<int>(g.map_depth.size());
+        if (pit != g.map_files.end() && cit != g.map_files.end()) {
+            const int p = static_cast<int>(pit - g.map_files.begin());
+            const int c = static_cast<int>(cit - g.map_files.begin());
+            if (p < n && c < n && g.map_depth[static_cast<size_t>(p)] < MAP_TREE_MAX_DEPTH) {
+                const int wurzel = g.map_depth[static_cast<size_t>(c)];
+                int ende = c + 1;
+                while (ende < n && g.map_depth[static_cast<size_t>(ende)] > wurzel) ++ende;
+                const int block = ende - c;
+                const int t_rest = (p >= ende) ? p - block : p;
+                maptree_move(c, t_rest + 1, g.map_depth[static_cast<size_t>(p)] + 1);
+            }
+        }
     }
     sync_object_list();
     sync_property_fields();
