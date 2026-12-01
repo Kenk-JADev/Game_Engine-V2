@@ -580,17 +580,27 @@
       "id": 1,
       "name": "Treffer",
       "animation_name": "",
-      "position": 1,
+      "sheet": "",
+      "position": "middle",
+      "frames": 4,
       "frame_max": 1,
-      "color": 16769354
+      "duration": 24,
+      "color": 16769354,
+      "se": "",
+      "desc": "Kurzer Aufblitzer am Ziel."
     },
     {
       "id": 2,
       "name": "Feuer",
       "animation_name": "",
-      "position": 1,
+      "sheet": "",
+      "position": "middle",
+      "frames": 6,
       "frame_max": 1,
-      "color": 16742954
+      "duration": 32,
+      "color": 16742954,
+      "se": "",
+      "desc": "Funkenregen in Glutrot."
     }
   ],
   "tilesets": [

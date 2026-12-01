@@ -173,19 +173,22 @@ Bereiche: `Engine`, `Editor`, `Ruby`, `Tests`, `Werkzeuge`, `Doku`.
 - Betroffene Stellen: `src/main.cpp`, `src/core/window.cpp`, `game/main.rb`,
   `tools/encounter_test.rb`, `docs/WINDOWS_BATTLE_LIVE_TEST.md`.
 
-### [Engine] Drei F9-Register haben noch keine Spielwirkung — offen (Feature-Fehlend)
-- Symptom: F9 pflegt seit Etappe 41 alle 13 XP-Register. `animations`,
-  `tilesets` und `system` werden vollständig gespeichert, das Spiel liest sie
-  aber nicht. Die Hinweiszeile im Dialog sagt das ausdrücklich
-  ("noch ohne Wirkung").
+### [Engine] Zwei F9-Register haben noch keine Spielwirkung — offen (Feature-Fehlend)
+- Symptom: F9 pflegt seit Etappe 41 alle 13 XP-Register. `tilesets` und
+  `system` werden vollständig gespeichert, das Spiel liest sie aber nicht.
+  Die Hinweiszeile im Dialog sagt das ausdrücklich ("noch ohne Wirkung").
 - erledigt (B5): `weapons`, `armors` und `classes` wirken. Eine Waffe zählt am
   Waffenplatz (nicht mehr am Datenfeld `kind`, das F9 als Waffenart pflegt),
   Rüstungen beachten ihren Platz (`shield/head/body` -> Rüstung, `accessory`
   -> Schmuck), die Klasse begrenzt die erlaubte Ausrüstung und ihre
   Kampfposition dämpft körperliche Treffer (100/85/70 %).
-- Vermutung/Analyse: Es fehlt die Engine-Seite: Animations-Darstellung (20g),
-  benannte Boden-Vorlagen für F7 und Systemwerte (Startparty, Titel-/Kampf-
-  musik, SE). Offen bleibt außerdem die XP-Lernliste der Klasse beim
+- erledigt (B5): `animations` steuert den Effekt in Kampf (XP 337) und Karte
+  (XP 207) über `game/engine/animations.rb`. Offen bleibt dort nur das Bild:
+  `sheet` braucht Textur-Partikel im Backend, gezeichnet wird der Partikeleffekt
+  in der gepflegten Farbe.
+- Vermutung/Analyse: Es fehlt die Engine-Seite: benannte Boden-Vorlagen für F7
+  und Systemwerte (Startparty, Titel-/Kampfmusik, SE). Offen bleibt außerdem
+  die XP-Lernliste der Klasse beim
   Stufenaufstieg (`Party.level_up!`) — F9 hat dafür noch kein Feld. Die
   typisierte Schicht aus Etappe 40 (`game/engine/rpg/`) zeigt das Zielmodell,
   ist aber nicht angeschlossen.

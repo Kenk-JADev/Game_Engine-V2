@@ -569,6 +569,14 @@ einzeln('change_fog_opacity', { 'opacity' => 120 })
 gleich(120, MapEffects.fog[:opacity], 'Nebeldeckkraft gesetzt (XP 206)')
 einzeln('show_animation', { 'target' => 'player', 'animation_key' => 'fx/rune_burst' })
 check('Animation erzeugt Partikel (XP 207)') { Effects::PARTS.size >= 20 }
+# B5: nennt der Befehl eine gepflegte Animation, steuert sie den Effekt.
+Effects::PARTS.clear
+einzeln('show_animation', { 'target' => 'player', 'animation_key' => 'Feuer' })
+check('F9-Animation steuert Menge und Dauer (XP 207)') do
+  eintrag = Database.database['animations'].find { |a| a['name'] == 'Feuer' }
+  Effects::PARTS.size == eintrag['frames'] * 4 &&
+    Effects::PARTS.all? { |p| (p[:max] - eintrag['duration'] / 40.0).abs < 1e-9 }
+end
 einzeln('change_transparent_flag', { 'transparent' => true })
 check('Spieler transparent (XP 208)') { $game_player.transparent == true }
 einzeln('prepare_transition', { 'transition_key' => 'transition/rune_fade' })

@@ -25,6 +25,7 @@ module Backend
   # selbst sind ausgenommen (Loader bzw. reine Analyse).
   ROLLEN = {
     # ---- Backend: 3D-/RGSS-Primitive, Zustand, Daten, Loader/Brücken ----
+    'animations'        => :backend, # B5: F9-Animationsdaten -> Partikeleffekt
     'audio_files'       => :backend, # WAV-Dateien für Audio.bgm/se
     'data'              => :backend, # Database (JSON-Quelle)
     'fade'              => :backend, # Bildschirm-Blende (Rune::Gfx)

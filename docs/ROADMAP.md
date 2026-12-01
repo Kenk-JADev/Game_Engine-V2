@@ -620,8 +620,8 @@ die gewählte Form steht in `editor_settings.json`. Tests: `tools/json_test.cpp`
 - **Heute:** 13 Register in XP-Reihenfolge, Liste links/ Formular rechts.
   F9 ist jetzt **scrollbar und am Rand veränderbar** (Rand-Resize, Rad/Shift-Rad,
   DPI-Wechsel, Fokus-Nachführung, Tabulator) — untere Knöpfe bleiben auf kleinen
-  Schirmen und bei 150–200 % DPI erreichbar. Drei Register ohne Spielwirkung
-  (animations/tilesets/system).
+  Schirmen und bei 150–200 % DPI erreichbar. Zwei Register ohne Spielwirkung
+  (tilesets/system).
 - **Ausbau:**
   - ✅ **Scrollbarer, resizable F9-Dialog** über dasselbe Framework wie F6
     (`event_view_win.h`). ✅ **F7 (Tileset) ebenso**: der alte feste Rahmen von
@@ -670,10 +670,20 @@ die gewählte Form steht in `editor_settings.json`. Tests: `tools/json_test.cpp`
     front/middle/back = 100/85/70 %). `Scene_Equip` bietet nur noch erlaubte
     Stücke an und meldet Ablehnungen. Kopflos geprüft in `tools/combat_test.rb`,
     `tools/party_test.rb`, `tools/battle_a6_test.rb`.
-  - Spielwirkung der restlichen drei Register (animations/tilesets/system) — eng
-    mit Teil A verzahnt; Hinweiszeile „noch ohne Wirkung" entfällt dann je
-    Register. Offen bleibt außerdem die XP-Lernliste der Klasse (F9 hat dafür
-    noch kein Feld).
+  - ✅ **Spielwirkung für Animationen.** `game/engine/animations.rb` liest den
+    Eintrag (Nummer, Name oder Schlüssel) und macht daraus eine Effekt-
+    beschreibung: `frames` → Partikelzahl (4..64), `duration` → Lebensdauer in
+    Sekunden (Frames/40), `position` → Höhenversatz bzw. Bildschirmmitte,
+    `color` → Farbe, `se` → Klang (auch XP-AudioFile mit Lautstärke). Kampf
+    (XP 337, `Battle.animation_an`/`animation_at`) und Karte (XP 207,
+    `MapEffects.show_animation`) spielen dieselbe Beschreibung; ein unbekannter
+    Schlüssel bleibt beim bisherigen Standard. XP-Altdaten gelten weiter
+    (`frame_max`, numerische `position` 0..3). Gezeichnet wird der Partikeleffekt —
+    `sheet` ist als Bild gepflegt, braucht aber Textur-Partikel im Backend
+    (Backlog). Kopflos geprüft in `tools/animations_test.rb`.
+  - Spielwirkung der restlichen zwei Register (tilesets/system) — eng mit Teil A
+    verzahnt; Hinweiszeile „noch ohne Wirkung" entfällt dann je Register. Offen
+    bleibt außerdem die XP-Lernliste der Klasse (F9 hat dafür noch kein Feld).
   - ✅ **Doppelklick** auf einen Eintrag stellt den Fokus ins erste bearbeitbare
     Formularfeld; **Rechtsklick** öffnet ein Kontextmenü Neu/Kopieren/Löschen
     (Kopieren dupliziert mit neuer freier ID, portabel `database_duplicate_entry`,

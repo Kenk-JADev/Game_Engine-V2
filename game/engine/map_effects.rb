@@ -16,6 +16,8 @@
 #  einmal; update/draw sind ohne Rune::Gfx/Camera stille No-Ops.
 # ============================================================================
 
+require 'animations' # B5: F9-Register Animationen (XP 207 spielt dieselben Daten)
+
 module MapEffects
   @scroll = nil            # { x:, z:, rest:, dauer:, von_x:, von_z:, ziel_x:, ziel_z: }
   @fog = { color: 0xBFD8EC, opacity: 0, tone: { r: 0, g: 0, b: 0, gray: 0 } }
@@ -109,7 +111,12 @@ module MapEffects
       pos = target_position(target, event)
       return false unless pos
       x, y, z = pos
-      if defined?(Effects)
+      # B5: eine gepflegte Animation (Name/Nummer) steuert den Effekt; ein
+      # unbekannter Schlüssel bleibt beim bisherigen Standard-Burst.
+      defi = Animations.defi(animation_key)
+      if defi
+        Animations.spiele(x, y + 1.0, z, defi)
+      elsif defined?(Effects)
         Effects.burst(x, y + 1.0, z, color: 0x7FE0FF, count: 20, speed: 2.6, life: 0.8)
       end
       Rune::Log.info("MapEffects: Animation '#{animation_key}' bei #{target}") if defined?(Rune::Log)

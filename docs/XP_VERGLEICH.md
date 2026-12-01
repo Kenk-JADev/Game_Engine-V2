@@ -158,7 +158,7 @@ Details: `docs/ETAPPE_41_F9_DATENBANK.md`.
 | Enemies | Gegner (14 Felder, neu: Farbe/Beschreibung) | liest | ✅ |
 | Troops | Truppen (4 Felder) | liest | ✅ |
 | States | Zustände (6 Felder, 10 Arten) | liest | ✅ |
-| Animations | Animationen (8 Felder) | vorbereitet | ⚠️ |
+| Animations | Animationen (8 Felder); Partikeleffekt aus frames/duration/position/se/color, `sheet` wartet auf Textur-Partikel | liest | ✅ |
 | Tilesets | Tilesets (6 Felder); Karten-Gelände weiter in F7 | vorbereitet | ⚠️ |
 | Common Events | Gem. Events (5 Felder inkl. Befehlsliste als JSON) | liest | ✅ |
 | System | System als Einzeldatensatz (6 Felder); Projektstart weiter in `system.json` | vorbereitet | ⚠️ |

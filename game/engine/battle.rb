@@ -56,6 +56,7 @@
 
 require 'combat'   # A6: XP-Kampfmathematik (Elemente/Ränge/Treffer/Streuung)
 require 'enemy_ai' # A6: Gegner-Aktionstabelle (XP RPG::Enemy::Action)
+require 'animations' # B5: F9-Register Animationen (Farbe/Bilder/Dauer/Position/SE)
 
 module Battle
   # Ein Kämpfer (XP: Game_Battler - hier Helden wie Gegner in einer Klasse,
@@ -659,11 +660,8 @@ module Battle
   # A6: Animationsdefinition aus der Datenbank (XP: RPG::Animation).
   def self.animation_def(id)
     return nil if id.nil? || id.to_i.zero?
-    return nil unless defined?(::Database) && ::Database.respond_to?(:database)
-    db = ::Database.database
-    return nil unless db.is_a?(Hash)
 
-    Array(db['animations']).find { |a| a.is_a?(Hash) && a['id'].to_i == id.to_i }
+    Animations.defi(id)
   end
 
   # A6: XP animation1_id wirkt auf den Anwender, animation2_id auf das Ziel.
@@ -705,10 +703,9 @@ module Battle
     pos = kaempfer_position(battler)
     return unless pos
 
-    defi = animation_def(id)
-    farbe = defi && defi['color'] ? defi['color'].to_i : 0xFFE14A
     x, y, z = pos
-    Effects.burst(x, y, z, color: farbe, count: 16, speed: 2.4, life: 0.6)
+    # B5: die gepflegte Animation steuert Farbe, Menge, Dauer, Höhe und Klang.
+    Animations.spiele(x, y, z, animation_def(id))
     Rune::Log.info("Battle: Animation #{id} auf #{battler.name}")
   end
 
@@ -724,7 +721,8 @@ module Battle
     pos = enemy_positions.find { |(_x, _y, _z, g)| g.equal?(battler) }
     return unless pos
     x, y, z, = pos
-    Effects.burst(x, y, z, color: 0xFFE14A, count: 16, speed: 2.4, life: 0.6)
+    # B5: nennt der Befehl eine gepflegte Animation, gilt sie; sonst der Standard.
+    Animations.spiele(x, y, z, Animations.defi(key))
     Rune::Log.info("Battle: Animation '#{key}' auf #{battler.name}") if key
   end
 
