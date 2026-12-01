@@ -742,14 +742,24 @@ Bereiche: `Engine`, `Editor`, `Ruby`, `Tests`, `Werkzeuge`, `Doku`.
   Der Titel zeichnet eine XP-Titelszene über `Graphics.draw`. Fallback bleibt:
   Engine-Scene_Map/kein Fiber → eingebautes Menü unverändert; stirbt der XP-Fiber,
   übernimmt die Engine-UI wieder (`main_active?` → false).
-- Tests: `tools/xp_ui_test.rb` (14 Checks, lädt echtes main.rb ohne Kaltstart).
+- Tests: `tools/xp_ui_test.rb` (18 Checks, lädt echtes main.rb ohne Kaltstart).
   WASI --all 73 OK/7 bekannte Grenzen, keine Regression (encounter_test grün).
-- Bewusst offen (Stufe S7): Der Default-Projektstart nutzt noch die Engine-
-  `Scene_Map`. Ein direkter Wechsel auf `XP::Scene_Map` lässt aktuell XP- und
-  Engine-Begegnungsverarbeitung kollidieren (Doppelverarbeitung, per Test
-  bestätigt und zurückgenommen). Diese Verzahnung zu entflechten ist die nächste
-  Stufe; die UI-Deferral-Mechanik ist dafür vorbereitet.
-- Betroffene Stellen: `game/main.rb` (`menu_szene?`, Esc-Block, Titel-Draw),
+- Custom-Code-Schutz: Erkennung über Vererbungskette (`is_a?(XP::Scene_Map)` /
+  `ancestors`), damit Entwickler-Unterklassen und Reopens von XP-Szenen korrekt
+  deferralisieren; eigene Nicht-XP-Szenen fallen auf den Engine-Pfad zurück.
+  Ladereihenfolge schützt Overrides (Defaults vor eigenen Projekt-Skripten).
+- S8-Grundlage: `XP::Spriteset_Map#initialize` stürzte an `$game_map.autotile_names[i]`
+  (nil) ab. Die Game_Map-Brücke liefert jetzt sichere Leerwerte
+  (`autotile_names/tileset_name/data/priorities`); das 3D-Terrain zeichnet die
+  Engine (Tilemap-Adapter = No-Op). Test: `tools/xp_boot_test.rb`.
+- Bewusst offen (Stufe S7/S8): Default-Projektstart noch Engine-`Scene_Map`.
+  Empirisch geprüft: Kampf startet korrekt, Frame-Reihenfolge vermeidet doppelte
+  Menü-/Flag-Verarbeitung. Offen ist die Kampf-Verzahnung (bei Engine-Kampf bleibt
+  `$scene = XP::Scene_Map`, dessen `update` liefe weiter → Karte anhalten bzw. auf
+  Kampf-Szene schalten, S8) und die Windows-Sichtprüfung der Spriteset-Renderung.
+  Erst dann `ensure_main_scene!` auf `XP::Scene_Map` umstellen.
+- Betroffene Stellen: `game/main.rb` (`menu_szene?`, Esc-Block, Titel-Draw,
+  `xp_map_scene?`/`xp_menu_scene?`), `game/engine/xp_boot.rb` (Game_Map-Brücke),
   `docs/architecture.md` („UI-Deferral an die XP-Defaultscripts").
 
 ### [Engine] Spielstand ohne RGSS-Zustand, Slot-Vorschau ohne Gesichter, touch nicht atomar — erledigt (A9)

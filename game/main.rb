@@ -652,11 +652,13 @@ end
   # B-XP: Eine XP-UI-Szene steht (Menue/Titel/Datei/Laden/... - alles ausser
   # Scene_Map). Sie bekommt den Frame und haelt die Welt an, genau wie die
   # Engine-Scene_Selectable. Scene_Map treibt die Karte, kein UI-Overlay.
+  # Custom-Code: auch Entwickler-Unterklassen einer XP-Szene zaehlen (die
+  # Vererbungskette wird geprueft, nicht nur der exakte Klassenname).
   def self.xp_menu_scene?
     return false unless xp_ui_active? && $scene
+    return false if xp_map_scene?
 
-    name = $scene.class.name.to_s
-    name.start_with?('XP::') && name != 'XP::Scene_Map'
+    $scene.class.ancestors.any? { |a| a.name.to_s.start_with?('XP::') }
   rescue StandardError
     false
   end
@@ -665,8 +667,11 @@ end
   # oeffnet sie das Menue selbst (Input::B -> $game_temp.menu_calling ->
   # Scene_Menu). Nur in DIESEM Fall darf das eingebaute Esc-Menue nicht
   # darueberliegen - treibt die Engine-Scene_Map, bleibt es der Fallback.
+  # is_a? erkennt auch `class MyMap < XP::Scene_Map` (Custom-Code).
   def self.xp_map_scene?
-    xp_ui_active? && $scene && $scene.class.name.to_s == 'XP::Scene_Map'
+    return false unless xp_ui_active? && $scene && defined?(XP::Scene_Map)
+
+    $scene.is_a?(XP::Scene_Map)
   rescue StandardError
     false
   end

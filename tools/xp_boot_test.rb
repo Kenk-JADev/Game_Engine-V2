@@ -249,6 +249,14 @@ end
 check('$game_map.encounter_list/step -> Game.map') do
   $game_map.encounter_list == ['waldweg'] && $game_map.encounter_step == 25
 end
+check('B-XP/S8: Spriteset_Map-Felder liefern sichere Leerwerte (kein nil[])') do
+  # XP::Spriteset_Map liest autotile_names[i] & Co. Das 3D-Terrain zeichnet die
+  # Engine (Tilemap-Adapter = No-Op), darum leere Felder statt nil-Absturz.
+  $game_map.autotile_names.is_a?(Array) && $game_map.autotile_names.size == 7 &&
+    $game_map.autotile_names.all? { |n| n.is_a?(String) } &&
+    $game_map.tileset_name.is_a?(String) &&
+    $game_map.data.nil? && $game_map.priorities.nil?
+end
 check('$game_map.event per ID und Name') do
   Game.events = [FakeEvent.new(7, 'Wache', 10.0, 12.0)]
   $game_map.event(7)&.name == 'Wache' && $game_map.event('Wache')&.id == 7

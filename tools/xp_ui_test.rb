@@ -162,5 +162,29 @@ check('XP::Scene_Menu unterdrückt das Esc-Menü nicht doppelt (UI-Szene)') do
   Game.menu_szene? && Game.xp_map_scene? == false
 end
 
+puts '== B-XP: Custom-Code (Entwickler-Overrides im Script-Editor) =='
+# Entwickler dürfen XP-Szenen unterklassen oder überschreiben. Die Erkennung
+# muss die Vererbungskette prüfen, nicht nur den exakten Klassennamen.
+class MyMapScene < XP::Scene_Map; end
+class MyMenuScene < XP::Scene_Menu; end
+check('Entwickler-Unterklasse von XP::Scene_Map wird als Karte erkannt') do
+  $scene = MyMapScene.new
+  Game.xp_map_scene? && Game.xp_menu_scene? == false
+end
+check('Entwickler-Unterklasse von XP::Scene_Menu wird als UI-Szene erkannt') do
+  $scene = MyMenuScene.new
+  Game.xp_menu_scene? && Game.menu_szene? && Game.xp_map_scene? == false
+end
+check('Entwickler überschreibt XP::Scene_Menu (Reopen) — bleibt UI-Szene') do
+  XP::Scene_Menu.class_eval { def custom_marker = true }
+  $scene = XP::Scene_Menu.new
+  $scene.custom_marker && Game.xp_menu_scene? && Game.menu_szene?
+end
+check('Eigene Nicht-XP-Szene fällt auf den Engine-Pfad zurück') do
+  eigene = Class.new(Scene_Selectable).new
+  $scene = eigene
+  Game.xp_menu_scene? == false && Game.menu_szene? == true
+end
+
 puts($fail.zero? ? 'XP-UI-TEST OK (0 Fehler)' : "XP-UI-TEST FEHLGESCHLAGEN (#{$fail} Fehler)")
 exit($fail.zero? ? 0 : 1)

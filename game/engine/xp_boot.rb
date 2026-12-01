@@ -559,6 +559,18 @@ module XPBoot
         defined?(Game) && Game.respond_to?(:gy) ? Game.gy(x.to_f, z.to_f).to_f.round : 0
       end
 
+      # B-XP/S8: Spriteset_Map (027) baut ein 2D-Tilemap aus diesen Feldern.
+      # Das 3D-Terrain zeichnet die Engine, der Tilemap-Adapter ist ein No-Op
+      # (A10). Damit XP::Scene_Map.main nicht an `nil[i]` abstürzt, liefert die
+      # Brücke sichere Leerwerte: kein 2D-Kachelraster, keine Autotiles. Ein
+      # Projekt darf sie überschreiben (Custom-Code), wenn es 2D-Daten nutzt.
+      def tileset_name
+        (Game.map || {}).dig('terrain', 'tileset').to_s
+      end
+
+      def autotile_names = Array.new(7, '')
+      def data = nil
+      def priorities = nil
 
       def encounter_list
         enc = (Game.map || {})['encounters']

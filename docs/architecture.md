@@ -1757,13 +1757,31 @@ Fiber), bleibt das eingebaute Esc-Menü und die Engine-Szenen unverändert. Stir
 der XP-Fiber, fällt `Scripts.main_active?` auf false und damit `xp_ui_active?` —
 die Engine-UI übernimmt wieder. Kopflos geprüft: `tools/xp_ui_test.rb`.
 
-**Bewusst offen (Stufe S7):** Der Default-Projektstart nutzt noch die Engine-
-`Scene_Map` (`ensure_main_scene!`). Ein direkter Wechsel auf `XP::Scene_Map`
-lässt derzeit die XP-eigene Ereignis-/Begegnungsverarbeitung (`Scene_Map#update`)
-mit der der Engine (`Game.update`) kollidieren — Doppelverarbeitung von
-Begegnungen. Diese Verzahnung zu entflechten (eine Seite verarbeitet, die andere
-liest nur) ist die nächste Stufe, bevor der Default-Projektstart vollständig auf
-den XP-Szenen läuft. Die UI-Deferral-Mechanik oben ist dafür bereits vorbereitet.
+**Custom-Code (Entwickler-Overrides):** Die Erkennung prüft die Vererbungs-
+kette, nicht nur den exakten Klassennamen: `xp_map_scene?` nutzt
+`$scene.is_a?(XP::Scene_Map)`, `xp_menu_scene?` die `ancestors` — damit werden
+auch Entwickler-Unterklassen (`class MyMap < XP::Scene_Map`) und Reopens
+(`XP::Scene_Menu.class_eval`) korrekt deferralisiert. Eigene Nicht-XP-Szenen
+fallen auf den Engine-Pfad (`Scene_Selectable`) zurück. Die Ladereihenfolge
+schützt Overrides: `XPBoot.load!` (Defaults) läuft vor `Scripts.run_startup`
+(eigene Projekt-Skripte), eigene Skripte gewinnen also. Geprüft in
+`tools/xp_ui_test.rb` (Abschnitt „Custom-Code").
+
+**Bewusst offen (Stufe S7/S8):** Der Default-Projektstart nutzt noch die Engine-
+`Scene_Map` (`ensure_main_scene!`). Der direkte Wechsel auf `XP::Scene_Map`
+wurde empirisch untersucht: Der Kampf startet korrekt (Engine `battle_start`
+setzt den Zähler zurück, XP löst nicht doppelt aus), und die Frame-Reihenfolge
+(XP-Fiber zuerst, leert `$game_temp`-Flags, dann `TempActions`) vermeidet
+doppelte Menü-/Flag-Verarbeitung. Der konkrete Absturz war
+`XP::Spriteset_Map#initialize` → `$game_map.autotile_names[i]` an `nil`; die
+Game_Map-Brücke liefert jetzt sichere Leerwerte (`autotile_names/tileset_name/
+data/priorities`, S8-Grundlage, `tools/xp_boot_test.rb`). Offen bleibt die
+Kampf-Verzahnung: Startet die Engine einen Kampf, bleibt `$scene = XP::Scene_Map`
+und dessen `update` liefe während des Kampfes weiter — hier muss die Karte
+angehalten bzw. auf die Kampf-Szene umgeschaltet werden (S8), bevor
+`ensure_main_scene!` auf `XP::Scene_Map` umgestellt wird. Zusätzlich ist die
+Spriteset-Renderung (2D-Sprites über der 3D-Welt) nur per Windows-Sichtprüfung
+endgültig verifizierbar. Die UI-Deferral-Mechanik ist dafür vorbereitet.
 
 **$game_temp:** `message_text/message_proc/common_event_id/player_passable/
 transition_processing/...` - flüchtig pro `RGSS.reset!`, das jetzt

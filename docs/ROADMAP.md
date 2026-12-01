@@ -100,10 +100,16 @@ jetzt XP-Szenen als UI-Besitzer: `Game.xp_ui_active?`/`xp_menu_scene?`/
 das eingebaute Esc-Menü öffnet nur noch ohne treibende `XP::Scene_Map` (die
 XP-Scene_Map öffnet das Menü selbst). Der Titel zeichnet XP-Fenster über
 `Graphics.draw`. Fallback (Engine-Szenen/Esc-Menü) bleibt garantiert, auch wenn
-der XP-Fiber stirbt. Kopflos geprüft (`tools/xp_ui_test.rb`, 14 Checks).
-**Offen (S7):** Default-Projektstart noch Engine-`Scene_Map`; der direkte Wechsel
-auf `XP::Scene_Map` kollidiert aktuell in der Begegnungsverarbeitung (Doppel-
-verarbeitung) und muss erst entflochten werden. Details: `docs/architecture.md`
+der XP-Fiber stirbt. **Custom-Code geschützt:** Erkennung über die Vererbungs-
+kette (`is_a?`/`ancestors`), damit Entwickler-Unterklassen/Reopens von XP-Szenen
+deferralisieren; Ladereihenfolge Defaults vor eigenen Skripten. Kopflos geprüft
+(`tools/xp_ui_test.rb`, 18 Checks).
+**Offen (S7/S8):** Default-Projektstart noch Engine-`Scene_Map`. Der konkrete
+Absturz (`Spriteset_Map` → `autotile_names` nil) ist per Game_Map-Brücke behoben
+(S8-Grundlage, `tools/xp_boot_test.rb`); Kampf startet korrekt, Frame-Reihenfolge
+vermeidet doppelte Flags. Offen: Kampf-Verzahnung (Karte bei Engine-Kampf
+anhalten/auf Kampf-Szene schalten) + Windows-Sichtprüfung der Spriteset-Renderung,
+dann `ensure_main_scene!` auf `XP::Scene_Map`. Details: `docs/architecture.md`
 („UI-Deferral an die XP-Defaultscripts").
 
 ## A1. Datenmodell `$data_*` und `RPG::*` — Priorität: Hoch — ✅ umgesetzt
