@@ -124,7 +124,7 @@ check('gemeinsame Events werden gelesen, auch mit leerem Schalterfeld') do
     Database.common_event('ereignis_1').is_a?(Hash)
 end
 
-puts '== Vorbereitete Register bleiben wirkungslos =='
+puts '== Register ohne Spielwirkung (Tilesets) und Startparty =='
 Party.setup(VOLLE_DB)
 check('Party entsteht nur aus Helden, nicht aus Klassen oder Ausrüstung') do
   Party.actors.size == 1 && Party.actors.first.id == 'held_1' &&
@@ -134,12 +134,30 @@ check('Waffen und Rüstungen verändern die Heldenwerte nicht') do
   held = Party.actors.first
   held.atk == 10 && held.def == 8 && held.spi == 6 && held.agi == 8
 end
-check('Startparty im System-Abschnitt ändert die Mitglieder nicht') do
-  Party.actors.map(&:id) == ['held_1']
+# B5: die Startparty wird jetzt gelesen (F9 `party`, XP `party_members`).
+ZWEI_HELDEN = [F9_HELD, F9_HELD.merge('id' => 'held_2', 'name' => 'Zweit')].freeze
+check('Startparty im System-Register wählt die Mitglieder') do
+  Party.setup(VOLLE_DB.merge('actors' => ZWEI_HELDEN,
+                             'system' => { 'party' => ['held_2'] }))
+  ergebnis = Party.actors.map(&:id) == ['held_2'] && !Party.held('held_1').nil?
+  Party.setup(VOLLE_DB)
+  ergebnis
 end
-check('Animationen und Tilesets werfen keine Fehler beim Zugriff') do
-  Database.database['animations'].first['frames'] == 4 &&
-    Database.database['tilesets'].first['tile'] == 1.0
+check('XP-party_members zählt 1-basiert') do
+  Party.setup(VOLLE_DB.merge('actors' => ZWEI_HELDEN,
+                             'system' => { 'party_members' => [2] }))
+  ergebnis = Party.actors.map(&:id) == ['held_2']
+  Party.setup(VOLLE_DB)
+  ergebnis
+end
+check('ohne Startparty bleiben alle Helden Mitglieder') do
+  Party.setup(VOLLE_DB.merge('actors' => ZWEI_HELDEN, 'system' => { 'party' => [] }))
+  ergebnis = Party.actors.map(&:id) == %w[held_1 held_2]
+  Party.setup(VOLLE_DB)
+  ergebnis
+end
+check('Tilesets werfen keine Fehler beim Zugriff') do
+  Database.database['tilesets'].first['tile'] == 1.0
 end
 
 puts '== F9-Vorgaben sind spielbar =='

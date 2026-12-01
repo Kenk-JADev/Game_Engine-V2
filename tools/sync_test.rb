@@ -203,7 +203,13 @@ check('verdrahtete Register editieren nur echte database.json-Schlüssel') do
   BEREICHE.each_with_index.all? do |bereich, index|
     next true unless bereich[:engine] == 'Wired'
 
-    daten_keys = DATEN.fetch(bereich[:key], []).flat_map(&:keys).uniq
+    # B5: System ist ein Einzeldatensatz (Hash), alle anderen sind Listen.
+    roh = DATEN.fetch(bereich[:key], [])
+    daten_keys = if roh.is_a?(Hash)
+                   roh.keys
+                 else
+                   Array(roh).flat_map { |e| e.is_a?(Hash) ? e.keys : [] }.uniq
+                 end
     katalog_felder(index).all? { |f| f[:optional] || daten_keys.include?(f[:key]) }
   end
 end

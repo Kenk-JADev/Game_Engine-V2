@@ -53,6 +53,7 @@ module Backend
     'scripts'           => :backend, # Script-Lader + Main-Fiber (089)
     'sounds'            => :backend, # prozedurale Sounds
     'state'             => :backend, # GameState (Schalter/Variablen/Self-Switches)
+    'system_settings'   => :backend, # B5: F9-Systemdaten -> Startparty/Ton
     'terrain_api'       => :backend, # Terrain-API (3D)
     'textures'          => :backend, # Textur-Verwaltung
     'ui'                => :backend, # UI-Zeichnen -> Rune::Gfx

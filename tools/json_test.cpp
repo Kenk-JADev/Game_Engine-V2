@@ -1365,6 +1365,16 @@ void database_catalog_tests(const std::string& wurzel) {
         check("B5: Rüstungsfelder der Engine (slot/def/spi/agi/eva)",
               hat_feld(5, "slot") && hat_feld(5, "def") && hat_feld(5, "spi") &&
               hat_feld(5, "agi") && hat_feld(5, "eva"));
+        check("B5: System-Register ist verdrahtet und nennt die Felder der Engine",
+              database_area(12).engine == DatabaseEngineState::Wired &&
+              database_area(12).kind == DatabaseAreaKind::Object &&
+              hat_feld(12, "party") && hat_feld(12, "title_bgm") &&
+              hat_feld(12, "battle_bgm") && hat_feld(12, "gameover_me") &&
+              hat_feld(12, "cursor_se") && hat_feld(12, "cancel_se"));
+        check("B5: Animationen sind verdrahtet und pflegen frames/duration/se",
+              database_area(9).engine == DatabaseEngineState::Wired &&
+              hat_feld(9, "frames") && hat_feld(9, "duration") &&
+              hat_feld(9, "position") && hat_feld(9, "se") && hat_feld(9, "sheet"));
         check("B5: Kampfpositionen und Rüstungsplätze wie in der Engine",
               database_positions() == std::vector<std::string>{"front", "middle", "back"} &&
               database_armor_slots() ==
@@ -1389,6 +1399,15 @@ void database_catalog_tests(const std::string& wurzel) {
             const DatabaseArea& area = database_area(i);
             if (area.engine != DatabaseEngineState::Wired) continue;
             const JsonValue* list = demo.find(area.key);
+            // B5: System ist ein Einzeldatensatz, alle anderen sind Listen.
+            if (area.kind == DatabaseAreaKind::Object) {
+                if (!list || !list->is_obj() || list->obj.empty()) { wired_present = false; continue; }
+                for (const DatabaseFieldSpec& spec : database_area_fields(i)) {
+                    if (spec.optional) continue;
+                    if (!list->find(spec.key)) covered = false;
+                }
+                continue;
+            }
             if (!list || !list->is_arr() || list->arr.empty()) { wired_present = false; continue; }
             for (const DatabaseFieldSpec& spec : database_area_fields(i)) {
                 if (spec.optional) continue;

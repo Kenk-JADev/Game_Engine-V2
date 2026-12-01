@@ -464,6 +464,10 @@
       1,
       2
     ],
+    "party": [
+      "arik",
+      "mira"
+    ],
     "windowskin_name": "001-Blue01",
     "title_name": "",
     "gameover_name": "",
@@ -494,41 +498,21 @@
       "item": "Item",
       "equip": "Ausrüstung"
     },
-    "title_bgm": {
-      "name": "",
-      "volume": 100,
-      "pitch": 100
-    },
-    "battle_bgm": {
-      "name": "",
-      "volume": 100,
-      "pitch": 100
-    },
+    "title_bgm": "",
+    "battle_bgm": "",
     "battle_end_me": {
       "name": "",
       "volume": 100,
       "pitch": 100
     },
-    "gameover_me": {
-      "name": "",
-      "volume": 100,
-      "pitch": 100
-    },
-    "cursor_se": {
-      "name": "",
-      "volume": 80,
-      "pitch": 100
-    },
+    "gameover_me": "",
+    "cursor_se": "",
     "decision_se": {
       "name": "",
       "volume": 80,
       "pitch": 100
     },
-    "cancel_se": {
-      "name": "",
-      "volume": 80,
-      "pitch": 100
-    },
+    "cancel_se": "",
     "buzzer_se": {
       "name": "",
       "volume": 80,

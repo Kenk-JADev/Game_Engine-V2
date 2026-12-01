@@ -620,8 +620,8 @@ die gewählte Form steht in `editor_settings.json`. Tests: `tools/json_test.cpp`
 - **Heute:** 13 Register in XP-Reihenfolge, Liste links/ Formular rechts.
   F9 ist jetzt **scrollbar und am Rand veränderbar** (Rand-Resize, Rad/Shift-Rad,
   DPI-Wechsel, Fokus-Nachführung, Tabulator) — untere Knöpfe bleiben auf kleinen
-  Schirmen und bei 150–200 % DPI erreichbar. Zwei Register ohne Spielwirkung
-  (tilesets/system).
+  Schirmen und bei 150–200 % DPI erreichbar. Ein Register ohne Spielwirkung
+  (tilesets).
 - **Ausbau:**
   - ✅ **Scrollbarer, resizable F9-Dialog** über dasselbe Framework wie F6
     (`event_view_win.h`). ✅ **F7 (Tileset) ebenso**: der alte feste Rahmen von
@@ -681,9 +681,21 @@ die gewählte Form steht in `editor_settings.json`. Tests: `tools/json_test.cpp`
     (`frame_max`, numerische `position` 0..3). Gezeichnet wird der Partikeleffekt —
     `sheet` ist als Bild gepflegt, braucht aber Textur-Partikel im Backend
     (Backlog). Kopflos geprüft in `tools/animations_test.rb`.
-  - Spielwirkung der restlichen zwei Register (tilesets/system) — eng mit Teil A
-    verzahnt; Hinweiszeile „noch ohne Wirkung" entfällt dann je Register. Offen
-    bleibt außerdem die XP-Lernliste der Klasse (F9 hat dafür noch kein Feld).
+  - ✅ **Spielwirkung für das System-Register.** `game/engine/system_settings.rb`
+    liest den Einzeldatensatz: `party` wählt die Startparty (F9 nennt Helden-IDs,
+    XP `party_members` zählt 1-basiert; leer = alle, eine Liste ohne Treffer
+    lässt niemanden allein), `title_bgm` spielt `Scene_Title`, `battle_bgm`
+    `Battle.musik_start` (ohne `$game_system`), `gameover_me` `Scene_Gameover`,
+    `cursor_se`/`cancel_se` ersetzen die eingebauten Menüklänge samt Lautstärke.
+    F9 schreibt einen nackten Namen, XP einen AudioFile-Hash — beides gilt, ein
+    leerer Name heißt „nicht gepflegt" und ändert nichts. Der RGSS-Adapter
+    (`rgss_data.rb`) übersetzt beides nach `$data_system`, damit auch die
+    XP-Defaultscripts die Pflege sehen. Kopflos geprüft in
+    `tools/system_settings_test.rb`, dazu Startparty-Prüfungen in
+    `database_register_test.rb` und Menüklänge in `scenes_test.rb`.
+  - Spielwirkung des letzten Registers (tilesets) — eng mit Teil A verzahnt;
+    Hinweiszeile „noch ohne Wirkung" entfällt dann. Offen bleibt außerdem die
+    XP-Lernliste der Klasse (F9 hat dafür noch kein Feld).
   - ✅ **Doppelklick** auf einen Eintrag stellt den Fokus ins erste bearbeitbare
     Formularfeld; **Rechtsklick** öffnet ein Kontextmenü Neu/Kopieren/Löschen
     (Kopieren dupliziert mit neuer freier ID, portabel `database_duplicate_entry`,

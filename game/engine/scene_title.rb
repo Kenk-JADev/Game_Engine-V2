@@ -22,6 +22,8 @@ class Scene_Title < Scene_Base
     @t = 0.0
     @last = nil
     bau_kulisse
+    # B5: Titelmusik aus dem System-Register (XP 070 spielt $data_system.title_bgm).
+    SystemSettings.bgm('title_bgm') if defined?(SystemSettings)
   end
 
   # XP-Befehle; "off" blendet aus wie in XP (z. B. ohne Spielstände).

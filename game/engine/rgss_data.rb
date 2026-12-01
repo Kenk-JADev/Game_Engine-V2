@@ -897,11 +897,13 @@ module RPG
       tabelle
     end
 
-    def audio(hash, standard_name = '')
-      return RPG::AudioFile.new(standard_name, 80) unless hash.is_a?(Hash)
+    # B5: F9 pflegt einen nackten Namen, XP einen AudioFile-Hash. Beides gilt.
+    def audio(wert, standard_name = '')
+      return RPG::AudioFile.new(wert.to_s.strip, 80) if wert.is_a?(String)
+      return RPG::AudioFile.new(standard_name, 80) unless wert.is_a?(Hash)
 
-      RPG::AudioFile.new(hash['name'].to_s, hash.fetch('volume', 80),
-                         hash.fetch('pitch', 100))
+      RPG::AudioFile.new(wert['name'].to_s, wert.fetch('volume', 80),
+                         wert.fetch('pitch', 100))
     end
 
     # A8/B-1: Rune3D-Karten-JSON -> RPG::Map. Die 3D-Welt (Terrain, Objekte,
@@ -1194,9 +1196,16 @@ module RPG
         { 'name' => h['name'].to_s, 'members' => mitglieder }
       end
 
+      # B5: F9 nennt die Position beim Namen (top/middle/bottom/screen) und die
+      # Bilderzahl `frames`; XP erwartet 0..3 und `frame_max`.
+      animations_position = { 'top' => 0, 'middle' => 1, 'bottom' => 2, 'screen' => 3 }
       data[:animations] = array_aus(db['animations'], RPG::Animation) do |h, _id|
-        { 'name' => h['name'].to_s, 'animation_name' => h['animation_name'].to_s,
-          'position' => h.fetch('position', 1), 'frame_max' => h.fetch('frame_max', 1) }
+        pos = h['position']
+        pos = animations_position.fetch(pos.to_s.strip.downcase, 1) if pos.is_a?(String)
+        { 'name' => h['name'].to_s,
+          'animation_name' => (h['animation_name'] || h['sheet']).to_s,
+          'position' => pos.nil? ? 1 : pos.to_i,
+          'frame_max' => h.fetch('frame_max', h.fetch('frames', 1)) }
       end
 
       data[:tilesets] = array_aus(db['tilesets'], RPG::Tileset) do |h, _id|
@@ -1214,17 +1223,24 @@ module RPG
           'list' => h['commands'] || h['list'] || [RPG::EventCommand.new] }
       end
 
-      data[:system] = system_aus(db['system'] || {}, sys, index)
+      data[:system] = system_aus(db['system'] || {}, sys, index, db)
       { data: data, index: index }
     end
 
     # $data_system aus dem neuen database.json-Abschnitt "system" (XP-Werte)
     # und system.json (Rune3D-Start/Schalter/Variablen) zusammensetzen.
-    def system_aus(xp, sys, _index)
+    def system_aus(xp, sys, _index, db = {})
+      # B5: die Startparty nennt F9 beim Namen, XP als 1-basierte Nummer.
+      namensliste = xp['party']
+      mitglieder = []
+      if namensliste.is_a?(Array) && !namensliste.empty?
+        mitglieder = namensliste.filter_map { |name| index_of(Array(db['actors']), name) }.uniq
+      end
+      mitglieder = xp.fetch('party_members', [1]) if mitglieder.empty?
       system = RPG::System.new
       system.assign_attributes(
         'magic_number' => xp.fetch('magic_number', 0),
-        'party_members' => xp.fetch('party_members', [1]),
+        'party_members' => mitglieder,
         'windowskin_name' => xp['windowskin_name'].to_s,
         'title_name' => xp['title_name'].to_s,
         'gameover_name' => xp['gameover_name'].to_s,

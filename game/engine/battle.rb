@@ -533,7 +533,11 @@ module Battle
   # (das ME verstummt den Kampf-Titel, die wiederhergestellte Kartenmusik
   # laeuft darunter weiter). Ohne $game_system (kopfhafte Tests) still.
   def self.musik_start
-    return unless defined?($game_system) && $game_system
+    unless defined?($game_system) && $game_system
+      # B5: ohne RGSS-Schicht gilt die Kampfmusik aus dem System-Register.
+      SystemSettings.bgm('battle_bgm') if defined?(SystemSettings)
+      return
+    end
     return unless defined?(Audio) && $game_system.respond_to?(:bgm_play)
 
     $game_system.bgm_memorize

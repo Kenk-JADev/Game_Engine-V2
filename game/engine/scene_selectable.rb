@@ -60,12 +60,20 @@ class Scene_Selectable < Scene_Base
     cursor_klemmen!
   end
 
+  # B5: ein gepflegter Cursor-/Abbruch-Klang (System-Register) ersetzt den
+  # eingebauten Klang samt Lautstärke; ohne Pflege bleibt alles wie bisher.
   def klick(laut = 0.5)
-    Rune::Sound.play('klick', laut) if defined?(Rune::Sound)
+    return unless defined?(Rune::Sound)
+
+    gepflegt = defined?(SystemSettings) ? SystemSettings.klang('cursor_se') : nil
+    gepflegt ? Rune::Sound.play(gepflegt[0], gepflegt[1]) : Rune::Sound.play('klick', laut)
   end
 
   def ablehnen
-    Rune::Sound.play('ablehnen', 0.6) if defined?(Rune::Sound)
+    return unless defined?(Rune::Sound)
+
+    gepflegt = defined?(SystemSettings) ? SystemSettings.klang('cancel_se') : nil
+    gepflegt ? Rune::Sound.play(gepflegt[0], gepflegt[1]) : Rune::Sound.play('ablehnen', 0.6)
   end
 
   # ---------------------------------------------------------------- Lebenslauf

@@ -41,6 +41,7 @@ require 'pictures'
 require 'audio_files'   # Etappe 21: WAV-Dateien für Audio.bgm/se
 require 'map_audio'     # Etappe 21: Karten-BGM/BGS (braucht audio_files)
 require 'animations' # B5: F9-Register Animationen als Effektbeschreibung
+require 'system_settings' # B5: F9-Register System (Startparty, Musik, Klänge)
 require 'combat'     # A6: XP-Kampfmathematik (Elemente/Ränge/Treffer/Streuung)
 require 'enemy_ai'   # A6: Gegner-Aktionstabelle (XP RPG::Enemy::Action)
 require 'battle'     # Etappe 19i: Kampf-Grundgerüst (XP Scene_Battle)

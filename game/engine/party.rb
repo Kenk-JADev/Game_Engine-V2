@@ -23,6 +23,8 @@
 #  der Datenbank; das Inventar speichert nur Mengen.
 # ============================================================================
 
+require 'system_settings' # B5: F9-Register System (Startparty, Musik, Klänge)
+
 class Party
   Actor = Struct.new(:id, :name, :klass, :level, :max_hp, :max_mp, :hp, :mp,
                      :atk, :def, :spi, :agi, :exp, :states,
@@ -301,7 +303,12 @@ class Party
     end
     @gold = (db['gold'] || 0).to_i
     @steps = 0   # F3: XP Game_Party#steps - zählt die Schritte des Helden
-    @actors = @katalog.dup
+    # B5: Startparty aus dem System-Register (F9 `party`, XP `party_members`).
+    # Ohne gepflegte Liste - oder wenn sie auf niemanden trifft - gilt weiter
+    # der ganze Katalog, damit kein Spiel mit leerer Gruppe startet.
+    start = SystemSettings.startparty(db)
+    @actors = start.filter_map { |id| @katalog.find { |a| a.id == id } }
+    @actors = @katalog.dup if @actors.empty?
     Rune::Log.info("Party: #{@actors.size} Helden, #{@items.size} Item-Sorten, " \
                    "#{@gold} Gold")
     @actors

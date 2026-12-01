@@ -19,7 +19,8 @@ module Rune
     def self.pressed?(key) = @pressed.include?(key)
   end
   module Sound
-    def self.play(*_a); end
+    LETZTER = []
+    def self.play(*a) = LETZTER.replace(a)
   end
   module Simulation
     @paused = false
@@ -728,6 +729,27 @@ check('Scene_Menu bietet Debug und Beenden') do
   reset
   etiketten = Scene_Menu.befehle.map { |b| b['label'] }
   etiketten.include?('Debug') && etiketten.include?('Beenden')
+end
+
+puts '== B5: System-Klänge im Menü =='
+check('gepflegter Cursor- und Abbruch-Klang ersetzen die eingebauten') do
+  original = Database.database
+  Database.define_singleton_method(:database) do
+    original.merge('system' => { 'cursor_se' => 'menue_cursor',
+                                 'cancel_se' => { 'name' => 'menue_abbruch', 'volume' => 50 } })
+  end
+  szene = Scene_Equip.new
+  szene.klick
+  cursor = Rune::Sound::LETZTER.dup
+  szene.ablehnen
+  abbruch = Rune::Sound::LETZTER.dup
+  Database.define_singleton_method(:database) { original }
+  cursor == ['menue_cursor', 0.8] && abbruch == ['menue_abbruch', 0.5]
+end
+check('ohne Pflege bleibt der eingebaute Klang samt Lautstärke') do
+  szene = Scene_Equip.new
+  szene.klick(0.5)
+  Rune::Sound::LETZTER == ['klick', 0.5]
 end
 
 puts($fail.zero? ? 'SCENES-TEST OK (0 Fehler)' : "SCENES-TEST FEHLGESCHLAGEN (#{$fail} Fehler)")

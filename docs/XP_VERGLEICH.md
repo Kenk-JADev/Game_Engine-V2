@@ -161,7 +161,7 @@ Details: `docs/ETAPPE_41_F9_DATENBANK.md`.
 | Animations | Animationen (8 Felder); Partikeleffekt aus frames/duration/position/se/color, `sheet` wartet auf Textur-Partikel | liest | ✅ |
 | Tilesets | Tilesets (6 Felder); Karten-Gelände weiter in F7 | vorbereitet | ⚠️ |
 | Common Events | Gem. Events (5 Felder inkl. Befehlsliste als JSON) | liest | ✅ |
-| System | System als Einzeldatensatz (6 Felder); Projektstart weiter in `system.json` | vorbereitet | ⚠️ |
+| System | System als Einzeldatensatz (6 Felder): Startparty, Titel-/Kampfmusik, Game-Over-/Cursor-/Abbruch-Klang; Projektstart weiter in `system.json` | liest | ✅ |
 
 Bewusste Abweichungen: Rune3D adressiert Daten beim Namen (nur gemeinsame
 Events zählen numerisch wie XP), Auswahlfelder sind Textfelder mit Werteliste

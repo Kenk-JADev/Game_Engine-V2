@@ -67,8 +67,8 @@ inline const DatabaseArea& database_area(int index) {
           "Benannte Boden-Vorlagen. Karten pflegen ihr Gelände weiter in F7." },
         { "common_events", "Gem. Events", DatabaseAreaKind::List, DatabaseEngineState::Wired, "ereignis", true,
           "trigger: none/autorun/parallel, 'switch' gibt autorun/parallel frei. Befehle als JSON-Liste." },
-        { "system", "System", DatabaseAreaKind::Object, DatabaseEngineState::Prepared, "system", false,
-          "Ein einzelner Datensatz in database.json. Projektstart und Kartenbaum stehen in system.json." },
+        { "system", "System", DatabaseAreaKind::Object, DatabaseEngineState::Wired, "system", false,
+          "Startparty (Helden-IDs, leer = alle), Titel-/Kampfmusik, Game-Over-, Cursor- und Abbruch-Klang. Ein Datensatz in database.json; Projektstart und Kartenbaum stehen in system.json." },
     };
     const int safe = index < 0 || index >= DATABASE_AREA_COUNT ? 0 : index;
     return areas[safe];
