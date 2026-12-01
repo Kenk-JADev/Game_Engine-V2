@@ -3864,7 +3864,7 @@ void maptree_set_start(int index) {
     refresh_project_start_marker();
     maptree_fill();
     maptree_select_index(index);
-    status_mode(L"Startkarte festgelegt: " + utf8_to_wide(g.map_names[static_cast<size_t>(index)]));
+    status_mode((L"Startkarte festgelegt: " + utf8_to_wide(g.map_names[static_cast<size_t>(index)])).c_str());
     core::log_info("Startkarte festgelegt: " + map_id);
 }
 
