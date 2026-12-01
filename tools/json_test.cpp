@@ -2303,6 +2303,39 @@ void script_error_tests() {
     check("Codeinhalt lenkt die Syntaxprüfung nicht ab", script_error_parse(tricky).line == 1);
     check("Syntaxprüfung ohne F11 meldet nichts", !script_error_parse_syntax("kein Dateiname").ok);
     check("Syntaxprüfung ignoriert Zeile 0", !script_error_parse_syntax("F11:0: x").ok);
+
+    // B8 Backtrace-Fenster: Methodenname und Mehrframe-Parser.
+    check("Methode aus in 'update'", script_error_method("Script 'X':1:in 'update'") == "update");
+    check("Methode aus in `update' (Backtick)", script_error_method("Script 'X':1:in `update'") == "update");
+    check("Methode mit Leerzeichen nach in", script_error_method("Section001:2:in  'main'") == "main");
+    check("keine Methode ohne in", script_error_method("Script 'X' Zeile 1: Fehler").empty());
+    check("leere Methode wird verworfen", script_error_method("Script 'X':1:in ''").empty());
+    check("Methode ohne Schlussquote", script_error_method("Script 'X':1:in 'update").empty());
+
+    const std::vector<ScriptBacktraceFrame> frames = script_error_parse_backtrace(report);
+    check("Backtrace liefert alle Frames (Kopfzeile + 2)", frames.size() == 3);
+    check("Frame-Reihenfolge bleibt erhalten", frames.size() == 3 &&
+          frames[0].loc.line == 12 && frames[0].loc.name == "007 - Game_Actor" &&
+          frames[1].loc.line == 12 && frames[2].loc.line == 4 && frames[2].loc.name == "089 - Main");
+    check("Kopfzeile hat keine Methode", frames.size() == 3 && frames[0].method.empty());
+    check("Frames tragen ihre Methode", frames.size() == 3 &&
+          frames[1].method == "update" && frames[2].method == "block in main");
+    check("Backtrace aus Section-Zeilen", [&]{
+        const auto f = script_error_parse_backtrace("Section000:1:in 'a'\nSection002:5:in 'b'");
+        return f.size() == 2 && f[0].loc.section == 0 && f[1].loc.section == 2 &&
+               f[0].loc.source == S::Section && f[1].method == "b";
+    }());
+    check("Backtrace überspringt nicht brauchbare Zeilen", [&]{
+        const auto f = script_error_parse_backtrace("Backtrace:\nirgendwas\n  Script 'X':3:in 'm'\n");
+        return f.size() == 1 && f[0].loc.line == 3 && f[0].method == "m";
+    }());
+    check("Backtrace ohne Angabe ist leer", script_error_parse_backtrace("kein Fehler\nnur Text").empty());
+    check("leerer Backtrace ist leer", script_error_parse_backtrace("").empty());
+    check("Backtrace verwirft Zeile 0", script_error_parse_backtrace("F11:0: x\nF11:5: y").size() == 1);
+    check("einzelner Frame", [&]{
+        const auto f = script_error_parse_backtrace("  42  ");
+        return f.size() == 1 && f[0].loc.line == 42 && f[0].loc.source == S::Current && f[0].method.empty();
+    }());
 }
 
 // Härtetest an der echten Nutzlast: den 90 XP-Defaultscripts, die das Spiel

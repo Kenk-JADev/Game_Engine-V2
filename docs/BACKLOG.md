@@ -673,6 +673,26 @@ Bereiche: `Engine`, `Editor`, `Ruby`, `Tests`, `Werkzeuge`, `Doku`.
 - Betroffene Stellen: `src/editor/issue_rules.h`, `src/editor/editor_main.cpp`
   (Probleme-Dialog: Knopf + Handler).
 
+### [Editor] RGSS-Backtrace nur erste Zeile, kein Auswahlfenster — erledigt (B8)
+- Symptom: Strg+G in F11 sprang nur zur ERSTEN brauchbaren Angabe einer
+  eingefügten Fehlermeldung (`script_error_parse`). Der Aufrufstack (weitere
+  Frames) war nicht sichtbar; man konnte nicht gezielt zu einer anderen
+  Frame-Zeile springen.
+- Fix: portabler Mehrframe-Parser `script_error_parse_backtrace` (in
+  `script_error.h`) liefert alle brauchbaren Zeilen in Reihenfolge, je mit
+  Methodenname (`script_error_method` liest `in 'update'` / ``in `update'``).
+  `sc_goto_error` springt bei einer einzelnen Angabe direkt wie bisher und
+  öffnet bei mehreren Frames das moduslose Fenster „Backtrace – Fehlerzeile
+  wählen" (`script_backtrace_win.h`, IDs 6151–6154). Doppelklick/„Springen"
+  löst die Angabe auf (`script_error_resolve`), zeigt das Script
+  (`sc_show_script`) und markiert die Zeile (`sc_mark_error_line`).
+- Tests: `tools/json_test.cpp` (Methodenname inkl. Backtick/Leerzeichen/leer/
+  ohne Schlussquote, Mehrframe-Reihenfolge, Kopfzeile ohne Methode, Section-
+  Frames, Überspringen nicht brauchbarer Zeilen, Zeile 0, Einzelframe) — 1676/0.
+  Win32-Hülle zusätzlich mit Compile-Stub geprüft.
+- Betroffene Stellen: `src/editor/script_error.h`, `src/editor/script_dialog_win.h`
+  (sc_goto_error), `src/editor/script_backtrace_win.h`, `src/editor/editor_main.cpp`.
+
 ### [Engine] Spielstand ohne RGSS-Zustand, Slot-Vorschau ohne Gesichter, touch nicht atomar — erledigt (A9)
 - Symptom: Gespeichert wurden nur Karte/Position/Schalter/Variablen/Party;
   `$game_system`-Musik/Optionen, Bildschirmton, Wetter und Bilder (231-235)

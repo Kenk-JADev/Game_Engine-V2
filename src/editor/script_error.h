@@ -23,6 +23,7 @@
 
 #include <cstddef>
 #include <string>
+#include <vector>
 
 namespace rune::editor {
 
@@ -146,6 +147,51 @@ inline ScriptErrorLocation script_error_parse(const std::string& text) {
         start = end + 1;
     }
     return ScriptErrorLocation{};
+}
+
+// B8 Backtrace-Fenster: Methodenname aus „in 'update'“ bzw. „in `update'“
+// (Ruby-Backtrace öffnet mit ' oder `, schliesst immer mit '). Leer, wenn die
+// Zeile keine Methode nennt.
+inline std::string script_error_method(const std::string& line) {
+    const std::size_t in = line.find("in ");
+    if (in == std::string::npos) return "";
+    std::size_t open = in + 3;
+    while (open < line.size() && line[open] == ' ') ++open;
+    if (open >= line.size()) return "";
+    const char q = line[open];
+    if (q != '\'' && q != '`') return "";
+    const std::size_t close = line.find('\'', open + 1);
+    if (close == std::string::npos || close == open + 1) return "";
+    return line.substr(open + 1, close - open - 1);
+}
+
+// B8 Backtrace-Fenster: ein Frame je brauchbarer Zeile, in Eingangsreihenfolge.
+// Die Kopfzeile der Meldung (Script/Zeile) steht meist zuerst, danach die
+// Aufrufstack-Frames. Anders als script_error_parse (nur die erste Angabe)
+// liefert das alle Frames, damit ein Fenster sie auflisten und per Klick
+// anspringen kann.
+struct ScriptBacktraceFrame {
+    ScriptErrorLocation loc;
+    std::string method;          // leer, wenn die Zeile keine Methode nennt
+};
+
+inline std::vector<ScriptBacktraceFrame> script_error_parse_backtrace(const std::string& text) {
+    std::vector<ScriptBacktraceFrame> frames;
+    std::size_t start = 0;
+    while (start <= text.size()) {
+        const std::size_t end = text.find('\n', start);
+        const std::string line = text.substr(start, end == std::string::npos ? std::string::npos : end - start);
+        const ScriptErrorLocation loc = script_error_parse_line(line);
+        if (loc.ok && loc.line > 0) {
+            ScriptBacktraceFrame frame;
+            frame.loc = loc;
+            frame.method = script_error_method(line);
+            frames.push_back(frame);
+        }
+        if (end == std::string::npos) break;
+        start = end + 1;
+    }
+    return frames;
 }
 
 // Nur die Editor-Form „F11:Zeile“. Die Syntaxprüfung vergibt diesen Dateinamen

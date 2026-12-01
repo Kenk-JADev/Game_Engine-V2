@@ -12247,6 +12247,8 @@ void show_marker_context(HWND h, POINT screen, const MapMarker* marker, bool gro
 #include "editor/script_dialog_win.h"
 // B6: Trefferliste der globalen Suche — braucht g_sc und sc_jump_to_hit.
 #include "editor/script_search_win.h"
+// B8: Backtrace-Fenster — braucht g_sc, sc_show_script, sc_mark_error_line.
+#include "editor/script_backtrace_win.h"
 
 // ============================================================================
 //  Etappe 17f: Materialbase + Import-Dialog (moduslos)

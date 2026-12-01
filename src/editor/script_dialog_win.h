@@ -20,6 +20,9 @@ enum {
 
 // B6: steht in script_search_win.h (braucht g_sc und sc_jump_to_hit).
 void sc_open_search();
+// B8: steht in script_backtrace_win.h (braucht g_sc, sc_show_script,
+// sc_mark_error_line). Listet alle Frames einer Meldung zur Auswahl.
+void sc_open_backtrace(const std::vector<ScriptBacktraceFrame>& frames);
 constexpr UINT WM_SCRIPT_SELECT = WM_APP + 54;
 constexpr UINT WM_SCRIPT_CURSOR = WM_APP + 55;
 constexpr std::size_t SC_TEXT_LIMIT = 8u * 1024u * 1024u;
@@ -428,14 +431,21 @@ void sc_goto_error() {
             L"Zeilennummer oder Meldung aus „Rune3D - Script-Fehler“ einfügen:", input, input))
         return;
     const std::string text = wide_to_utf8(input);
-    const ScriptErrorLocation loc = script_error_parse(text);
-    if (!loc.ok) {
+    // B8: ganze Meldung lesen — mehrere Frames öffnen ein Auswahlfenster,
+    // eine einzelne Angabe springt direkt (wie bisher).
+    const std::vector<ScriptBacktraceFrame> frames = script_error_parse_backtrace(text);
+    if (frames.empty()) {
         data_prompt(g_sc.win, L"Die Eingabe enthält keine Zeilennummer.\n\n"
                               L"Erlaubt sind z. B. „12“, „F11:12: …“, "
                               L"„Script 'Name':12:in 'update'“ oder die ganze Meldung.",
                     L"Fehlerzeile", MB_OK | MB_ICONINFORMATION);
         return;
     }
+    if (frames.size() > 1) {
+        sc_open_backtrace(frames);
+        return;
+    }
+    const ScriptErrorLocation& loc = frames[0].loc;
     const int index = script_error_resolve(g_sc.root, loc, g_sc.sel);
     if (index < 0) {
         const std::string msg = loc.source == ScriptErrorSource::Name

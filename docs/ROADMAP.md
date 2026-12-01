@@ -932,7 +932,16 @@ genau die Knöpfe, die man erreichen will. Tests: `tools/json_test.cpp`
     Prüfung bleibt bei `issues_scan_map`/`issues_scan_commands` (Spiegel von
     `game/engine/mapcheck.rb`). Kopflos geprüft (`tools/issue_rules_test.cpp`:
     Wohlformung, Bereichsabdeckung, Gruppierung, Textmarker, Hinweis-Abdeckung).
-  - **Backtrace-Fenster** für RGSS-Fehler mit Skript/Zeile und Sprung in F11.
+  - ✅ **Backtrace-Fenster** für RGSS-Fehler: Strg+G in F11 liest die ganze
+    Meldung jetzt mit `script_error_parse_backtrace` (portabel, alle Frames in
+    Reihenfolge, je mit Methode aus `in '…'`). Eine einzelne Angabe springt
+    direkt wie bisher; mehrere Frames öffnen das moduslose Fenster
+    „Backtrace – Fehlerzeile wählen" (`script_backtrace_win.h`), das Script/
+    Section/Zeile + Methode auflistet. Doppelklick oder „Springen" löst die
+    Angabe auf (`script_error_resolve`), zeigt das Script und markiert die
+    Zeile (`sc_show_script` + `sc_mark_error_line`). Kopflos geprüft
+    (`tools/json_test.cpp`: Methodenname, Mehrframe-Reihenfolge, Section-
+    Frames, Überspringen nicht brauchbarer Zeilen, Zeile 0).
   - ✅ **Log-Ansicht im Editor** (Ansicht-Menü „Log anzeigen..."): modusloser
     Dialog mit den letzten Logzeilen aus einem begrenzten Ringpuffer
     (`core/log_buffer.h`, 500 Zeilen, thread-sicher) und Schwere-Filter

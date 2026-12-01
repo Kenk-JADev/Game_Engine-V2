@@ -555,6 +555,21 @@ oder nicht vollständig darstellbare Felder werden geschützt. Auswahlwechsel
 Entwürfe geklärt. `DocumentStore` prüft den Dateistand und meldet Konflikte.
 Wie bei Karten ist die Sicherung/Promotion kein atomarer Namensaustausch.
 
+**Fehlerzeile und Backtrace (B6/B8):** Strg+G (`sc_goto_error`) nimmt eine
+Zeilennummer oder die ganze Meldung aus „Rune3D – Script-Fehler". Das portable
+`script_error.h` liest daraus Script/Section und Zeile (`script_error_parse_line`
+versteht `Script 'Name' Zeile 12:`, `Script 'Name':12:in 'update'`,
+`Section007:12:`, `F11:3:` und nackte Nummern; `script_error_resolve` ordnet
+gegen die Scriptliste zu, Section zählt nur Autoload ohne XP 89). **B8:**
+`script_error_parse_backtrace` liefert ALLE brauchbaren Frames in Reihenfolge,
+je mit Methode (`script_error_method` aus `in '…'` / ``in `…'``). Bei einer
+einzelnen Angabe springt Strg+G direkt (`sc_show_script` + `sc_mark_error_line`);
+bei mehreren Frames öffnet sich das moduslose Fenster „Backtrace – Fehlerzeile
+wählen" (`script_backtrace_win.h`, IDs 6151–6154, owner F11). Doppelklick oder
+„Springen" löst die gewählte Angabe auf und markiert die Zeile. Kopflos geprüft
+in `tools/json_test.cpp` (Methodenname, Mehrframe-Reihenfolge, Section-Frames,
+nicht brauchbare Zeilen, Zeile 0).
+
 `tools/editor_workflow_test.cpp` prüft Modelle portabel, Ruby-Tests prüfen
 opt-in Autoload und Fehlerisolierung; `tools/editor_ui_smoke.cpp` steuert
 die echte Windows-EXE mit synthetischen Nachrichten in einer isolierten
