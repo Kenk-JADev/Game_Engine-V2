@@ -112,7 +112,7 @@ cmd_map={
  'change_weapons':'change_weapons','change_armors':'change_armors','change_party_member':'party_member',
  'change_windowskin':'change_windowskin','change_battle_bgm':'change_battle_bgm','change_battle_end_me':'change_battle_end_me',
  'change_save_access':'save_access','change_menu_access':'menu_access','change_encounter':'encounter_access',
- 'transfer_player':'teleport','set_event_location':'move_player','scroll_map':'scroll_map',
+ 'transfer_player':'teleport','set_event_location':'set_event_location','scroll_map':'scroll_map',
  'change_map_settings':'change_map_settings','change_fog_color_tone':'change_fog_color_tone','change_fog_opacity':'change_fog_opacity',
  'show_animation':'show_animation','change_transparent_flag':'change_transparent_flag','set_move_route':'move_route',
  'wait_for_move_completion':'wait_for_move_completion','prepare_transition':'prepare_transition','execute_transition':'fade',

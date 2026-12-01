@@ -642,6 +642,109 @@ ports = Rpg::EventCommands::EnginePorts.build(katalog: KATALOG, scripts: schrift
 ports.script.run(script_key: 'script/check_gate', code: 'gate.check', context: {})
 gleich(['gate.check'], schrift.aufrufe, 'Script-Hook läuft über die injizierte Schnittstelle')
 
+puts '== A7: Event positionieren (XP 202) =='
+wache = Game.events.first
+interp = Interpreter.new
+interp.start([{ 'cmd' => 'set_event_location', 'target' => 'event', 'event_id' => 'waechter',
+                'x' => 6, 'y' => 8, 'direction' => 6 }])
+12.times { interp.update(0.05) }
+check('XP 202 versetzt ein benanntes Event') { wache.x == 6.0 && wache.z == 8.0 }
+check('XP 202 ohne Ziel versetzt den Spieler') do
+  Rune::Player.pos = [0.0, 0.0, 0.0]
+  i = Interpreter.new
+  i.start([{ 'cmd' => 'set_event_location', 'x' => 3, 'y' => 4 }])
+  12.times { i.update(0.05) }
+  Rune::Player.position[0] == 3.0 && Rune::Player.position[2] == 4.0
+end
+check('XP 202 mit this_event versetzt den Besitzer') do
+  besitzer = Struct.new(:name, :x, :z, :id).new('bote', 0.0, 0.0, 'bote')
+  i = Interpreter.new
+  i.start([{ 'cmd' => 'set_event_location', 'target' => 'this_event', 'x' => 2, 'y' => 5 }], besitzer)
+  12.times { i.update(0.05) }
+  besitzer.x == 2.0 && besitzer.z == 5.0
+end
+check('XP 202 relativ versetzt um die Angabe') do
+  i = Interpreter.new
+  i.start([{ 'cmd' => 'set_event_location', 'target' => 'event', 'event_id' => 'waechter',
+             'x' => 1, 'y' => -2, 'relative' => true }])
+  12.times { i.update(0.05) }
+  wache.x == 7.0 && wache.z == 6.0
+end
+check('move_player mit target versteht den Editor-202-Befehl') do
+  i = Interpreter.new
+  i.start([{ 'cmd' => 'move_player', 'target' => 'event', 'event_id' => 'waechter', 'x' => 9, 'y' => 9 }])
+  12.times { i.update(0.05) }
+  wache.x == 9.0 && wache.z == 9.0
+end
+check('unbekannte Figur warnt statt zu stürzen') do
+  vorher = Rune::Log.meldungen.size
+  i = Interpreter.new
+  i.start([{ 'cmd' => 'set_event_location', 'target' => 'event', 'event_id' => 'niemand', 'x' => 1, 'y' => 1 }])
+  12.times { i.update(0.05) }
+  Rune::Log.meldungen.size > vorher && wache.x == 9.0
+end
+
+puts '== A7: Character-Bedingung (XP 111, 13. Art) =='
+check('Position einer Figur vergleichen') do
+  EventRuntime.condition_met?({ 'kind' => 'character', 'character' => 'waechter',
+                                'param' => 'x', 'comparator' => '==', 'value' => 9 }, interp)
+end
+check('Gegenprobe ist falsch') do
+  !EventRuntime.condition_met?({ 'kind' => 'character', 'character' => 'waechter',
+                                 'param' => 'x', 'comparator' => '==', 'value' => 5 }, interp)
+end
+check('unbekannte Figur ist keine erfüllte Bedingung') do
+  !EventRuntime.condition_met?({ 'kind' => 'character', 'character' => 'niemand',
+                                 'param' => 'x', 'value' => 9 }, interp)
+end
+check('Verzweigung nimmt den Dann-Zweig der Character-Bedingung') do
+  GameState.set_switch('401', false)
+  i = Interpreter.new
+  i.start([{ 'cmd' => 'conditional_branch', 'kind' => 'character', 'character' => 'waechter',
+             'param' => 'x', 'comparator' => '==', 'value' => 9,
+             'then' => [{ 'cmd' => 'switch', 'name' => '401', 'value' => true }], 'else' => [] }])
+  12.times { i.update(0.05) }
+  GameState.switch('401')
+end
+
+puts '== A7: Operanden-Quellen (XP 122) =='
+def variable_lesen(cmd)
+  i = Interpreter.new
+  i.start([cmd.merge('cmd' => 'variable', 'name' => '900', 'op' => 'set')])
+  12.times { i.update(0.05) }
+  GameState.variable('900')
+end
+check('Figurwert als Operand') do
+  variable_lesen({ 'source' => 'character', 'src' => 'waechter', 'param' => 'x' }) == 9.0
+end
+check('Heldenwert als Operand (Stufe)') do
+  variable_lesen({ 'source' => 'actor', 'src' => 'arik', 'param' => 'level' }) == Party.held('arik').level.to_f
+end
+check('Spielzähler als Operand (Gold)') do
+  variable_lesen({ 'source' => 'other', 'param' => 'gold' }) == Party.gold.to_f
+end
+check('Gegnerquelle ohne Kampf lässt die Variable stehen') do
+  GameState.set_variable('900', 77.0)
+  variable_lesen({ 'source' => 'enemy', 'src' => '0', 'param' => 'hp' }) == 77.0
+end
+check('der Katalog-Name constant wirkt wie const') do
+  variable_lesen({ 'source' => 'constant', 'value' => 12 }) == 12.0
+end
+check('unbekannter Heldenwert lässt die Variable stehen') do
+  GameState.set_variable('900', 55.0)
+  variable_lesen({ 'source' => 'actor', 'src' => 'arik', 'param' => 'quatsch' }) == 55.0
+end
+check('typisierte Schicht liest denselben Heldenwert') do
+  wert = Rpg::EventCommands::Handlers::Values.quellenwert(
+    Struct.new(:params).new({ 'source' => 'actor', 'actor_id' => 'arik', 'param' => 'level' }), nil
+  )
+  wert == Party.held('arik').level.to_f
+end
+check('typisierte Character-Bedingung liest über den Karten-Port') do
+  ports = ports_fuer
+  ports.map.character_value(target: 'event', event_id: 'waechter', param: 'x') == 9.0
+end
+
 puts($fehler.zero? ? "EVENT-COMMANDS AN DER ENGINE OK (#{$pruefungen} Prüfungen, 0 Fehler)"
                    : "EVENT-COMMANDS AN DER ENGINE FEHLGESCHLAGEN (#{$fehler} von #{$pruefungen})")
 exit($fehler.zero? ? 0 : 1)

@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "stand": "Etappe 48: 103 Befehle (73 Engine-Strings + 30 XP-Befehle an der Engine)",
+  "stand": "A7: 104 Befehle (74 Engine-Strings + 30 XP-Befehle an der Engine)",
   "zweck": "Quellen-Register der Event-Befehlstypen. Vier Stellen im Baum müssen zu dieser Liste passen: CMD_TYPES (game/engine/mapcheck.rb), die Ausführung (game/engine/interpreter.rb), ISSUE_CMD_TYPES (src/editor/editor_main.cpp) und EvType/EV_TYPES (src/editor/event_form.h). Ein neuer Befehl ist erst fertig, wenn er hier UND in allen vier Stellen steht; tools/befehle_test.rb meldet die Lücke vor dem Commit.",
   "reihenfolge": "Die Reihenfolge ist die des Registers; die vier Stellen halten dieselbe Reihenfolge ein, damit Diffs lesbar bleiben.",
   "bereiche": [
@@ -86,9 +86,14 @@
         "op",
         "value",
         "source",
-        "src"
+        "src",
+        "param",
+        "actor_id",
+        "enemy_slot",
+        "character",
+        "event_id"
       ],
-      "beschreibung": "Setzt oder rechnet eine Variable. op = set/add/sub/mul/div/mod (XP 122), Quelle des Operanden ueber source (const/variable/random/item/self) mit src als Name bei variable/item; die Altform value/add bleibt gueltig."
+      "beschreibung": "Setzt oder rechnet eine Variable. op = set/add/sub/mul/div/mod (XP 122), Quelle des Operanden ueber source (const/variable/random/item/self/actor/enemy/character/other) mit src als Name bei variable/item/actor/character, enemy_slot als Gegnerplatz und param als XP-Wertname (level/hp/sp/maxhp/str/dex/agi/int/atk/pdef/mdef/eva, bei character x/y/screen_x/screen_y/direction/terrain_id, bei other map_id/party_size/gold/steps/timer); die Altform value/add bleibt gueltig."
     },
     {
       "typ": "if_switch",
@@ -148,9 +153,13 @@
         "z"
       ],
       "optional": [
-        "relative"
+        "relative",
+        "target",
+        "event_id",
+        "y",
+        "direction"
       ],
-      "beschreibung": "Bewegt den Spieler absolut oder mit relative=true um x/z versetzt; die Höhe folgt dem Terrain."
+      "beschreibung": "Bewegt den Spieler absolut oder mit relative=true um x/z versetzt; die Hoehe folgt dem Terrain. Mit target (player/this_event/event) und event_id versetzt er wie XP 202 eine andere Figur; y ist die XP-Kartenebene (= Welt-z), direction die Blickrichtung 2/4/6/8."
     },
     {
       "typ": "heal",
@@ -826,9 +835,12 @@
         "armor_id",
         "button",
         "script_key",
-        "expression"
+        "expression",
+        "character",
+        "event_id",
+        "param"
       ],
-      "beschreibung": "Wertet eine Bedingung aus und führt einen Kinderblock aus. (XP 111)."
+      "beschreibung": "Wertet eine Bedingung aus und fuehrt einen Kinderblock aus. (XP 111, 13 Arten: switch/variable/self_switch/timer/actor/enemy/gold/item/weapon/armor/button/script/character; character liest param einer Figur aus character/event_id und vergleicht mit comparator/value)."
     },
     {
       "typ": "change_weapons",
@@ -1118,6 +1130,22 @@
       "pflicht": [],
       "optional": [],
       "beschreibung": "Kehrt zum Titelbild zurück. (XP 354)."
+    },
+    {
+      "typ": "set_event_location",
+      "bereich": "Bewegung",
+      "pflicht": [
+        "x",
+        "y"
+      ],
+      "optional": [
+        "target",
+        "event_id",
+        "z",
+        "direction",
+        "relative"
+      ],
+      "beschreibung": "Setzt eine Figur auf der Karte (XP 202). target = player (Default), this_event oder event mit event_id (Name oder Nummer); x/y sind Kachelkoordinaten der Kartenebene (y = Welt-z, z als Rune3D-Name gleichwertig), relative=true versetzt um die Angabe, direction stellt die Blickrichtung 2/4/6/8. Die Hoehe folgt dem Terrain."
     }
   ]
 }

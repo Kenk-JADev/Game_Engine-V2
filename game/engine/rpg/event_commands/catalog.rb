@@ -142,7 +142,7 @@ module Rpg
                     operation: f('operation', :enum,
                                  values: %w[set add subtract multiply divide modulo]),
                     source: f('source', :enum,
-                              values: %w[constant variable random item actor enemy other]),
+                              values: %w[constant variable random item actor enemy character other]),
                     value: f('value', :number, required: false),
                     random_min: f('random_min', :integer, required: false, min: 0),
                     random_max: f('random_max', :integer, required: false, min: 0),
@@ -151,7 +151,10 @@ module Rpg
                     actor_id: f('actor_id', :actor_ref, required: false),
                     enemy_slot: f('enemy_slot', :enemy_slot, required: false),
                     other: f('other', :enum, required: false,
-                             values: %w[party_size gold steps timer])
+                             values: %w[party_size gold steps timer map_id]),
+                    # A7: Figur und XP-Wertname der Quelle (Held/Gegner/Figur/Zähler).
+                    character: f('character', :event_ref, required: false),
+                    param: f('param', :string, required: false, allow_empty: true)
                   },
                   summary: 'Verändert einen Bereich von Variablen aus einer typisierten Quelle.')
 
@@ -566,7 +569,7 @@ module Rpg
         def condition_fields
           {
             kind: f('kind', :enum,
-                    values: %w[switch variable self_switch timer actor enemy gold item weapon armor button script]),
+                    values: %w[switch variable self_switch timer actor enemy gold item weapon armor button script character]),
             switch_id: f('switch_id', :ref, ref: 'switches', required: false),
             variable_id: f('variable_id', :ref, ref: 'variables', required: false),
             comparator: f('comparator', :enum, required: false,
@@ -582,7 +585,11 @@ module Rpg
             armor_id: f('armor_id', :ref, ref: 'armors', required: false),
             button: f('button', :integer, required: false, min: 0, max: 255),
             script_key: f('script_key', :key, required: false, key: 'scripts'),
-            expression: f('expression', :string, required: false, allow_empty: true)
+            expression: f('expression', :string, required: false, allow_empty: true),
+            # A7 (XP 111, 13. Art): Figur und ihr Wert.
+            character: f('character', :event_ref, required: false),
+            param: f('param', :enum, required: false,
+                     values: %w[x y screen_x screen_y direction terrain_id])
           }
         end
 

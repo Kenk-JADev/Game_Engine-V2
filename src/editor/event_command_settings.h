@@ -69,14 +69,49 @@ inline EcSetField ec_set(int slot, const char* label, EcSetControl c,
 }
 
 // B4: Diskriminierte Union für ControlVariables (XP 122). Die Operanden-Quelle
-// bestimmt, ob das Quell-ID-Feld (src) relevant ist: nur bei "variable" und
-// "item" wird eine Quell-ID gebraucht, sonst nicht. "value" bleibt immer Pflicht
-// (event_command_prepare), darum immer sichtbar. Die Serialisierung bleibt
-// unverändert — prepare schreibt ausgeblendete Felder ohnehin nicht (src wird
-// für const/random/self entfernt). source = Index in EVENT_SOURCES
-// {const, variable, random, item, self}.
+// bestimmt, welche Felder relevant sind: eine Quell-ID bei variable/item und
+// (A7) bei actor/enemy/character, ein XP-Wertname (param) bei den neuen
+// Quellen. "value" bleibt immer Pflicht (event_command_prepare), darum immer
+// sichtbar. Die Serialisierung bleibt unverändert — prepare schreibt
+// ausgeblendete Felder ohnehin nicht. source = Index in EVENT_SOURCES
+// {const, variable, random, item, self, actor, enemy, character, other}.
 inline bool ec_variable_src_visible(int source) {
-    return source == 1 || source == 3;   // variable, item
+    return source == 1 || source == 3 || source == 5 || source == 6 || source == 7;
+}
+
+// A7: `param` nennt den XP-Wert der Quelle. Nur die vier neuen Quellen brauchen
+// ihn; ihre Wertlisten sind verschieden (Held/Gegner/Figur/Zähler).
+inline bool ec_variable_param_visible(int source) {
+    return source >= 5 && source <= 8;
+}
+
+inline int ec_variable_param_options(int source, const char* const** out) {
+    return event_operand_params(source, out);   // eine Quelle der Wahrheit
+}
+
+// B4: Diskriminierte Union für ConditionalBranch (XP 111). Die Bedingungsart
+// bestimmt die sichtbaren Felder; die Serialisierung folgt demselben Zweig in
+// event_command_prepare. Slots: 0=ID/Name, 1=Wert, 2=Figurwert, 3=Vergleich,
+// 4=Script, 5=Art, 6=an/aus.
+inline bool ec_cond_field_visible(int kind, int slot) {
+    if (slot == 5) return true;                       // die Art selbst immer
+    if (kind < 0 || kind >= static_cast<int>(EVENT_COND_KIND_COUNT)) return false;
+    const std::string art = EVENT_COND_KIND[kind];
+    if (art == "switch" || art == "self_switch") return slot == 0 || slot == 6;
+    if (art == "variable") return slot == 0 || slot == 1 || slot == 3;
+    if (art == "timer" || art == "gold") return slot == 1 || slot == 3;
+    if (art == "actor" || art == "button") return slot == 0;
+    if (art == "enemy") return slot == 1;
+    if (art == "script") return slot == 0 || slot == 4;
+    if (art == "character") return slot == 0 || slot == 1 || slot == 2 || slot == 3;
+    // item/weapon/armor: ID + Wert + Vergleich
+    return slot == 0 || slot == 1 || slot == 3;
+}
+
+// A7 (XP 202): die Event-Angabe gilt nur für Ziel "event".
+inline bool ec_location_field_visible(int target, int slot) {
+    if (slot != 0) return true;
+    return target == 2;
 }
 
 // Liefert die Felder eines Typs in Slot-Reihenfolge. Rückgabe = Anzahl.
@@ -116,8 +151,12 @@ inline int ec_settings_fields(int type, EcSetField* out, int max) {
             add(ec_set(5, "Operation", C::Combo, nullptr, EVENT_VAR_OPS, EVENT_VAR_OPS_COUNT));
             add(ec_set(7, "Quelle", C::Combo));
             add(ec_set(1, "Wert", C::Number));
-            // B4: Quell-ID nur bei Quelle variable/item sichtbar (diskriminierte Union).
-            add(ec_set(4, "Quell-ID (Variable/Item)", C::Text));
+            // B4: Quell-ID nur bei Quelle variable/item/actor/enemy/character
+            // sichtbar (diskriminierte Union).
+            add(ec_set(4, "Quell-ID (Variable/Item/Held/Figur)", C::Text));
+            // A7: XP-Wertname der Quelle (Held/Gegner/Figur/Zähler).
+            add(ec_set(2, "Wert der Quelle", C::Combo, nullptr, EVENT_HELD_WERT,
+                       static_cast<int>(EVENT_HELD_WERT_COUNT)));
             break;
         case ET_IF_VARIABLE:
             add(ec_set(0, "Variable (Nummer wählen)", C::NumberedVariable, "variables"));
@@ -285,12 +324,23 @@ inline int ec_settings_fields(int type, EcSetField* out, int max) {
             break;
         // Etappe 48: Einstellfenster der 30 neu angebundenen XP-Befehle.
         case ET_CONDITIONAL_BRANCH:
+            // B4: die Art blendet die passenden Felder ein (ec_cond_field_visible).
             add(ec_set(5, "Bedingungsart", C::Combo, nullptr, EVENT_COND_KIND, EVENT_COND_KIND_COUNT));
-            add(ec_set(0, "ID / Name / Buchstabe", C::Text));
+            add(ec_set(0, "ID / Name / Buchstabe / Figur", C::Text));
             add(ec_set(1, "Wert / Sekunden / Platz", C::Number));
+            add(ec_set(2, "Wert der Figur", C::Combo, nullptr, EVENT_FIGUR_WERT,
+                       static_cast<int>(EVENT_FIGUR_WERT_COUNT)));
             add(ec_set(3, "Vergleich", C::Combo, nullptr, EVENT_COMPARATOR, EVENT_COMPARATOR_COUNT));
             add(ec_set(6, "Wert (an/aus)", C::Bool));
             add(ec_set(4, "Script-Ausdruck", C::Multiline));
+            break;
+        case ET_SET_EVENT_LOCATION:
+            // A7 (XP 202): Ziel, Event, Kachelkoordinaten, Blickrichtung.
+            add(ec_set(5, "Ziel", C::Combo, nullptr, EC_SET_TARGET, 3));
+            add(ec_set(0, "Event (Name oder Nummer)", C::Text));
+            add(ec_set(1, "X (Kachel)", C::Number));
+            add(ec_set(2, "Y (Kachel)", C::Number));
+            add(ec_set(3, "Blickrichtung 2/4/6/8 (leer = behalten)", C::Int));
             break;
         case ET_CHANGE_WEAPONS:
             add(ec_set(0, "Waffe (aus Datenbank)", C::Ref, "weapons"));

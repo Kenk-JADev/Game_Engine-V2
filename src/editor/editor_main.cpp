@@ -1627,7 +1627,8 @@ const char* const ISSUE_CMD_TYPES[] = {
     "play_bgm", "fadeout_bgm", "play_bgs", "fadeout_bgs",
     "save_bgm", "resume_bgm", "memorize_audio", "restore_audio",
     "state", "actor_param", "actor_name", "actor_skill",
-    "conditional_branch", "change_weapons", "change_armors", "change_windowskin", "change_battle_bgm", "change_battle_end_me", "scroll_map", "change_map_settings", "change_fog_color_tone", "change_fog_opacity", "show_animation", "change_transparent_flag", "wait_for_move_completion", "prepare_transition", "stop_se", "change_equipment", "change_actor_class", "change_actor_graphic", "change_enemy_hp", "change_enemy_sp", "change_enemy_state", "enemy_recover_all", "enemy_appearance", "enemy_transform", "show_battle_animation", "deal_damage", "force_action", "abort_battle", "game_over", "return_to_title_screen"
+    "conditional_branch", "change_weapons", "change_armors", "change_windowskin", "change_battle_bgm", "change_battle_end_me", "scroll_map", "change_map_settings", "change_fog_color_tone", "change_fog_opacity", "show_animation", "change_transparent_flag", "wait_for_move_completion", "prepare_transition", "stop_se", "change_equipment", "change_actor_class", "change_actor_graphic", "change_enemy_hp", "change_enemy_sp", "change_enemy_state", "enemy_recover_all", "enemy_appearance", "enemy_transform", "show_battle_animation", "deal_damage", "force_action", "abort_battle", "game_over", "return_to_title_screen",
+    "set_event_location"
 };
 const int ISSUE_CMD_TYPE_COUNT =
     static_cast<int>(sizeof(ISSUE_CMD_TYPES) / sizeof(ISSUE_CMD_TYPES[0]));
@@ -9158,7 +9159,8 @@ const wchar_t* const EV_TYPE_LABELS[ET_COUNT] = {
     L"[Kampf] Gegner-HP", L"[Kampf] Gegner-SP", L"[Kampf] Gegner-Zustand",
     L"[Kampf] Gegner heilen", L"[Kampf] Gegner sichtbar", L"[Kampf] Gegner verwandeln",
     L"[Kampf] Kampfanimation", L"[Kampf] Schaden zufügen", L"[Kampf] Aktion erzwingen",
-    L"[Kampf] Kampf abbrechen", L"[System] Game Over", L"[System] Zum Titel"
+    L"[Kampf] Kampf abbrechen", L"[System] Game Over", L"[System] Zum Titel",
+    L"[Bewegung] Event positionieren"
 };
 const wchar_t* const EV_TRIGGERS[4] = { L"action", L"touch", L"auto", L"parallel" };
 const wchar_t* const EV_OPS[6] = { L"==", L"!=", L"<", L"<=", L">", L">=" };
@@ -9167,7 +9169,9 @@ const wchar_t* const EV_OPS[6] = { L"==", L"!=", L"<", L"<=", L">", L">=" };
 // ev_op_combo_mode() nur bei Bedarf, damit die Auswahl erhalten bleibt.
 const wchar_t* const EV_VAR_OPS[6] = { L"set", L"add", L"sub", L"mul", L"div", L"mod" };
 // Quellen des Operanden (XP 122); Heldenwerte bieten nur const/variable.
-const wchar_t* const EV_SOURCES[5] = { L"const", L"variable", L"random", L"item", L"self" };
+// A7: dazu Held, Gegner, Figur und Spielzähler (MapCheck::VARIABLE_QUELLEN).
+const wchar_t* const EV_SOURCES[9] = { L"const", L"variable", L"random", L"item", L"self",
+                                      L"actor", L"enemy", L"character", L"other" };
 const wchar_t* const EV_ACTOR_SOURCES[2] = { L"const", L"variable" };
 bool g_ev_var_ops_mode = false;
 int g_ev_source_mode = -1;

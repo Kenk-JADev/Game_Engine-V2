@@ -83,6 +83,8 @@ module XPCommandBridge
     when 'timer'            then timer_command(cmd)
     when 'wait'             then ec(106, [((cmd['seconds'] || 0).to_f * 40).round])
     when 'common_event'     then common_event_command(cmd)
+    when 'set_event_location', 'move_player' then location_command(cmd)
+    when 'conditional_branch' then branch_command(cmd, 0)
     when 'exit_event'       then ec(115)
     when 'erase_event'      then ec(116)
     end
@@ -120,6 +122,16 @@ module XPCommandBridge
         out << ec(411, [], indent)                       # Else
         out.concat(to_rgss(cmd['else'] || [], indent + 1))
         out << ec(412, [], indent)                       # End
+      when 'conditional_branch'
+        # A7: die 13 Arten laufen über denselben Zweig-Vertrag wie if_*.
+        rgss = branch_command(cmd, indent)
+        next unless rgss
+
+        out << rgss
+        out.concat(to_rgss(cmd['then'] || [], indent + 1))
+        out << ec(411, [], indent)
+        out.concat(to_rgss(cmd['else'] || [], indent + 1))
+        out << ec(412, [], indent)
       when 'loop'
         out << ec(112, [], indent)
         out.concat(to_rgss(cmd['commands'] || [], indent + 1))
@@ -159,15 +171,156 @@ module XPCommandBridge
   end
 
   # variable: {name, value|add|op}. XP 122: [start, end, op, operandtyp, operand].
-  # Komplexe Quellen (random/variable/item/self) bleiben vorerst Engine-Sache
-  # (apply_variable) - die Brücke übernimmt den Konstanten-Fall faithful.
+  # A7: alle Quellen ausser "self" (Rune3D-Zusatz) haben ein XP-Gegenstück;
+  # die Engine bleibt für "self" und für unübersetzbare Angaben zuständig.
+  QUELLEN_TYP = { 'const' => 0, 'constant' => 0, 'variable' => 1, 'random' => 2,
+                  'item' => 3, 'actor' => 4, 'enemy' => 5, 'character' => 6,
+                  'other' => 7 }.freeze
+  # XP-Parametertabellen aus "066 - Interpreter 4" (Reihenfolge ist Vertrag).
+  XP_HELD_PARAM = %w[level exp hp sp maxhp maxsp str dex agi int atk pdef mdef eva].freeze
+  XP_GEGNER_PARAM = %w[hp sp maxhp maxsp str dex agi int atk pdef mdef eva].freeze
+  XP_FIGUR_PARAM = %w[x y direction screen_x screen_y terrain_id].freeze
+  XP_ZAEHLER_PARAM = %w[map_id party_size gold steps play_time timer save_count].freeze
+  # XP 111: Bedingungsart -> Parameterindex (065 - Interpreter 3).
+  XP_ART = { 'switch' => 0, 'variable' => 1, 'self_switch' => 2, 'timer' => 3,
+             'actor' => 4, 'enemy' => 5, 'character' => 6, 'gold' => 7, 'item' => 8,
+             'weapon' => 9, 'armor' => 10, 'button' => 11, 'script' => 12 }.freeze
+
   def variable_command(cmd)
     quelle = cmd['source'].to_s.strip.downcase
-    return nil if !quelle.empty? && quelle != 'const'
+    quelle = 'const' if quelle.empty?
+    typ = QUELLEN_TYP[quelle]
+    return nil if typ.nil?
 
     id = variable_id(cmd['name'])
     op, operand = variable_operand(cmd)
-    ec(122, [id, id, op, 0, operand])
+    parameter = [id, id, op, typ, operand]
+    case typ
+    when 1
+      name = cmd['src'].to_s.strip
+      return nil if name.empty?
+
+      parameter[4] = variable_id(name)
+    when 2
+      # Engine: rand(obergrenze) = 0 .. obergrenze-1. XP: min + rand(max-min+1).
+      grenze = (cmd['value'] || 0).to_i
+      return nil if grenze < 1
+
+      parameter[4] = 0
+      parameter[5] = grenze - 1
+    when 3
+      name = cmd['src'].to_s.strip
+      return nil if name.empty?
+
+      parameter[4] = RGSS.data_id(:items, name) || 0
+    when 4
+      param = XP_HELD_PARAM.index(param_name(cmd))
+      return nil if param.nil?
+
+      parameter[4] = RGSS.data_id(:actors, cmd['src']) || 0
+      parameter[5] = param
+    when 5
+      param = XP_GEGNER_PARAM.index(param_name(cmd))
+      return nil if param.nil?
+
+      parameter[4] = (cmd['enemy_slot'] || cmd['src'] || 0).to_i
+      parameter[5] = param
+    when 6
+      param = XP_FIGUR_PARAM.index(param_name(cmd))
+      figur = figur_parameter(cmd)
+      return nil if param.nil? || figur.nil?
+
+      parameter[4] = figur
+      parameter[5] = param
+    when 7
+      param = XP_ZAEHLER_PARAM.index(param_name(cmd))
+      return nil if param.nil?
+
+      parameter[4] = param
+    end
+    ec(122, parameter)
+  end
+
+  # A7: der XP-Wertname einer Quelle (param, ersatzweise parameter).
+  def param_name(cmd)
+    name = (cmd['param'] || cmd['parameter']).to_s.strip.downcase
+    { 'terrain' => 'terrain_id', 'maxmp' => 'maxsp', 'mp' => 'sp',
+      'def' => 'pdef', 'spi' => 'int', 'intelligence' => 'int' }.fetch(name, name)
+  end
+
+  # A7: XP-Adresse einer Figur (-1 Spieler, 0 dieses Event, sonst Event-ID).
+  # Ein Name lässt sich in RGSS nicht adressieren -> nil (Engine bleibt dran).
+  def figur_parameter(cmd)
+    ziel = (cmd['target'] || cmd['character'] || cmd['src'] || 'player').to_s.strip.downcase
+    return -1 if ziel.empty? || %w[player spieler].include?(ziel)
+    return 0 if %w[this_event event_this selbst 0].include?(ziel)
+    return ziel.to_i if ziel.match?(/\A\d+\z/)
+
+    nil
+  end
+
+  # XP 202: [figur, 0=direkt, x, y, richtung]. Ohne übersetzbare Figur oder
+  # mit relativer Angabe bleibt die Engine zuständig.
+  def location_command(cmd)
+    return nil if cmd['relative']
+
+    figur = figur_parameter(cmd)
+    return nil if figur.nil?
+
+    x = cmd['x']
+    y = cmd.key?('y') ? cmd['y'] : cmd['z']
+    return nil if x.nil? || y.nil?
+
+    ec(202, [figur, 0, x.to_f, y.to_f, (cmd['direction'] || 0).to_i])
+  end
+
+  # A7: conditional_branch (XP 111) als RGSS-Parameter. Nur Arten mit einem
+  # XP-Gegenstück und ohne Rune3D-Erweiterung werden übersetzt; sonst nil.
+  def branch_command(cmd, indent = 0)
+    art = cmd['kind'].to_s.strip.downcase
+    typ = XP_ART[art]
+    return nil if typ.nil?
+
+    vergleich = vergleich_operator(cmd['comparator'] || cmd['op'] || '==')
+    case art
+    when 'switch'
+      ec(111, [0, switch_id(cmd['switch_id'] || cmd['name']), cmd['value'] ? 0 : 1], indent)
+    when 'variable'
+      ec(111, [1, variable_id(cmd['variable_id'] || cmd['name']), 0,
+               (cmd['value'] || 0).to_f, vergleich], indent)
+    when 'self_switch'
+      ec(111, [2, (cmd['letter'] || 'A').to_s, cmd['value'] ? 0 : 1], indent)
+    when 'timer'
+      ec(111, [3, (cmd['seconds'] || 0).to_f, %w[<= <].include?(cmd['comparator'].to_s) ? 1 : 0], indent)
+    when 'actor'
+      ec(111, [4, RGSS.data_id(:actors, cmd['actor_id'] || cmd['name']) || 0, 0], indent)
+    when 'enemy'
+      ec(111, [5, (cmd['enemy_slot'] || 0).to_i, 0], indent)
+    when 'character'
+      # XP kennt nur die Blickrichtung; andere Figurwerte bleiben Engine-Sache.
+      return nil unless param_name(cmd) == 'direction'
+
+      figur = figur_parameter(cmd)
+      return nil if figur.nil? || !%w[== !=].include?((cmd['comparator'] || '==').to_s)
+      return nil if (cmd['comparator'] || '==').to_s == '!='
+
+      ec(111, [6, figur, (cmd['value'] || 2).to_i], indent)
+    when 'gold'
+      ec(111, [7, (cmd['value'] || 0).to_f, gold_operator(cmd['comparator'])], indent)
+    when 'item'
+      ec(111, [8, RGSS.data_id(:items, cmd['item_id'] || cmd['name']) || 0], indent)
+    when 'weapon'
+      ec(111, [9, RGSS.data_id(:weapons, cmd['weapon_id']) || 0], indent)
+    when 'armor'
+      ec(111, [10, RGSS.data_id(:armors, cmd['armor_id']) || 0], indent)
+    when 'button'
+      ec(111, [11, (cmd['button'] || 0).to_i], indent)
+    when 'script'
+      code = (cmd['expression'] || cmd['code']).to_s
+      return nil if code.empty?
+
+      ec(111, [12, code], indent)
+    end
   end
 
   def variable_operand(cmd)

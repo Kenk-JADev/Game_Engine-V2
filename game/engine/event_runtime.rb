@@ -8,6 +8,10 @@
 #  Alle Seiteneffekte laufen über Party/Battle/MapEffects/MessageWindow/Audio.
 # ============================================================================
 
+# A7: die Character-Bedingung braucht dieselbe Figur-Adresse wie XP 202.
+require 'characters' unless defined?(Characters)
+require 'operands' unless defined?(Operands)
+
 module EventRuntime
   TYPES = %w[
     conditional_branch change_weapons change_armors change_windowskin
@@ -66,6 +70,15 @@ module EventRuntime
     when 'button'
       taste = cmd['button'].to_s
       defined?(Rune::Input) && Rune::Input.pressed?(taste.to_sym)
+    when 'character'
+      # A7 (XP 111, 13. Art): eine Figur auf der Karte - Blickrichtung oder
+      # Position. Ohne Treffer ist die Bedingung falsch (kein Fehlerwurf).
+      figur = Characters.find(cmd['character'] || cmd['src'] || cmd['event_id'] || cmd['target'],
+                              interp.respond_to?(:owner) ? interp.owner : nil)
+      wert = Operands.figur_wert(figur, cmd['param'] || cmd['parameter'] || 'direction')
+      return false if wert.nil?
+
+      compare(wert, cmd['comparator'] || cmd['op'] || '==', cmd['value'].to_f)
     when 'script'
       code = cmd['expression'] || cmd['code']
       code.to_s.empty? ? false : !!Scripts.eval_code(cmd['script_key'] || 'bedingung', code, interp, interp.owner)

@@ -21,18 +21,17 @@ Bereiche: `Engine`, `Editor`, `Ruby`, `Tests`, `Werkzeuge`, `Doku`.
 ---
 
 ## Offen
-### [Editor] Grafische Listen-Editoren + diskriminierte Unions (ConditionalBranch/MoveStep/Targets) — offen (Etappe 48)
-- Symptom: Wegpunkte/Waren/Wahlzweige werden im Einstellfenster als Mehrzeiler
-  statt grafisch bearbeitet; `conditional_branch` hat ein flaches Fenster mit
-  „Bedingungsart“-Combo und legt beim Neueinfügen keine `then`/`else`-Arrays an.
-  ControlVariables-Operand, MoveStep, ForceAction und Targets sind noch keine
-  diskriminierten Unions (eigene Tabs je Variante).
-- Vermutung/Analyse: Die 30 Befehle sind seit Etappe 48 an die Engine angebunden
-  und haben vollständige Einstellfenster (Katalog-konsistent). Die grafischen
-  Listen-Editoren und Unions sind ein eigener Ausbau auf dem bestehenden Schema.
+### [Editor] Diskriminierte Unions für MoveStep/ForceAction/Targets — offen (A7)
+- Symptom: MoveStep, ForceAction und die Ziel-Angaben (Targets) zeigen weiter
+  alle Felder gleichzeitig statt nur die der gewählten Variante.
+- Vermutung/Analyse: ConditionalBranch (13 Arten) und ControlVariables
+  (9 Quellen) sind seit A7 echte Unions (`ec_cond_field_visible`,
+  `ec_variable_param_visible`, `ec_location_field_visible`); dasselbe Muster
+  braucht es für die restlichen Varianten. Das Rücklesen von `conditional_branch`
+  war zusätzlich falsch (las `kind` ins Namensfeld) und ist jetzt variantenscharf.
 - Betroffene Stellen: `src/editor/event_command_settings.h`,
-  `event_command_settings_win.h`, `event_form.h` (conditional_branch prepare).
-- Gefunden in: Etappe 45, präzisiert in Etappe 48.
+  `event_command_settings_win.h`, `event_form.h`.
+- Gefunden in: Etappe 45, präzisiert in Etappe 48, teilbehoben in A7.
 
 ### [Editor] F9-Registerkarte zum Pflegen aller Schalter-/Variablennamen — offen (Etappe 45)
 - Symptom: Namen werden aktuell je Befehl im Einstellfenster vergeben; eine

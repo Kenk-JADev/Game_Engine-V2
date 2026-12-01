@@ -31,6 +31,8 @@ require 'state'
 require 'issues'
 require 'mapcheck'   # Etappe 19a: Karten-Daten prüfen (Regeln wie im Editor)
 require 'passage'    # Etappe 19k.3: Passierbarkeit (Block-Zonen + Hindernisse)
+require 'characters' # A7: Spieler/Event/Figur als gemeinsame Adresse (XP 111/122/202)
+require 'operands'   # A7: Helden-/Gegner-/Figurwerte als Operand (XP 122)
 require 'party'
 require 'shop'       # Etappe 20e: Laden (XP 302)
 require 'name_input' # Etappe 20e: Namenseingabe (XP 303)

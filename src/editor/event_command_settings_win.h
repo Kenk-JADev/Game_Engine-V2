@@ -114,25 +114,65 @@ static void ecs_set_slot_string(EventCommandForm& f, int slot, const std::string
     }
 }
 
-// B4: Diskriminierte Union — blendet je Operanden-Quelle nur die passenden
-// Felder ein (ControlVariables: Quell-ID nur bei variable/item). Ändert nichts
-// an der Serialisierung; ecs_apply liest alle Felder, prepare verwirft die für
-// die Quelle irrelevanten ohnehin.
-static void ecs_variant_visibility() {
-    if (g_ecs.type != ET_VARIABLE) return;
-    int source = 0;
-    for (int i = 0; i < g_ecs.field_count; ++i)
-        if (g_ecs.fields[i].spec.slot == 7 && g_ecs.fields[i].control) {
-            source = static_cast<int>(SendMessageW(g_ecs.fields[i].control, CB_GETCURSEL, 0, 0));
-            break;
-        }
-    const int show = ec_variable_src_visible(source) ? SW_SHOW : SW_HIDE;
+// Gewählte Zeile einer Combo (-1, wenn nichts gewählt ist).
+static int ecs_combo_sel(int slot) {
     for (int i = 0; i < g_ecs.field_count; ++i) {
         EcsFieldCtl& fc = g_ecs.fields[i];
-        if (fc.spec.slot == 4) {
-            if (fc.label) ShowWindow(fc.label, show);
-            if (fc.control) ShowWindow(fc.control, show);
+        if (fc.spec.slot == slot && fc.control)
+            return static_cast<int>(SendMessageW(fc.control, CB_GETCURSEL, 0, 0));
+    }
+    return -1;
+}
+
+static void ecs_show_field(EcsFieldCtl& fc, bool visible) {
+    const int show = visible ? SW_SHOW : SW_HIDE;
+    if (fc.label) ShowWindow(fc.label, show);
+    if (fc.control) ShowWindow(fc.control, show);
+    if (fc.button) ShowWindow(fc.button, show);
+    if (fc.name_edit) ShowWindow(fc.name_edit, show);
+}
+
+// B4: Diskriminierte Union — blendet je Variante nur die passenden Felder ein.
+// ControlVariables (XP 122): Quell-ID und Wertname je Quelle; der Wertname
+// bekommt die Liste seiner Quelle. ConditionalBranch (XP 111): Felder je
+// Bedingungsart. Event positionieren (XP 202): Event-Angabe nur für Ziel
+// "event". Ändert nichts an der Serialisierung; ecs_apply liest alle Felder,
+// prepare schreibt die für die Variante irrelevanten ohnehin nicht.
+static void ecs_variant_visibility() {
+    if (g_ecs.type == ET_VARIABLE) {
+        const int source = ecs_combo_sel(7);
+        const char* const* liste = nullptr;
+        const int anzahl = ec_variable_param_options(source, &liste);
+        for (int i = 0; i < g_ecs.field_count; ++i) {
+            EcsFieldCtl& fc = g_ecs.fields[i];
+            if (fc.spec.slot == 4) ecs_show_field(fc, ec_variable_src_visible(source));
+            if (fc.spec.slot != 2) continue;
+            ecs_show_field(fc, ec_variable_param_visible(source));
+            if (!fc.control || anzahl <= 0) continue;
+            // Wertliste der Quelle neu aufbauen, bisherige Wahl behalten.
+            wchar_t buf[128] = {};
+            GetWindowTextW(fc.control, buf, 128);
+            const std::string war = wide_to_utf8(buf);
+            SendMessageW(fc.control, CB_RESETCONTENT, 0, 0);
+            int sel = 0;
+            for (int k = 0; k < anzahl; ++k) {
+                SendMessageW(fc.control, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(utf8_to_wide(liste[k]).c_str()));
+                if (war == liste[k]) sel = k;
+            }
+            SendMessageW(fc.control, CB_SETCURSEL, sel, 0);
         }
+        return;
+    }
+    if (g_ecs.type == ET_CONDITIONAL_BRANCH) {
+        const int kind = ecs_combo_sel(5);
+        for (int i = 0; i < g_ecs.field_count; ++i)
+            ecs_show_field(g_ecs.fields[i], ec_cond_field_visible(kind, g_ecs.fields[i].spec.slot));
+        return;
+    }
+    if (g_ecs.type == ET_SET_EVENT_LOCATION) {
+        const int target = ecs_combo_sel(5);
+        for (int i = 0; i < g_ecs.field_count; ++i)
+            ecs_show_field(g_ecs.fields[i], ec_location_field_visible(target, g_ecs.fields[i].spec.slot));
     }
 }
 
@@ -340,12 +380,15 @@ static LRESULT CALLBACK ecs_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
                         return 0;
                     }
                 }
-                // B4: Quellenwechsel (ControlVariables) aktualisiert die Quell-ID-Sichtbarkeit.
-                for (int i = 0; i < g_ecs.field_count; ++i)
-                    if (g_ecs.fields[i].spec.slot == 7 && g_ecs.fields[i].control == reinterpret_cast<HWND>(lp)) {
+                // B4: Wechsel der Variante (Quelle / Bedingungsart / Ziel)
+                // aktualisiert die Sichtbarkeit sofort.
+                for (int i = 0; i < g_ecs.field_count; ++i) {
+                    const int slot = g_ecs.fields[i].spec.slot;
+                    if ((slot == 7 || slot == 5) && g_ecs.fields[i].control == reinterpret_cast<HWND>(lp)) {
                         ecs_variant_visibility();
                         break;
                     }
+                }
                 return 0;
             }
             // B4: Listen-Editor — Auswahl lädt den Eintrag ins Eingabefeld.

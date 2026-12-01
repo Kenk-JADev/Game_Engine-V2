@@ -303,7 +303,7 @@ check('UI.shop schließt im Verkaufs-Reiter erst eine Ebene') do
 end
 Rune::Input.setze!([])
 
-check('alle 103 Befehlstypen im Register der Prüfung') { MapCheck::CMD_TYPES.size == 103 }
+check('alle 104 Befehlstypen im Register der Prüfung') { MapCheck::CMD_TYPES.size == 104 }
 
 puts($fail.zero? ? 'ALLE CHECKS GRUEN' : "#{$fail} CHECK(S) FEHLGESCHLAGEN")
 exit($fail.zero? ? 0 : 1)

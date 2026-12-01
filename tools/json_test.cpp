@@ -37,6 +37,7 @@
 #include "editor/event_clipboard.h"
 #include "editor/event_command_list.h"
 #include "editor/event_command_list_editor.h"
+#include "editor/event_command_settings.h"   // A7/B4: Varianten-Sichtbarkeit
 #include "editor/event_page_preview.h"
 #include "gfx/post_settings.h"
 #include "gfx/texture_filter.h"
@@ -3081,7 +3082,8 @@ void event_form_tests(const std::string& wurzel) {
         R"({"cmd":"force_action","slot":0,"action_key":"kraftschlag","target_slot":-1})",
         R"({"cmd":"abort_battle"})",
         R"({"cmd":"game_over"})",
-        R"({"cmd":"return_to_title_screen"})"
+        R"({"cmd":"return_to_title_screen"})",
+        R"({"cmd":"set_event_location","target":"event","event_id":"Wache","x":5,"y":7,"direction":6})"
     };
     check("Beispiel für jeden Befehlstyp vorhanden", samples.size() == ET_COUNT);
     for (size_t i = 0; i < samples.size(); ++i) {
@@ -3131,6 +3133,97 @@ void event_form_tests(const std::string& wurzel) {
         const std::string patch_label = "Teiländerung erhält zusätzliche Befehlsdaten: " + std::string(EV_TYPES[i]);
         check(patch_label.c_str(), patched.ok && patched.changed && patched.value.find("extra_meta") &&
               json_write(*patched.value.find("extra_meta")) == json_write(*c.find("extra_meta")));
+    }
+    // == A7: Event positionieren (XP 202), Character-Bedingung (XP 111) und
+    // die neuen Operanden-Quellen (XP 122) im Editor-Formular ==
+    {
+        JsonValue ort = json_parse(samples[ET_SET_EVENT_LOCATION]);
+        EventCommandForm ab = event_command_form_read(ort), aa = ab;
+        check("XP 202 liest Ziel/Event/x/y/Richtung", ab.type == ET_SET_EVENT_LOCATION &&
+              ab.op == 2 && ab.name == "Wache" && ab.val1 == "5" && ab.val2 == "7" && ab.val3 == "6");
+        aa.val1 = "9"; aa.val3 = "";
+        edit = event_command_prepare(&ort, ab, aa);
+        check("XP 202 patcht x und leert die Richtung", edit.ok && edit.value.find("x") &&
+              edit.value.find("x")->number() == 9 && !edit.value.find("direction") &&
+              edit.value.find("y") && edit.value.find("y")->number() == 7);
+        JsonValue alt = json_parse(R"({"cmd":"set_event_location","target":"player","x":1,"z":2})");
+        ab = event_command_form_read(alt); aa = ab; aa.val2 = "3";
+        edit = event_command_prepare(&alt, ab, aa);
+        check("XP 202 löst altes z durch y ab", edit.ok && edit.value.find("y") &&
+              edit.value.find("y")->number() == 3 && !edit.value.find("z"));
+        aa = ab; aa.val3 = "5";
+        edit = event_command_prepare(&alt, ab, aa);
+        check("XP 202 lehnt eine ungültige Blickrichtung ab", !edit.ok);
+        check("XP 202 blendet die Event-Angabe nur für Ziel event ein",
+              !ec_location_field_visible(0, 0) && !ec_location_field_visible(1, 0) &&
+              ec_location_field_visible(2, 0) && ec_location_field_visible(0, 1));
+
+        // Character-Bedingung: Figur + Wert + Vergleich, variantenscharf gelesen.
+        EventCommandForm cb{};
+        cb.type = ET_CONDITIONAL_BRANCH; cb.op = 12; cb.name = "Wache";
+        cb.val1 = "6"; cb.val2 = "direction"; cb.val3 = "==";
+        edit = event_command_prepare(nullptr, EventCommandForm{}, cb);
+        check("XP 111 Character schreibt Figur/Wert/Vergleich", edit.ok &&
+              edit.value.find("kind") && edit.value.find("kind")->str == "character" &&
+              edit.value.find("character") && edit.value.find("character")->str == "Wache" &&
+              edit.value.find("param") && edit.value.find("param")->str == "direction" &&
+              edit.value.find("comparator") && edit.value.find("comparator")->str == "==" &&
+              edit.value.find("value") && edit.value.find("value")->number() == 6);
+        EventCommandForm zurueck = event_command_form_read(edit.value);
+        check("XP 111 Character liest variantenscharf zurück", zurueck.op == 12 &&
+              zurueck.name == "Wache" && zurueck.val1 == "6" && zurueck.val2 == "direction" &&
+              zurueck.val3 == "==");
+        cb.val2 = "quatsch";
+        check("XP 111 Character lehnt einen unbekannten Figurwert ab",
+              !event_command_prepare(nullptr, EventCommandForm{}, cb).ok);
+        // Schalter-Variante: ID + an/aus, kein Wert/Vergleich-Feld.
+        JsonValue schalter = json_parse(R"({"cmd":"conditional_branch","kind":"switch","switch_id":"101","value":true})");
+        zurueck = event_command_form_read(schalter);
+        check("XP 111 Schalter liest ID und an/aus", zurueck.op == 0 && zurueck.name == "101" && zurueck.flag == 0);
+        check("XP 111 Sichtbarkeit je Bedingungsart",
+              ec_cond_field_visible(0, 0) && ec_cond_field_visible(0, 6) && !ec_cond_field_visible(0, 1) &&
+              !ec_cond_field_visible(0, 4) && ec_cond_field_visible(1, 3) && !ec_cond_field_visible(1, 6) &&
+              ec_cond_field_visible(11, 4) && !ec_cond_field_visible(11, 1) &&
+              ec_cond_field_visible(12, 2) && !ec_cond_field_visible(12, 6) &&
+              ec_cond_field_visible(5, 1) && !ec_cond_field_visible(5, 0) &&
+              ec_cond_field_visible(9, 5) && !ec_cond_field_visible(-1, 0));
+
+        // Operanden-Quellen: Held/Gegner/Figur/Zähler brauchen param.
+        EventCommandForm var{};
+        var.type = ET_VARIABLE; var.name = "zaehler"; var.op = 0; var.val1 = "0";
+        var.source = 5; var.text = "arik"; var.val2 = "level";
+        edit = event_command_prepare(nullptr, EventCommandForm{}, var);
+        check("XP 122 Heldenquelle schreibt src und param", edit.ok &&
+              edit.value.find("source") && edit.value.find("source")->str == "actor" &&
+              edit.value.find("src") && edit.value.find("src")->str == "arik" &&
+              edit.value.find("param") && edit.value.find("param")->str == "level");
+        zurueck = event_command_form_read(edit.value);
+        check("XP 122 Heldenquelle liest zurück", zurueck.source == 5 && zurueck.text == "arik" && zurueck.val2 == "level");
+        var.source = 8; var.val2 = "gold"; var.text = "";
+        edit = event_command_prepare(nullptr, EventCommandForm{}, var);
+        check("XP 122 Spielzähler schreibt param ohne src", edit.ok &&
+              edit.value.find("source") && edit.value.find("source")->str == "other" &&
+              edit.value.find("param") && edit.value.find("param")->str == "gold" && !edit.value.find("src"));
+        var.val2 = "gibtsnicht";
+        check("XP 122 lehnt einen unbekannten Quellwert ab",
+              !event_command_prepare(nullptr, EventCommandForm{}, var).ok);
+        var.source = 0; var.val2 = "level"; var.val1 = "7";
+        edit = event_command_prepare(nullptr, EventCommandForm{}, var);
+        check("XP 122 Konstante schreibt kein param", edit.ok && !edit.value.find("param") && !edit.value.find("src"));
+        const char* const* liste = nullptr;
+        check("XP 122 Wertlisten je Quelle",
+              ec_variable_param_options(5, &liste) == static_cast<int>(EVENT_HELD_WERT_COUNT) && liste == EVENT_HELD_WERT &&
+              ec_variable_param_options(6, &liste) == static_cast<int>(EVENT_GEGNER_WERT_COUNT) && liste == EVENT_GEGNER_WERT &&
+              ec_variable_param_options(7, &liste) == static_cast<int>(EVENT_FIGUR_WERT_COUNT) && liste == EVENT_FIGUR_WERT &&
+              ec_variable_param_options(8, &liste) == static_cast<int>(EVENT_SPIEL_ZAEHLER_COUNT) && liste == EVENT_SPIEL_ZAEHLER &&
+              ec_variable_param_options(0, &liste) == 0 && liste == nullptr);
+        check("XP 122 Quell-ID-Sichtbarkeit je Quelle",
+              !ec_variable_src_visible(0) && ec_variable_src_visible(1) && !ec_variable_src_visible(2) &&
+              ec_variable_src_visible(3) && !ec_variable_src_visible(4) && ec_variable_src_visible(5) &&
+              ec_variable_src_visible(6) && ec_variable_src_visible(7) && !ec_variable_src_visible(8));
+        check("XP 122 Wertname-Sichtbarkeit je Quelle",
+              !ec_variable_param_visible(4) && ec_variable_param_visible(5) && ec_variable_param_visible(6) &&
+              ec_variable_param_visible(7) && ec_variable_param_visible(8) && !ec_variable_param_visible(9));
     }
     JsonValue move = json_parse(samples[ET_MOVE_PLAYER]);
     move.set("extra", json_parse(R"({"data":[1,2]})"));

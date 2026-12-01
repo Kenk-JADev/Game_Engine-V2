@@ -65,6 +65,8 @@ module Backend
     'xp_scenes'         => :backend, # XP::Scene_*-Lader + XPSceneBridge (B-3)
 
     'combat'            => :backend, # A6: XP-Kampfmathematik (Ränge/Treffer/Streuung)
+    'characters'        => :backend, # A7: Figur-Adresse (Spieler/Event) -> 3D-Position
+    'operands'          => :backend, # A7: Spielwerte als Operand (XP 122)
     'enemy_ai'          => :backend, # A6: Gegner-Aktionstabelle (Bedingungen/Rang)
 
     # ---- Übergangsgerüst: Spiellogik, die das XP-Defaultscript trägt ----

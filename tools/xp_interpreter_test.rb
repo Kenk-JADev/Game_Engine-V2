@@ -242,6 +242,61 @@ interp2.start([{ 'cmd' => 'variable', 'name' => 'wurf', 'op' => 'set', 'source' 
 10.times { interp2.update(0.016); break unless interp2.running? }
 check('Engine-Fallback: random-Quelle funktioniert') { GameState.variable('wurf') >= 0 && GameState.variable('wurf') < 6 }
 
+# --- 7. A7: neue Quellen, Character-Bedingung und XP 202 in der Brücke -----
+XPCommandBridge.reset!
+held = XPCommandBridge.variable_command({ 'cmd' => 'variable', 'name' => 'stufe', 'op' => 'set',
+                                          'source' => 'actor', 'src' => 'arik', 'param' => 'level' })
+check('A7 Brücke: Heldenquelle wird XP-Operandtyp 4') do
+  held.code == 122 && held.parameters[3] == 4 && held.parameters[5] == 0
+end
+figur = XPCommandBridge.variable_command({ 'cmd' => 'variable', 'name' => 'ort', 'op' => 'set',
+                                           'source' => 'character', 'src' => 'this_event', 'param' => 'x' })
+check('A7 Brücke: Figurquelle wird XP-Operandtyp 6') do
+  figur.code == 122 && figur.parameters[3] == 6 && figur.parameters[4] == 0 && figur.parameters[5] == 0
+end
+zaehler = XPCommandBridge.variable_command({ 'cmd' => 'variable', 'name' => 'g', 'op' => 'set',
+                                             'source' => 'other', 'param' => 'gold' })
+check('A7 Brücke: Spielzähler wird XP-Operandtyp 7') do
+  zaehler.code == 122 && zaehler.parameters[3] == 7 && zaehler.parameters[4] == 2
+end
+check('A7 Brücke: self bleibt Engine-Sache') do
+  XPCommandBridge.variable_command({ 'cmd' => 'variable', 'name' => 'x', 'op' => 'set',
+                                     'source' => 'self' }).nil?
+end
+check('A7 Brücke: constant gilt als Konstante') do
+  XPCommandBridge.variable_command({ 'cmd' => 'variable', 'name' => 'x', 'op' => 'set',
+                                     'source' => 'constant', 'value' => 3 }).parameters[3] == 0
+end
+ort = XPCommandBridge.location_command({ 'cmd' => 'set_event_location', 'target' => 'player',
+                                         'x' => 4, 'y' => 5, 'direction' => 6 })
+check('A7 Brücke: XP 202 mit Spieleradresse -1') do
+  ort.code == 202 && ort.parameters == [-1, 0, 4.0, 5.0, 6]
+end
+check('A7 Brücke: benannte Events bleiben Engine-Sache') do
+  XPCommandBridge.location_command({ 'cmd' => 'set_event_location', 'target' => 'event',
+                                     'event_id' => 'Wache', 'x' => 1, 'y' => 1 }).nil?
+end
+check('A7 Brücke: relatives Versetzen bleibt Engine-Sache') do
+  XPCommandBridge.location_command({ 'cmd' => 'move_player', 'x' => 1, 'z' => 1,
+                                     'relative' => true }).nil?
+end
+zweig = XPCommandBridge.to_rgss([
+  { 'cmd' => 'conditional_branch', 'kind' => 'switch', 'switch_id' => 'tor', 'value' => true,
+    'then' => [{ 'cmd' => 'variable', 'name' => 'drin', 'value' => 1 }], 'else' => [] }
+])
+check('A7 Brücke: conditional_branch bekommt 111/411/412') do
+  zweig.map(&:code) == [111, 122, 411, 412, 0] && zweig[1].indent == 1
+end
+richtung = XPCommandBridge.branch_command({ 'kind' => 'character', 'character' => 'this_event',
+                                            'param' => 'direction', 'value' => 6 })
+check('A7 Brücke: Character-Bedingung wird XP-Art 6') do
+  richtung.code == 111 && richtung.parameters == [6, 0, 6]
+end
+check('A7 Brücke: andere Figurwerte bleiben Engine-Sache') do
+  XPCommandBridge.branch_command({ 'kind' => 'character', 'character' => 'this_event',
+                                   'param' => 'x', 'value' => 6 }).nil?
+end
+
 puts
 if $fail.zero?
   puts "XP-INTERPRETER-TEST OK (#{$fail} Fehler)"

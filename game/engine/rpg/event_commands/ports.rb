@@ -203,6 +203,9 @@ module Rpg
       class IMapController
         def transfer(**_argumente) = raise(NotImplementedError, 'IMapController#transfer fehlt')
         def set_event_location(**_argumente) = raise(NotImplementedError, 'IMapController#set_event_location fehlt')
+        # A7 (XP 111/122): einen Wert einer Figur lesen (x/y/screen_x/screen_y/
+        # direction/terrain_id). nil = Figur oder Wert unbekannt.
+        def character_value(**_argumente) = raise(NotImplementedError, 'IMapController#character_value fehlt')
         def scroll(**_argumente) = raise(NotImplementedError, 'IMapController#scroll fehlt')
         def settings(**_argumente) = raise(NotImplementedError, 'IMapController#settings fehlt')
         def fog_tone(**_argumente) = raise(NotImplementedError, 'IMapController#fog_tone fehlt')
@@ -216,6 +219,7 @@ module Rpg
       class NullMapController < IMapController
         def transfer(**_argumente) = nil
         def set_event_location(**_argumente) = nil
+        def character_value(**_argumente) = nil
         def scroll(**_argumente) = nil
         def settings(**_argumente) = nil
         def fog_tone(**_argumente) = nil

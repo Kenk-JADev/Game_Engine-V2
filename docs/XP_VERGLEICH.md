@@ -29,7 +29,7 @@ XP hat **92 Top-Level-Ereignis-Codes** (101–355 plus 601–603). Rune3D hat
 | Textoptionen (Position/Rahmen/Transparenz) | 104 | `text_options` (R27) | ✅ (Schriftart/Windowskin fehlen weiter: 131) |
 | Tastaturabfrage (Button Input) | 105 | `button_input` (R27) | ✅ (speichert die 1-basierte Position in der Tastenliste — LOGIK AC.2) |
 | Warte | 106 | `wait` | ✅ |
-| Verzweigung (13 Bedingungsarten) | 111 | `if_switch` / `if_variable` / `if_self_switch` / **`if_gold` / `if_item` / `if_script` / `if_actor` / `if_button` (R28)** | ⚠️ 8 von 13 Arten; es fehlen Timer, Enemy, Character, Weapon, Armor |
+| Verzweigung (13 Bedingungsarten) | 111 | `conditional_branch` mit `kind` (13 Arten) + die alten `if_*`-Befehle | ✅ alle 13 Arten inkl. **Character** (A7: `param` einer Figur, nicht nur die Blickrichtung) |
 | Schleife | 112 (+413) | `loop` mit `commands`-Zweig (R27) | ✅ |
 | Schleife verlassen | 113 | `break` (R27) | ✅ (auch aus Wenn-Zweigen innerhalb der Schleife) |
 | Event-Ausführung beenden | 115 | `exit_event` (R27) | ✅ |
@@ -43,7 +43,7 @@ XP hat **92 Top-Level-Ereignis-Codes** (101–355 plus 601–603). Rune3D hat
 | XP | Code | Rune3D | Status |
 |---|---|---|---|
 | Schalter setzen | 121 | `switch` | ✅ |
-| Variablen steuern (6 Operationen, 8 Quellen) | 122 | `variable` mit `op` + `value` + `source`/`src` (R28) | ⚠️ alle sechs Operationen und die Quellen const/Variable/Zufall/Item/self (Altform `value`/`add` bleibt gültig); es fehlen die XP-Quellen Actor/Enemy/Character |
+| Variablen steuern (6 Operationen, 8 Quellen) | 122 | `variable` mit `op` + `source`/`src`/`param` | ✅ alle sechs Operationen und alle XP-Quellen (Konstante/Variable/Zufall/Item/Held/Gegner/Figur/Spielzähler) plus Rune3D `self`; Altform `value`/`add` bleibt gültig (A7) |
 | Self-Switch | 123 | `self_switch` | ✅ |
 | Timer steuern | 124 | `timer` (R28) mit `mode` start/stop + `seconds` | ✅ (Restzeit als `mm:ss` oben rechts, im Spielstand gesichert) |
 | Gold ändern | 125 | `gold` | ✅ |
@@ -63,7 +63,7 @@ XP hat **92 Top-Level-Ereignis-Codes** (101–355 plus 601–603). Rune3D hat
 | XP | Code | Rune3D | Status |
 |---|---|---|---|
 | Spieler teleportieren | 201 | `teleport` | ✅ |
-| Event positionieren | 202 | — | ❌ |
+| Event positionieren | 202 | `set_event_location` (A7), auch `move_player` mit `target` | ✅ Spieler/dieses Event/benanntes Event, x/y als Kartenebene, Blickrichtung, relativ |
 | Karte scrollen | 203 | — | ❌ (3D: Kamera-Entsprechung) |
 | Karteneinstellungen (Parallax/Nebel/Battleback) | 204 | F2-Karteneigenschaften | ⚠️ Daten da, kein Befehl zur Laufzeit |
 | Nebelfarbe/-ton | 205 | Karten-Atmosphäre | ⚠️ nur statisch in der Karten-JSON |

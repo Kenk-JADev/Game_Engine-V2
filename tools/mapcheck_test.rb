@@ -433,8 +433,8 @@ check('battle ohne name -> Fehler') do
   hat?(MapCheck.scan(karte_mit({ 'cmd' => 'battle' }), **OPTS),
        "'name' fehlt oder ist leer", MapCheck::FEHLER)
 end
-check('alle 103 Befehlstypen sind bekannt') do
-  MapCheck::CMD_TYPES.size == 103 &&
+check('alle 104 Befehlstypen sind bekannt') do
+  MapCheck::CMD_TYPES.size == 104 &&
     MapCheck.scan(karte_mit({ 'cmd' => 'heal' }), **OPTS).empty? &&
     MapCheck.scan(karte_mit({ 'cmd' => 'move_player', 'x' => 1.0, 'z' => 1.0 }), **OPTS).empty? &&
     MapCheck.scan(karte_mit({ 'cmd' => 'toggle_switch', 'name' => 's' }), **OPTS).empty? &&
@@ -743,6 +743,89 @@ check('alle Objekttypen der Dorf-Karte sind bekannte Prefabs') do
   dorf = JSON.parse(File.read(File.join(ROOT, 'projekte', 'dorf', 'data', 'maps', 'dorf.json'),
                               encoding: 'utf-8'))
   dorf['objects'].all? { |o| Prefabs.by_id(o['type']) }
+end
+
+puts '== A7: Event positionieren, Character-Bedingung, Operanden-Quellen =='
+check('XP 202 mit Ziel event und x/y ist sauber') do
+  MapCheck.scan(karte_mit({ 'cmd' => 'set_event_location', 'target' => 'event',
+                            'event_id' => 'Wache', 'x' => 3, 'y' => 4, 'direction' => 6 }), **OPTS).empty?
+end
+check('XP 202 ohne y/z -> Fehler') do
+  hat?(MapCheck.scan(karte_mit({ 'cmd' => 'set_event_location', 'x' => 3 }), **OPTS),
+       "'y' (Kartenebene)", MapCheck::FEHLER)
+end
+check('XP 202 mit z statt y ist gleichwertig') do
+  MapCheck.scan(karte_mit({ 'cmd' => 'set_event_location', 'x' => 3, 'z' => 4 }), **OPTS).empty?
+end
+check('XP 202 ohne event_id bei Ziel event -> Fehler') do
+  hat?(MapCheck.scan(karte_mit({ 'cmd' => 'set_event_location', 'target' => 'event',
+                                 'x' => 1, 'y' => 1 }), **OPTS), "'event_id' fehlt", MapCheck::FEHLER)
+end
+check('XP 202 mit unbekanntem Ziel -> Fehler') do
+  hat?(MapCheck.scan(karte_mit({ 'cmd' => 'set_event_location', 'target' => 'niemand',
+                                 'x' => 1, 'y' => 1 }), **OPTS), "unbekanntes Ziel", MapCheck::FEHLER)
+end
+check('XP 202 mit falscher Blickrichtung -> Fehler') do
+  hat?(MapCheck.scan(karte_mit({ 'cmd' => 'set_event_location', 'x' => 1, 'y' => 1,
+                                 'direction' => 5 }), **OPTS), "'direction' muss 2/4/6/8", MapCheck::FEHLER)
+end
+check('move_player mit y statt z bleibt gültig') do
+  MapCheck.scan(karte_mit({ 'cmd' => 'move_player', 'target' => 'event',
+                            'event_id' => 'Wache', 'x' => 2, 'y' => 3 }), **OPTS).empty?
+end
+check('Character-Verzweigung mit Figur/Wert ist sauber') do
+  MapCheck.scan(karte_mit({ 'cmd' => 'conditional_branch', 'kind' => 'character',
+                            'character' => 'Wache', 'param' => 'direction',
+                            'comparator' => '==', 'value' => 6, 'then' => [], 'else' => [] }), **OPTS).empty?
+end
+check('Verzweigung ohne Zweige wird angemahnt') do
+  funde = MapCheck.scan(karte_mit({ 'cmd' => 'conditional_branch', 'kind' => 'switch',
+                                    'switch_id' => 'auftrag', 'value' => true }), **OPTS)
+  hat?(funde, "'then' fehlt", MapCheck::WARNUNG) && hat?(funde, "'else' fehlt", MapCheck::WARNUNG)
+end
+check('unbekannte Bedingungsart -> Fehler') do
+  hat?(MapCheck.scan(karte_mit({ 'cmd' => 'conditional_branch', 'kind' => 'quatsch',
+                                 'then' => [], 'else' => [] }), **OPTS),
+       'unbekannte Bedingungsart', MapCheck::FEHLER)
+end
+check('Character-Bedingung ohne param -> Fehler') do
+  hat?(MapCheck.scan(karte_mit({ 'cmd' => 'conditional_branch', 'kind' => 'character',
+                                 'character' => 'Wache', 'then' => [], 'else' => [] }), **OPTS),
+       "'param' (Figurwert) fehlt", MapCheck::FEHLER)
+end
+check('Heldenquelle mit src und param ist sauber') do
+  MapCheck.scan(karte_mit({ 'cmd' => 'variable', 'name' => 'zaehler', 'op' => 'set',
+                            'source' => 'actor', 'src' => 'arik', 'param' => 'level' }), **OPTS).empty?
+end
+check('Heldenquelle ohne param -> Fehler') do
+  hat?(MapCheck.scan(karte_mit({ 'cmd' => 'variable', 'name' => 'zaehler', 'op' => 'set',
+                                 'source' => 'actor', 'src' => 'arik' }), **OPTS),
+       "'param' (Heldenwert) fehlt", MapCheck::FEHLER)
+end
+check('unbekannter Heldenwert -> Fehler') do
+  hat?(MapCheck.scan(karte_mit({ 'cmd' => 'variable', 'name' => 'zaehler', 'op' => 'set',
+                                 'source' => 'actor', 'src' => 'arik', 'param' => 'quatsch' }), **OPTS),
+       'unbekannter Heldenwert', MapCheck::FEHLER)
+end
+check('Gegnerquelle braucht einen Platz') do
+  MapCheck.scan(karte_mit({ 'cmd' => 'variable', 'name' => 'zaehler', 'op' => 'set',
+                            'source' => 'enemy', 'enemy_slot' => 0, 'param' => 'hp' }), **OPTS).empty? &&
+    hat?(MapCheck.scan(karte_mit({ 'cmd' => 'variable', 'name' => 'zaehler', 'op' => 'set',
+                                   'source' => 'enemy', 'param' => 'hp' }), **OPTS),
+         "'enemy_slot'", MapCheck::FEHLER)
+end
+check('Figur- und Zählerquelle sind sauber') do
+  MapCheck.scan(karte_mit({ 'cmd' => 'variable', 'name' => 'zaehler', 'op' => 'set',
+                            'source' => 'character', 'src' => 'Wache', 'param' => 'x' }), **OPTS).empty? &&
+    MapCheck.scan(karte_mit({ 'cmd' => 'variable', 'name' => 'zaehler', 'op' => 'set',
+                              'source' => 'other', 'param' => 'gold' }), **OPTS).empty?
+end
+check('constant gilt als const') do
+  MapCheck.scan(karte_mit({ 'cmd' => 'variable', 'name' => 'zaehler', 'op' => 'set',
+                            'source' => 'constant', 'value' => 4 }), **OPTS).empty?
+end
+check('die 13 Bedingungsarten stehen im Register') do
+  MapCheck::BEDINGUNGS_ARTEN.size == 13 && MapCheck::BEDINGUNGS_ARTEN.last == 'character'
 end
 
 puts($fail.zero? ? 'MAPCHECK-TEST OK (0 Fehler)' : "MAPCHECK-TEST FEHLGESCHLAGEN (#{$fail} Fehler)")

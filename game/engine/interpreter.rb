@@ -88,6 +88,11 @@
 #    {"cmd":"script","name":"projekt_script"}  |  {"cmd":"script","code":"..."}
 # ============================================================================
 
+# A7: Figur-Adresse und Spielwerte als Operand. Tests laden den Interpreter
+# einzeln (ohne boot.rb), darum hier selbst nachziehen - wie in main.rb.
+require 'characters' unless defined?(Characters)
+require 'operands' unless defined?(Operands)
+
 class Interpreter
   # @message = Zeilen, die auf Bestätigung warten (Kompatibilitäts-Zugang für
   # Tests/Skripte); das Fenster zeichnet `visible_lines`.
@@ -377,11 +382,12 @@ class Interpreter
         Rune::Camera.yaw = (cmd['yaw'] || Math::PI).to_f
       when 'move_player'
         # Spieler bewegen (18f): absolut oder relativ zur aktuellen Position.
-        px, _py, pz = Rune::Player.position
-        tx = cmd['relative'] ? px + cmd['x'].to_f : cmd['x'].to_f
-        tz = cmd['relative'] ? pz + cmd['z'].to_f : cmd['z'].to_f
-        Rune::Player.teleport(tx, Game.gy(tx, tz) + 0.2, tz)
-        Game.reset_step_tracking if Game.respond_to?(:reset_step_tracking)
+        # XP 202 pflegt zusätzlich target/event_id/y - siehe figur_versetzen.
+        figur_versetzen(cmd)
+      when 'set_event_location'
+        # XP 202: eine Figur (Spieler, dieses Event, benanntes Event) versetzen.
+        # Gleiche Wirkung wie move_player mit target, eigener Register-Typ.
+        figur_versetzen(cmd)
       when 'save_game'
         Game.save_game((cmd['slot'] || 1).to_i)
       when 'load_game'
@@ -690,6 +696,31 @@ class Interpreter
     GameState.set_variable(name, v)
   end
 
+  # A7 (XP 202 / Rune3D 18f): eine Figur auf der Karte versetzen. Ohne
+  # `target` gilt der Spieler (alte move_player-Karten). `y` ist die XP-
+  # Kartenebene und damit Welt-z; `z` bleibt als Rune3D-Name gültig.
+  # `relative` versetzt um die Angabe statt sie absolut zu setzen.
+  def figur_versetzen(cmd)
+    schluessel = cmd['target'] || cmd['character'] || cmd['event_id'] || 'player'
+    figur = Characters.find(schluessel, @owner)
+    if figur.nil?
+      Rune::Log.warn("Interpreter: #{cmd['cmd']} - Figur '#{schluessel}' nicht gefunden")
+      Issues.report('Interpreter', "#{cmd['cmd']}: Figur '#{schluessel}' nicht gefunden")
+      return false
+    end
+    pos = Characters.position(figur)
+    return false unless pos
+
+    x = cmd.key?('x') ? cmd['x'].to_f : nil
+    z = cmd.key?('z') ? cmd['z'].to_f : (cmd.key?('y') ? cmd['y'].to_f : nil)
+    if cmd['relative']
+      x = pos[0].to_f + x.to_f
+      z = pos[2].to_f + z.to_f
+    end
+    richtung = cmd.key?('direction') ? cmd['direction'].to_i : nil
+    Characters.versetze(figur, x, z, richtung: richtung)
+  end
+
   # Self-Switch (Etappe 19d, RPG Maker XP): Schalter A-D, die nur für das
   # auslösende Event gelten. Ohne Besitzer (z. B. Intro-Aufruf) sind sie
   # sinnlos - dann warnen und überspringen bzw. den Sonst-Zweig nehmen.
@@ -949,19 +980,81 @@ class Interpreter
         next nil
       end
       Party.item_count(quelle).to_f
+    },
+    # A7 (XP 122): Heldenwert, Gegnerwert, Figur auf der Karte, Spielzähler.
+    # `src` nennt den Helden/Gegner/die Figur, `param` den Wert (XP-Name).
+    'actor' => lambda { |cmd, _v|
+      name = (cmd['src'] || cmd['actor'] || cmd['actor_id']).to_s.strip
+      held = defined?(Party) ? Party.held(name) : nil
+      if held.nil?
+        Rune::Log.warn("Interpreter: variable-Heldenquelle '#{name}' unbekannt")
+        Issues.report('Interpreter', "variable-Heldenquelle '#{name}' unbekannt")
+        next nil
+      end
+      wert = Operands.held_wert(held, cmd['param'] || cmd['parameter'])
+      if wert.nil?
+        Rune::Log.warn("Interpreter: variable-Heldenwert '#{cmd['param']}' unbekannt")
+        Issues.report('Interpreter', "variable-Heldenwert '#{cmd['param']}' unbekannt")
+      end
+      wert
+    },
+    'enemy' => lambda { |cmd, _v|
+      slot = (cmd['src'] || cmd['enemy_slot'] || cmd['slot'] || 0).to_i
+      gegner = defined?(Battle) ? Battle.enemy_slot(slot) : nil
+      if gegner.nil?
+        Rune::Log.warn("Interpreter: variable-Gegnerquelle #{slot} ohne Kampf")
+        Issues.report('Interpreter', "variable-Gegnerquelle #{slot} ohne Kampf")
+        next nil
+      end
+      wert = Operands.gegner_wert(gegner, cmd['param'] || cmd['parameter'])
+      if wert.nil?
+        Rune::Log.warn("Interpreter: variable-Gegnerwert '#{cmd['param']}' unbekannt")
+        Issues.report('Interpreter', "variable-Gegnerwert '#{cmd['param']}' unbekannt")
+      end
+      wert
+    },
+    'character' => lambda { |cmd, interp_owner|
+      figur = Characters.find(cmd['src'] || cmd['character'] || cmd['event_id'], interp_owner)
+      if figur.nil?
+        Rune::Log.warn("Interpreter: variable-Figur '#{cmd['src']}' nicht gefunden")
+        Issues.report('Interpreter', "variable-Figur '#{cmd['src']}' nicht gefunden")
+        next nil
+      end
+      wert = Operands.figur_wert(figur, cmd['param'] || cmd['parameter'])
+      if wert.nil?
+        Rune::Log.warn("Interpreter: variable-Figurwert '#{cmd['param']}' unbekannt")
+        Issues.report('Interpreter', "variable-Figurwert '#{cmd['param']}' unbekannt")
+      end
+      wert
+    },
+    'other' => lambda { |cmd, _v|
+      wert = Operands.anderer_wert(cmd['param'] || cmd['parameter'] || cmd['src'])
+      if wert.nil?
+        Rune::Log.warn("Interpreter: variable-Zähler '#{cmd['param']}' unbekannt")
+        Issues.report('Interpreter', "variable-Zähler '#{cmd['param']}' unbekannt")
+      end
+      wert
     }
   }.freeze
+
+  # A7: der XP-Katalog nennt die Konstante "constant", die Engine "const".
+  # Beide schreiben dasselbe Feld; alte Karten bleiben unverändert gültig.
+  QUELLEN_ALIAS = { 'constant' => 'const', 'const' => 'const' }.freeze
 
   def operand_fuer(cmd, aktueller_wert)
     quelle = cmd.key?('source') ? cmd['source'].to_s.strip.downcase : 'const'
     quelle = 'const' if quelle.empty?
+    quelle = QUELLEN_ALIAS.fetch(quelle, quelle)
     rechner = QUELLEN[quelle]
     if rechner.nil?
       Rune::Log.warn("Interpreter: variable-Quelle '#{quelle}' unbekannt")
       Issues.report('Interpreter', "variable-Quelle '#{quelle}' unbekannt")
       return nil
     end
-    rechner.call(cmd, aktueller_wert)
+    # Die Figur-Quelle braucht den Besitzer ("dieses Event"); alle anderen
+    # Quellen lesen ihren zweiten Parameter als bisherigen Variablenwert.
+    zweiter = quelle == 'character' ? @owner : aktueller_wert
+    rechner.call(cmd, zweiter)
   end
 
   # Etappe 24 (XP 313): Zustand hinzufügen oder entfernen. Ziel ist wie bei

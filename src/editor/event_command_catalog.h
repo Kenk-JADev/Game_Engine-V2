@@ -63,23 +63,24 @@ static const char* const EC_ENUM_0[] = { "window", "dim", "transparent" };
 static const char* const EC_ENUM_1[] = { "top", "middle", "bottom" };
 static const char* const EC_ENUM_2[] = { "cancel", "disabled", "branch" };
 static const char* const EC_ENUM_3[] = { "left", "center", "right" };
-static const char* const EC_ENUM_4[] = { "switch", "variable", "self_switch", "timer", "actor", "enemy", "gold", "item", "weapon", "armor", "button", "script" };
+static const char* const EC_ENUM_4[] = { "switch", "variable", "self_switch", "timer", "actor", "enemy", "gold", "item", "weapon", "armor", "button", "script", "character" };
 static const char* const EC_ENUM_5[] = { "equal", "greater_equal", "less_equal", "greater", "less", "not_equal" };
 static const char* const EC_ENUM_6[] = { "A", "B", "C", "D" };
-static const char* const EC_ENUM_7[] = { "set", "add", "subtract", "multiply", "divide", "modulo" };
-static const char* const EC_ENUM_8[] = { "constant", "variable", "random", "item", "actor", "enemy", "other" };
-static const char* const EC_ENUM_9[] = { "party_size", "gold", "steps", "timer" };
-static const char* const EC_ENUM_10[] = { "start", "stop", "set", "add", "subtract" };
-static const char* const EC_ENUM_11[] = { "add", "subtract" };
-static const char* const EC_ENUM_12[] = { "add", "remove" };
-static const char* const EC_ENUM_13[] = { "up", "down", "left", "right" };
-static const char* const EC_ENUM_14[] = { "none", "fade" };
-static const char* const EC_ENUM_15[] = { "player", "this_event", "event" };
-static const char* const EC_ENUM_16[] = { "panorama", "fog", "battleback" };
-static const char* const EC_ENUM_17[] = { "normal", "add", "subtract" };
-static const char* const EC_ENUM_18[] = { "none", "rain", "storm", "snow" };
-static const char* const EC_ENUM_19[] = { "max_hp", "max_sp", "strength", "dexterity", "agility", "intelligence" };
-static const char* const EC_ENUM_20[] = { "weapon", "armor", "accessory" };
+static const char* const EC_ENUM_7[] = { "x", "y", "screen_x", "screen_y", "direction", "terrain_id" };
+static const char* const EC_ENUM_8[] = { "set", "add", "subtract", "multiply", "divide", "modulo" };
+static const char* const EC_ENUM_9[] = { "constant", "variable", "random", "item", "actor", "enemy", "character", "other" };
+static const char* const EC_ENUM_10[] = { "party_size", "gold", "steps", "timer", "map_id" };
+static const char* const EC_ENUM_11[] = { "start", "stop", "set", "add", "subtract" };
+static const char* const EC_ENUM_12[] = { "add", "subtract" };
+static const char* const EC_ENUM_13[] = { "add", "remove" };
+static const char* const EC_ENUM_14[] = { "up", "down", "left", "right" };
+static const char* const EC_ENUM_15[] = { "none", "fade" };
+static const char* const EC_ENUM_16[] = { "player", "this_event", "event" };
+static const char* const EC_ENUM_17[] = { "panorama", "fog", "battleback" };
+static const char* const EC_ENUM_18[] = { "normal", "add", "subtract" };
+static const char* const EC_ENUM_19[] = { "none", "rain", "storm", "snow" };
+static const char* const EC_ENUM_20[] = { "max_hp", "max_sp", "strength", "dexterity", "agility", "intelligence" };
+static const char* const EC_ENUM_21[] = { "weapon", "armor", "accessory" };
 static const char* const EC_BLOCKS_0[] = { "choice_0", "choice_1", "choice_2", "choice_3", "cancel" };
 static const char* const EC_BLOCKS_1[] = { "then", "else" };
 static const char* const EC_BLOCKS_2[] = { "body" };
@@ -121,7 +122,7 @@ static const EcField EC_FIELDS_6[] = {
     { "text", EcFieldKind::String, true, nullptr, nullptr, 0, 0.0, 0.0, false, false, nullptr, nullptr },
 };
 static const EcField EC_FIELDS_7[] = {
-    { "kind", EcFieldKind::Enum, true, nullptr, EC_ENUM_4, 12, 0.0, 0.0, false, false, nullptr, nullptr },
+    { "kind", EcFieldKind::Enum, true, nullptr, EC_ENUM_4, 13, 0.0, 0.0, false, false, nullptr, nullptr },
     { "switch_id", EcFieldKind::Ref, false, nullptr, nullptr, 0, 0.0, 0.0, false, false, "switches", nullptr },
     { "variable_id", EcFieldKind::Ref, false, nullptr, nullptr, 0, 0.0, 0.0, false, false, "variables", nullptr },
     { "comparator", EcFieldKind::Enum, false, nullptr, EC_ENUM_5, 6, 0.0, 0.0, false, false, nullptr, nullptr },
@@ -137,6 +138,8 @@ static const EcField EC_FIELDS_7[] = {
     { "button", EcFieldKind::Integer, false, nullptr, nullptr, 0, 0.0, 255.0, true, true, nullptr, nullptr },
     { "script_key", EcFieldKind::Key, false, nullptr, nullptr, 0, 0.0, 0.0, false, false, nullptr, "scripts" },
     { "expression", EcFieldKind::String, false, nullptr, nullptr, 0, 0.0, 0.0, false, false, nullptr, nullptr },
+    { "character", EcFieldKind::EventRef, false, nullptr, nullptr, 0, 0.0, 0.0, false, false, nullptr, nullptr },
+    { "param", EcFieldKind::Enum, false, nullptr, EC_ENUM_7, 6, 0.0, 0.0, false, false, nullptr, nullptr },
 };
 static const EcField EC_FIELDS_12[] = {
     { "common_event_id", EcFieldKind::Ref, true, nullptr, nullptr, 0, 0.0, 0.0, false, false, "common_events", nullptr },
@@ -155,8 +158,8 @@ static const EcField EC_FIELDS_15[] = {
 static const EcField EC_FIELDS_16[] = {
     { "from_id", EcFieldKind::Ref, true, nullptr, nullptr, 0, 0.0, 0.0, false, false, "variables", nullptr },
     { "to_id", EcFieldKind::Ref, true, nullptr, nullptr, 0, 0.0, 0.0, false, false, "variables", nullptr },
-    { "operation", EcFieldKind::Enum, true, nullptr, EC_ENUM_7, 6, 0.0, 0.0, false, false, nullptr, nullptr },
-    { "source", EcFieldKind::Enum, true, nullptr, EC_ENUM_8, 7, 0.0, 0.0, false, false, nullptr, nullptr },
+    { "operation", EcFieldKind::Enum, true, nullptr, EC_ENUM_8, 6, 0.0, 0.0, false, false, nullptr, nullptr },
+    { "source", EcFieldKind::Enum, true, nullptr, EC_ENUM_9, 8, 0.0, 0.0, false, false, nullptr, nullptr },
     { "value", EcFieldKind::Number, false, nullptr, nullptr, 0, 0.0, 0.0, false, false, nullptr, nullptr },
     { "random_min", EcFieldKind::Integer, false, nullptr, nullptr, 0, 0.0, 0.0, true, false, nullptr, nullptr },
     { "random_max", EcFieldKind::Integer, false, nullptr, nullptr, 0, 0.0, 0.0, true, false, nullptr, nullptr },
@@ -164,40 +167,42 @@ static const EcField EC_FIELDS_16[] = {
     { "item_id", EcFieldKind::Ref, false, nullptr, nullptr, 0, 0.0, 0.0, false, false, "items", nullptr },
     { "actor_id", EcFieldKind::ActorRef, false, nullptr, nullptr, 0, 0.0, 0.0, false, false, nullptr, nullptr },
     { "enemy_slot", EcFieldKind::EnemySlot, false, nullptr, nullptr, 0, 0.0, 0.0, false, false, nullptr, nullptr },
-    { "other", EcFieldKind::Enum, false, nullptr, EC_ENUM_9, 4, 0.0, 0.0, false, false, nullptr, nullptr },
+    { "other", EcFieldKind::Enum, false, nullptr, EC_ENUM_10, 5, 0.0, 0.0, false, false, nullptr, nullptr },
+    { "character", EcFieldKind::EventRef, false, nullptr, nullptr, 0, 0.0, 0.0, false, false, nullptr, nullptr },
+    { "param", EcFieldKind::String, false, nullptr, nullptr, 0, 0.0, 0.0, false, false, nullptr, nullptr },
 };
 static const EcField EC_FIELDS_17[] = {
     { "letter", EcFieldKind::Enum, true, nullptr, EC_ENUM_6, 4, 0.0, 0.0, false, false, nullptr, nullptr },
     { "value", EcFieldKind::Bool, true, nullptr, nullptr, 0, 0.0, 0.0, false, false, nullptr, nullptr },
 };
 static const EcField EC_FIELDS_18[] = {
-    { "operation", EcFieldKind::Enum, true, nullptr, EC_ENUM_10, 5, 0.0, 0.0, false, false, nullptr, nullptr },
+    { "operation", EcFieldKind::Enum, true, nullptr, EC_ENUM_11, 5, 0.0, 0.0, false, false, nullptr, nullptr },
     { "seconds", EcFieldKind::Number, false, nullptr, nullptr, 0, 0.0, 0.0, true, false, nullptr, nullptr },
 };
 static const EcField EC_FIELDS_19[] = {
-    { "operation", EcFieldKind::Enum, true, nullptr, EC_ENUM_11, 2, 0.0, 0.0, false, false, nullptr, nullptr },
+    { "operation", EcFieldKind::Enum, true, nullptr, EC_ENUM_12, 2, 0.0, 0.0, false, false, nullptr, nullptr },
     { "amount", EcFieldKind::Integer, true, nullptr, nullptr, 0, 0.0, 0.0, true, false, nullptr, nullptr },
 };
 static const EcField EC_FIELDS_20[] = {
     { "item_id", EcFieldKind::Ref, true, nullptr, nullptr, 0, 0.0, 0.0, false, false, "items", nullptr },
-    { "operation", EcFieldKind::Enum, true, nullptr, EC_ENUM_11, 2, 0.0, 0.0, false, false, nullptr, nullptr },
+    { "operation", EcFieldKind::Enum, true, nullptr, EC_ENUM_12, 2, 0.0, 0.0, false, false, nullptr, nullptr },
     { "amount", EcFieldKind::Integer, true, nullptr, nullptr, 0, 0.0, 999.0, true, true, nullptr, nullptr },
 };
 static const EcField EC_FIELDS_21[] = {
     { "weapon_id", EcFieldKind::Ref, true, nullptr, nullptr, 0, 0.0, 0.0, false, false, "weapons", nullptr },
-    { "operation", EcFieldKind::Enum, true, nullptr, EC_ENUM_11, 2, 0.0, 0.0, false, false, nullptr, nullptr },
+    { "operation", EcFieldKind::Enum, true, nullptr, EC_ENUM_12, 2, 0.0, 0.0, false, false, nullptr, nullptr },
     { "amount", EcFieldKind::Integer, true, nullptr, nullptr, 0, 0.0, 999.0, true, true, nullptr, nullptr },
     { "include_equipment", EcFieldKind::Bool, false, "false", nullptr, 0, 0.0, 0.0, false, false, nullptr, nullptr },
 };
 static const EcField EC_FIELDS_22[] = {
     { "armor_id", EcFieldKind::Ref, true, nullptr, nullptr, 0, 0.0, 0.0, false, false, "armors", nullptr },
-    { "operation", EcFieldKind::Enum, true, nullptr, EC_ENUM_11, 2, 0.0, 0.0, false, false, nullptr, nullptr },
+    { "operation", EcFieldKind::Enum, true, nullptr, EC_ENUM_12, 2, 0.0, 0.0, false, false, nullptr, nullptr },
     { "amount", EcFieldKind::Integer, true, nullptr, nullptr, 0, 0.0, 999.0, true, true, nullptr, nullptr },
     { "include_equipment", EcFieldKind::Bool, false, "false", nullptr, 0, 0.0, 0.0, false, false, nullptr, nullptr },
 };
 static const EcField EC_FIELDS_23[] = {
     { "actor_id", EcFieldKind::ActorRef, true, nullptr, nullptr, 0, 0.0, 0.0, false, false, nullptr, nullptr },
-    { "operation", EcFieldKind::Enum, true, nullptr, EC_ENUM_12, 2, 0.0, 0.0, false, false, nullptr, nullptr },
+    { "operation", EcFieldKind::Enum, true, nullptr, EC_ENUM_13, 2, 0.0, 0.0, false, false, nullptr, nullptr },
     { "initialize", EcFieldKind::Bool, false, "false", nullptr, 0, 0.0, 0.0, false, false, nullptr, nullptr },
 };
 static const EcField EC_FIELDS_24[] = {
@@ -222,22 +227,22 @@ static const EcField EC_FIELDS_30[] = {
     { "map_id", EcFieldKind::Ref, true, nullptr, nullptr, 0, 0.0, 0.0, false, false, "maps", nullptr },
     { "x", EcFieldKind::Integer, true, nullptr, nullptr, 0, 0.0, 0.0, true, false, nullptr, nullptr },
     { "y", EcFieldKind::Integer, true, nullptr, nullptr, 0, 0.0, 0.0, true, false, nullptr, nullptr },
-    { "direction", EcFieldKind::Enum, false, "down", EC_ENUM_13, 4, 0.0, 0.0, false, false, nullptr, nullptr },
-    { "fade", EcFieldKind::Enum, false, "none", EC_ENUM_14, 2, 0.0, 0.0, false, false, nullptr, nullptr },
+    { "direction", EcFieldKind::Enum, false, "down", EC_ENUM_14, 4, 0.0, 0.0, false, false, nullptr, nullptr },
+    { "fade", EcFieldKind::Enum, false, "none", EC_ENUM_15, 2, 0.0, 0.0, false, false, nullptr, nullptr },
 };
 static const EcField EC_FIELDS_31[] = {
-    { "target", EcFieldKind::Enum, true, nullptr, EC_ENUM_15, 3, 0.0, 0.0, false, false, nullptr, nullptr },
+    { "target", EcFieldKind::Enum, true, nullptr, EC_ENUM_16, 3, 0.0, 0.0, false, false, nullptr, nullptr },
     { "event_id", EcFieldKind::EventRef, false, nullptr, nullptr, 0, 0.0, 0.0, false, false, nullptr, nullptr },
     { "x", EcFieldKind::Integer, true, nullptr, nullptr, 0, 0.0, 0.0, true, false, nullptr, nullptr },
     { "y", EcFieldKind::Integer, true, nullptr, nullptr, 0, 0.0, 0.0, true, false, nullptr, nullptr },
 };
 static const EcField EC_FIELDS_32[] = {
-    { "direction", EcFieldKind::Enum, true, nullptr, EC_ENUM_13, 4, 0.0, 0.0, false, false, nullptr, nullptr },
+    { "direction", EcFieldKind::Enum, true, nullptr, EC_ENUM_14, 4, 0.0, 0.0, false, false, nullptr, nullptr },
     { "distance", EcFieldKind::Integer, true, nullptr, nullptr, 0, 1.0, 999.0, true, true, nullptr, nullptr },
     { "speed", EcFieldKind::Integer, true, nullptr, nullptr, 0, 1.0, 10.0, true, true, nullptr, nullptr },
 };
 static const EcField EC_FIELDS_33[] = {
-    { "target", EcFieldKind::Enum, true, nullptr, EC_ENUM_16, 3, 0.0, 0.0, false, false, nullptr, nullptr },
+    { "target", EcFieldKind::Enum, true, nullptr, EC_ENUM_17, 3, 0.0, 0.0, false, false, nullptr, nullptr },
     { "asset_key", EcFieldKind::String, true, nullptr, nullptr, 0, 0.0, 0.0, false, false, nullptr, nullptr },
     { "color", EcFieldKind::Color, false, nullptr, nullptr, 0, 0.0, 0.0, false, false, nullptr, nullptr },
 };
@@ -248,7 +253,7 @@ static const EcField EC_FIELDS_35[] = {
     { "opacity", EcFieldKind::Integer, true, nullptr, nullptr, 0, 0.0, 255.0, true, true, nullptr, nullptr },
 };
 static const EcField EC_FIELDS_36[] = {
-    { "target", EcFieldKind::Enum, true, nullptr, EC_ENUM_15, 3, 0.0, 0.0, false, false, nullptr, nullptr },
+    { "target", EcFieldKind::Enum, true, nullptr, EC_ENUM_16, 3, 0.0, 0.0, false, false, nullptr, nullptr },
     { "event_id", EcFieldKind::EventRef, false, nullptr, nullptr, 0, 0.0, 0.0, false, false, nullptr, nullptr },
     { "animation_key", EcFieldKind::Key, true, nullptr, nullptr, 0, 0.0, 0.0, false, false, nullptr, "animations" },
 };
@@ -256,7 +261,7 @@ static const EcField EC_FIELDS_37[] = {
     { "transparent", EcFieldKind::Bool, true, nullptr, nullptr, 0, 0.0, 0.0, false, false, nullptr, nullptr },
 };
 static const EcField EC_FIELDS_38[] = {
-    { "target", EcFieldKind::Enum, true, nullptr, EC_ENUM_15, 3, 0.0, 0.0, false, false, nullptr, nullptr },
+    { "target", EcFieldKind::Enum, true, nullptr, EC_ENUM_16, 3, 0.0, 0.0, false, false, nullptr, nullptr },
     { "event_id", EcFieldKind::EventRef, false, nullptr, nullptr, 0, 0.0, 0.0, false, false, nullptr, nullptr },
     { "steps", EcFieldKind::MoveSteps, true, nullptr, nullptr, 0, 0.0, 0.0, false, false, nullptr, nullptr },
     { "wait", EcFieldKind::Bool, false, "false", nullptr, 0, 0.0, 0.0, false, false, nullptr, nullptr },
@@ -291,7 +296,7 @@ static const EcField EC_FIELDS_45[] = {
     { "scale_x", EcFieldKind::Integer, false, "100", nullptr, 0, 0.0, 1000.0, true, true, nullptr, nullptr },
     { "scale_y", EcFieldKind::Integer, false, "100", nullptr, 0, 0.0, 1000.0, true, true, nullptr, nullptr },
     { "opacity", EcFieldKind::Integer, false, "255", nullptr, 0, 0.0, 255.0, true, true, nullptr, nullptr },
-    { "blend", EcFieldKind::Enum, false, "normal", EC_ENUM_17, 3, 0.0, 0.0, false, false, nullptr, nullptr },
+    { "blend", EcFieldKind::Enum, false, "normal", EC_ENUM_18, 3, 0.0, 0.0, false, false, nullptr, nullptr },
 };
 static const EcField EC_FIELDS_46[] = {
     { "picture_slot_id", EcFieldKind::Integer, true, nullptr, nullptr, 0, 1.0, 50.0, true, true, nullptr, nullptr },
@@ -301,7 +306,7 @@ static const EcField EC_FIELDS_46[] = {
     { "scale_x", EcFieldKind::Integer, false, "100", nullptr, 0, 0.0, 1000.0, true, true, nullptr, nullptr },
     { "scale_y", EcFieldKind::Integer, false, "100", nullptr, 0, 0.0, 1000.0, true, true, nullptr, nullptr },
     { "opacity", EcFieldKind::Integer, false, "255", nullptr, 0, 0.0, 255.0, true, true, nullptr, nullptr },
-    { "blend", EcFieldKind::Enum, false, "normal", EC_ENUM_17, 3, 0.0, 0.0, false, false, nullptr, nullptr },
+    { "blend", EcFieldKind::Enum, false, "normal", EC_ENUM_18, 3, 0.0, 0.0, false, false, nullptr, nullptr },
     { "duration", EcFieldKind::Number, false, "0.0", nullptr, 0, 0.0, 0.0, true, false, nullptr, nullptr },
     { "no_wait", EcFieldKind::Bool, false, "false", nullptr, 0, 0.0, 0.0, false, false, nullptr, nullptr },
 };
@@ -324,7 +329,7 @@ static const EcField EC_FIELDS_49[] = {
     { "picture_key", EcFieldKind::Key, true, nullptr, nullptr, 0, 0.0, 0.0, false, false, nullptr, "pictures" },
 };
 static const EcField EC_FIELDS_50[] = {
-    { "kind", EcFieldKind::Enum, true, nullptr, EC_ENUM_18, 4, 0.0, 0.0, false, false, nullptr, nullptr },
+    { "kind", EcFieldKind::Enum, true, nullptr, EC_ENUM_19, 4, 0.0, 0.0, false, false, nullptr, nullptr },
     { "intensity", EcFieldKind::Integer, true, nullptr, nullptr, 0, 0.0, 10.0, true, true, nullptr, nullptr },
     { "duration", EcFieldKind::Number, false, "0.0", nullptr, 0, 0.0, 0.0, true, false, nullptr, nullptr },
 };
@@ -374,47 +379,47 @@ static const EcField EC_FIELDS_62[] = {
 };
 static const EcField EC_FIELDS_63[] = {
     { "actor_id", EcFieldKind::ActorRef, true, nullptr, nullptr, 0, 0.0, 0.0, false, false, nullptr, nullptr },
-    { "operation", EcFieldKind::Enum, true, nullptr, EC_ENUM_11, 2, 0.0, 0.0, false, false, nullptr, nullptr },
+    { "operation", EcFieldKind::Enum, true, nullptr, EC_ENUM_12, 2, 0.0, 0.0, false, false, nullptr, nullptr },
     { "amount", EcFieldKind::Integer, true, nullptr, nullptr, 0, 0.0, 999999.0, true, true, nullptr, nullptr },
     { "allow_knockout", EcFieldKind::Bool, false, "false", nullptr, 0, 0.0, 0.0, false, false, nullptr, nullptr },
 };
 static const EcField EC_FIELDS_64[] = {
     { "actor_id", EcFieldKind::ActorRef, true, nullptr, nullptr, 0, 0.0, 0.0, false, false, nullptr, nullptr },
-    { "operation", EcFieldKind::Enum, true, nullptr, EC_ENUM_11, 2, 0.0, 0.0, false, false, nullptr, nullptr },
+    { "operation", EcFieldKind::Enum, true, nullptr, EC_ENUM_12, 2, 0.0, 0.0, false, false, nullptr, nullptr },
     { "amount", EcFieldKind::Integer, true, nullptr, nullptr, 0, 0.0, 999999.0, true, true, nullptr, nullptr },
 };
 static const EcField EC_FIELDS_65[] = {
     { "actor_id", EcFieldKind::ActorRef, true, nullptr, nullptr, 0, 0.0, 0.0, false, false, nullptr, nullptr },
     { "state_id", EcFieldKind::Ref, true, nullptr, nullptr, 0, 0.0, 0.0, false, false, "states", nullptr },
-    { "operation", EcFieldKind::Enum, true, nullptr, EC_ENUM_12, 2, 0.0, 0.0, false, false, nullptr, nullptr },
+    { "operation", EcFieldKind::Enum, true, nullptr, EC_ENUM_13, 2, 0.0, 0.0, false, false, nullptr, nullptr },
 };
 static const EcField EC_FIELDS_66[] = {
     { "actor_id", EcFieldKind::ActorRef, true, nullptr, nullptr, 0, 0.0, 0.0, false, false, nullptr, nullptr },
 };
 static const EcField EC_FIELDS_67[] = {
     { "actor_id", EcFieldKind::ActorRef, true, nullptr, nullptr, 0, 0.0, 0.0, false, false, nullptr, nullptr },
-    { "operation", EcFieldKind::Enum, true, nullptr, EC_ENUM_11, 2, 0.0, 0.0, false, false, nullptr, nullptr },
+    { "operation", EcFieldKind::Enum, true, nullptr, EC_ENUM_12, 2, 0.0, 0.0, false, false, nullptr, nullptr },
     { "amount", EcFieldKind::Integer, true, nullptr, nullptr, 0, 0.0, 999999.0, true, true, nullptr, nullptr },
 };
 static const EcField EC_FIELDS_68[] = {
     { "actor_id", EcFieldKind::ActorRef, true, nullptr, nullptr, 0, 0.0, 0.0, false, false, nullptr, nullptr },
-    { "operation", EcFieldKind::Enum, true, nullptr, EC_ENUM_11, 2, 0.0, 0.0, false, false, nullptr, nullptr },
+    { "operation", EcFieldKind::Enum, true, nullptr, EC_ENUM_12, 2, 0.0, 0.0, false, false, nullptr, nullptr },
     { "amount", EcFieldKind::Integer, true, nullptr, nullptr, 0, 0.0, 999999.0, true, true, nullptr, nullptr },
 };
 static const EcField EC_FIELDS_69[] = {
     { "actor_id", EcFieldKind::ActorRef, true, nullptr, nullptr, 0, 0.0, 0.0, false, false, nullptr, nullptr },
-    { "operation", EcFieldKind::Enum, true, nullptr, EC_ENUM_11, 2, 0.0, 0.0, false, false, nullptr, nullptr },
+    { "operation", EcFieldKind::Enum, true, nullptr, EC_ENUM_12, 2, 0.0, 0.0, false, false, nullptr, nullptr },
     { "amount", EcFieldKind::Integer, true, nullptr, nullptr, 0, 0.0, 999999.0, true, true, nullptr, nullptr },
-    { "parameter", EcFieldKind::Enum, true, nullptr, EC_ENUM_19, 6, 0.0, 0.0, false, false, nullptr, nullptr },
+    { "parameter", EcFieldKind::Enum, true, nullptr, EC_ENUM_20, 6, 0.0, 0.0, false, false, nullptr, nullptr },
 };
 static const EcField EC_FIELDS_70[] = {
     { "actor_id", EcFieldKind::ActorRef, true, nullptr, nullptr, 0, 0.0, 0.0, false, false, nullptr, nullptr },
     { "skill_id", EcFieldKind::Ref, true, nullptr, nullptr, 0, 0.0, 0.0, false, false, "skills", nullptr },
-    { "operation", EcFieldKind::Enum, true, nullptr, EC_ENUM_12, 2, 0.0, 0.0, false, false, nullptr, nullptr },
+    { "operation", EcFieldKind::Enum, true, nullptr, EC_ENUM_13, 2, 0.0, 0.0, false, false, nullptr, nullptr },
 };
 static const EcField EC_FIELDS_71[] = {
     { "actor_id", EcFieldKind::ActorRef, true, nullptr, nullptr, 0, 0.0, 0.0, false, false, nullptr, nullptr },
-    { "slot", EcFieldKind::Enum, true, nullptr, EC_ENUM_20, 3, 0.0, 0.0, false, false, nullptr, nullptr },
+    { "slot", EcFieldKind::Enum, true, nullptr, EC_ENUM_21, 3, 0.0, 0.0, false, false, nullptr, nullptr },
     { "item_id", EcFieldKind::EquipmentRef, true, nullptr, nullptr, 0, 0.0, 0.0, false, false, nullptr, nullptr },
 };
 static const EcField EC_FIELDS_72[] = {
@@ -433,19 +438,19 @@ static const EcField EC_FIELDS_74[] = {
 };
 static const EcField EC_FIELDS_75[] = {
     { "slot", EcFieldKind::EnemySlot, true, nullptr, nullptr, 0, 0.0, 0.0, false, false, nullptr, nullptr },
-    { "operation", EcFieldKind::Enum, true, nullptr, EC_ENUM_11, 2, 0.0, 0.0, false, false, nullptr, nullptr },
+    { "operation", EcFieldKind::Enum, true, nullptr, EC_ENUM_12, 2, 0.0, 0.0, false, false, nullptr, nullptr },
     { "amount", EcFieldKind::Integer, true, nullptr, nullptr, 0, 0.0, 999999.0, true, true, nullptr, nullptr },
     { "allow_knockout", EcFieldKind::Bool, false, "false", nullptr, 0, 0.0, 0.0, false, false, nullptr, nullptr },
 };
 static const EcField EC_FIELDS_76[] = {
     { "slot", EcFieldKind::EnemySlot, true, nullptr, nullptr, 0, 0.0, 0.0, false, false, nullptr, nullptr },
-    { "operation", EcFieldKind::Enum, true, nullptr, EC_ENUM_11, 2, 0.0, 0.0, false, false, nullptr, nullptr },
+    { "operation", EcFieldKind::Enum, true, nullptr, EC_ENUM_12, 2, 0.0, 0.0, false, false, nullptr, nullptr },
     { "amount", EcFieldKind::Integer, true, nullptr, nullptr, 0, 0.0, 999999.0, true, true, nullptr, nullptr },
 };
 static const EcField EC_FIELDS_77[] = {
     { "slot", EcFieldKind::EnemySlot, true, nullptr, nullptr, 0, 0.0, 0.0, false, false, nullptr, nullptr },
     { "state_id", EcFieldKind::Ref, true, nullptr, nullptr, 0, 0.0, 0.0, false, false, "states", nullptr },
-    { "operation", EcFieldKind::Enum, true, nullptr, EC_ENUM_12, 2, 0.0, 0.0, false, false, nullptr, nullptr },
+    { "operation", EcFieldKind::Enum, true, nullptr, EC_ENUM_13, 2, 0.0, 0.0, false, false, nullptr, nullptr },
 };
 static const EcField EC_FIELDS_78[] = {
     { "slot", EcFieldKind::EnemySlot, true, nullptr, nullptr, 0, 0.0, 0.0, false, false, nullptr, nullptr },
@@ -485,7 +490,7 @@ static const EcCommand EC_COMMANDS[EC_COMMAND_COUNT] = {
     { "button_input_processing", 105, 1, 0, "dialog", "Tastendruck abfragen", "Button Input Processing", 4, "Wartet auf einen Tastendruck und speichert ihn.", "button_input", nullptr, 0, EC_FIELDS_4, 1 },
     { "wait", 106, 1, 0, "dialog", "Warten", "Wait", 5, "Blockiert den Interpreter für Sekunden oder Frames.", "wait", nullptr, 0, EC_FIELDS_5, 2 },
     { "comment", 108, 1, 0, "dialog", "Kommentar", "Comment", 6, "Dokumentiert einen Schritt ohne Laufzeitwirkung.", "log", nullptr, 0, EC_FIELDS_6, 1 },
-    { "conditional_branch", 111, 1, 0, "flow", "Bedingte Verzweigung", "Conditional Branch", 0, "Wertet eine Bedingung aus und führt einen Kinderblock aus.", "conditional_branch", EC_BLOCKS_1, 2, EC_FIELDS_7, 16 },
+    { "conditional_branch", 111, 1, 0, "flow", "Bedingte Verzweigung", "Conditional Branch", 0, "Wertet eine Bedingung aus und führt einen Kinderblock aus.", "conditional_branch", EC_BLOCKS_1, 2, EC_FIELDS_7, 18 },
     { "loop", 112, 1, 0, "flow", "Schleife", "Loop", 1, "Wiederholt seinen Kinderblock bis Break, Exit oder Jump.", "loop", EC_BLOCKS_2, 1, nullptr, 0 },
     { "break_loop", 113, 1, 0, "flow", "Schleife verlassen", "Break Loop", 2, "Verlässt die nächstliegende Schleife.", "break", nullptr, 0, nullptr, 0 },
     { "exit_event_processing", 115, 1, 0, "flow", "Eventverarbeitung beenden", "Exit Event Processing", 3, "Beendet den aktuellen Event-Stack sofort.", "exit_event", nullptr, 0, nullptr, 0 },
@@ -494,7 +499,7 @@ static const EcCommand EC_COMMANDS[EC_COMMAND_COUNT] = {
     { "label", 118, 1, 0, "flow", "Sprungmarke setzen", "Label", 6, "Definiert eine Sprungmarke im aktuellen Programm.", "label", nullptr, 0, EC_FIELDS_13, 1 },
     { "jump_to_label", 119, 1, 0, "flow", "Zu Sprungmarke springen", "Jump to Label", 7, "Springt zu einer Sprungmarke im Programm.", "jump", nullptr, 0, EC_FIELDS_14, 1 },
     { "control_switches", 121, 1, 1, "state", "Schalter steuern", "Control Switches", 0, "Setzt einen Bereich globaler Schalter auf ON/OFF.", "switch", nullptr, 0, EC_FIELDS_15, 3 },
-    { "control_variables", 122, 1, 1, "state", "Variablen steuern", "Control Variables", 1, "Verändert einen Bereich von Variablen aus einer typisierten Quelle.", "variable", nullptr, 0, EC_FIELDS_16, 12 },
+    { "control_variables", 122, 1, 1, "state", "Variablen steuern", "Control Variables", 1, "Verändert einen Bereich von Variablen aus einer typisierten Quelle.", "variable", nullptr, 0, EC_FIELDS_16, 14 },
     { "control_self_switch", 123, 1, 1, "state", "Lokalen Schalter steuern", "Control Self Switch", 2, "Setzt einen lokalen Schalter des ausführenden Events.", "self_switch", nullptr, 0, EC_FIELDS_17, 2 },
     { "control_timer", 124, 1, 1, "state", "Timer steuern", "Control Timer", 3, "Verändert den laufenden Timer.", "timer", nullptr, 0, EC_FIELDS_18, 2 },
     { "change_gold", 125, 1, 1, "state", "Gold ändern", "Change Gold", 4, "Erhöht oder verringert das Gold der Party.", "gold", nullptr, 0, EC_FIELDS_19, 2 },
@@ -509,7 +514,7 @@ static const EcCommand EC_COMMANDS[EC_COMMAND_COUNT] = {
     { "change_menu_access", 135, 1, 1, "system", "Menü erlauben/sperren", "Change Menu Access", 4, "Erlaubt oder sperrt das Menü.", "menu_access", nullptr, 0, EC_FIELDS_28, 1 },
     { "change_encounter", 136, 1, 1, "system", "Begegnungen erlauben/sperren", "Change Encounter", 5, "Schaltet Zufallskämpfe ein oder aus.", "encounter_access", nullptr, 0, EC_FIELDS_29, 1 },
     { "transfer_player", 201, 2, 0, "map", "Spieler versetzen", "Transfer Player", 0, "Versetzt den Spieler auf eine Karte und Position.", "teleport", nullptr, 0, EC_FIELDS_30, 5 },
-    { "set_event_location", 202, 2, 0, "map", "Event-Position setzen", "Set Event Location", 1, "Setzt die Position eines Events oder des Spielers.", "move_player", nullptr, 0, EC_FIELDS_31, 4 },
+    { "set_event_location", 202, 2, 0, "map", "Event-Position setzen", "Set Event Location", 1, "Setzt die Position eines Events oder des Spielers.", "set_event_location", nullptr, 0, EC_FIELDS_31, 4 },
     { "scroll_map", 203, 2, 0, "map", "Karte scrollen", "Scroll Map", 2, "Scrollt die Kartenansicht.", "scroll_map", nullptr, 0, EC_FIELDS_32, 3 },
     { "change_map_settings", 204, 2, 0, "map", "Karteneinstellungen ändern", "Change Map Settings", 3, "Wechselt Panorama, Nebel oder Kampf-Hintergrund.", "change_map_settings", nullptr, 0, EC_FIELDS_33, 3 },
     { "change_fog_color_tone", 205, 2, 0, "map", "Nebel-Farbton ändern", "Change Fog Color Tone", 4, "Verändert Nebelfarbton und Graustufe.", "change_fog_color_tone", nullptr, 0, EC_FIELDS_34, 1 },

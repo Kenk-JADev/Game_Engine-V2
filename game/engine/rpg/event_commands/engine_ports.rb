@@ -339,6 +339,16 @@ module Rpg
           ereignis
         end
 
+        # A7: Wert einer Figur für Bedingung (111) und Operand (122). Die
+        # Adresse löst Characters wie im Legacy-Interpreter auf.
+        def character_value(target: 'event', event_id: nil, param: 'direction', **_rest)
+          return nil unless defined?(::Characters) && defined?(::Operands)
+
+          schluessel = target.to_s == 'player' ? 'player' : (event_id || target)
+          figur = ::Characters.find(schluessel, nil)
+          ::Operands.figur_wert(figur, param)
+        end
+
         def scroll(direction:, distance:, speed: 4, **_rest)
           return EnginePorts.fehlt('scroll_map', 'MapEffects fehlt') unless defined?(::MapEffects)
 

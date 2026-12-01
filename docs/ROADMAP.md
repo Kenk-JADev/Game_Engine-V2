@@ -18,7 +18,7 @@ Detailquellen bleiben `docs/XP_VERGLEICH.md` (Systemvergleich),
 
 **Statussymbole:** ✅ vorhanden · ⚠️ teilweise / anders · ❌ fehlt.
 
-**Grundstand heute:** 103 Event-Befehle in 11 Bereichen, alle an die Engine
+**Grundstand heute:** 104 Event-Befehle in 11 Bereichen, alle an die Engine
 angebunden; F9 pflegt alle 13 XP-Datenbankregister; RGSS-Schicht für
 `$game_*`/`$data_*`/`Graphics`/`Input`/`Audio` vorhanden; XP-Defaultscripts als
 Manifest analysiert, aber **noch nicht als Spielablauf lauffähig**. Der Editor
@@ -291,19 +291,41 @@ jetzt als ✅ geführt. Datenbank: `bandit`/`kristallwache` tragen Aktionstabell
 Fertigkeiten Zielanimationen, Gegner Animations-IDs. Tests: `enemy_ai_test`,
 `level_up_test` (Kurvenblock), `battle_a6_test` (KI im Kampf, Animationen).
 
-## A7. Event-Befehle — Restlücken — Priorität: Mittel
+## A7. Event-Befehle — Restlücken — Priorität: Mittel — ✅ umgesetzt
 
-Die 90 XP-Befehle sind vorhanden und wirken. Verbleibende Feinheiten:
+| Befehl | Stand | Wirkung |
+|---|---|---|
+| Verzweigung (111) | ✅ 13 von 13 Arten | **Character** liest `param` einer Figur (`x/y/screen_x/screen_y/direction/terrain_id`) und vergleicht mit `comparator`/`value` |
+| Variable steuern (122) | ✅ 9 Quellen | const/variable/random/item/self + **actor/enemy/character/other**; `param` nennt den XP-Wert, `src` den Helden/Gegnerplatz/die Figur. `constant` (Katalogname) gilt als `const` |
+| Event positionieren (202) | ✅ | eigener Befehl `set_event_location` (Register-Nr. 104) mit `target` player/this_event/event, `event_id`, `x`/`y` (Kartenebene, `z` gleichwertig), `direction`, `relative`; `move_player` versteht dieselben Felder |
+| ConditionalBranch im Editor | ✅ Union | Bedingungsart blendet die passenden Felder ein (`ec_cond_field_visible`), das Rücklesen ist variantenscharf (vorher las es `kind` als Namen) |
 
-| Befehl | Stand heute | Lücke | Ausbau |
-|---|---|---|---|
-| Verzweigung (111) | ⚠️ 12 von 13 Arten | **Character**-Bedingung (Blickrichtung/Position eines Events) | 13. Art ergänzen |
-| Variable steuern (122) | ⚠️ const/random/self/variable/item | Quellen **Actor/Enemy/Character** | Operanden-Quellen ergänzen (Legacy-Interpreter + typisierte Schicht angleichen) |
-| Event positionieren (202) | ❌ | Event auf der Karte versetzen | Befehl + Editor-Fenster |
-| ConditionalBranch im Editor | ⚠️ flaches Fenster | alle 10 Wenn-Typen legen `then`/`else` an und sind im Baum bearbeitbar; Bedingungs-Tabs fehlen weiter | grafische Unions (siehe B4) |
+**Eine Adresse für Figuren:** `game/engine/characters.rb` löst Spieler
+(`Rune::Player`), dieses Event (Interpreter-Owner) und benannte/nummerierte
+Events bzw. NPCs (`Game.events`/`Game.npcs`) einmal für Bedingung (111),
+Operand (122) und Position (202) auf. `game/engine/operands.rb` übersetzt die
+XP-Wertnamen (Stufe/HP/SP/MaxHP/EXP, str/dex/agi/int/atk/pdef/mdef/eva) auf
+Helden- und Gegnerwerte; im Kampf liefert der Kämpfer sie selbst, außerhalb
+rechnet `Combat.parameter` sie aus Datenbankwerten und Ausrüstung.
+Bildschirmkoordinaten sind eine 3D-Näherung (Kamera folgt dem Spieler,
+32 px je Meter, Kamerawinkel dreht die Lage mit).
 
-**Dateien:** `game/engine/event_runtime.rb`, `game/engine/interpreter.rb`
-(`QUELLEN`), `game/engine/rpg/event_commands/`, `docs/befehle.json`.
+**XP-Brücke:** `xp_command_bridge.rb` übersetzt jetzt alle Quellen nach
+XP-Operandtyp 0..7, `conditional_branch` nach 111 (mit `then`/`else` über
+411/412) und `set_event_location` nach 202. Was RGSS nicht ausdrücken kann
+(benannte Events, relative Angaben, `self`, andere Figurwerte als die
+Blickrichtung), bleibt ausdrücklich Engine-Sache.
+
+**Dateien:** `game/engine/characters.rb` + `operands.rb` (neu),
+`event_runtime.rb`, `interpreter.rb` (`QUELLEN`, `figur_versetzen`),
+`mapcheck.rb` (Regeln + Vokabular), `rpg/event_commands/` (Port
+`character_value`, Bedingungen, Operanden), `xp_command_bridge.rb`,
+`src/editor/event_form.h` / `event_command_settings.h` /
+`event_command_settings_win.h` / `editor_main.cpp` /
+`event_command_catalog.h`, `docs/befehle.json`.
+**Nachweis:** `tools/characters_test.rb` (neu), `tools/mapcheck_test.rb`,
+`tools/event_commands_engine_test.rb`, `tools/xp_interpreter_test.rb`,
+`tools/json_test.cpp`, `tools/sync_test.rb` (Vokabular-Abgleich).
 
 ## A8. XP-Defaultscripts als echtes Spielsystem (S1–S8 + Boot-Umstellung) — Priorität: Hoch (zentral)
 
@@ -555,7 +577,7 @@ die gewählte Form steht in `editor_settings.json`. Tests: `tools/json_test.cpp`
 
 ## B4. Event-Editor (F6) & Befehls-Einstellfenster — Priorität: Hoch
 
-- **Heute:** Seiten/Bedingungen/Trigger, 103 Befehle, F6-Picker mit 3 Tabs,
+- **Heute:** Seiten/Bedingungen/Trigger, 104 Befehle, F6-Picker mit 3 Tabs,
   Einstellfenster je Befehl; Zweige/Leer-Slots anklickbar.
 - **Ausbau:**
   - ✅ **Grafische Listen-Editoren** statt Mehrzeiler für Wahlzweige, Shop-Waren

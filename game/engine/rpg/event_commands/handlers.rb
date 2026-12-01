@@ -72,6 +72,12 @@ module Rpg
             collection = { 'item' => 'items', 'weapon' => 'weapons', 'armor' => 'armors' }.fetch(parameter['kind'])
             id = parameter["#{parameter['kind']}_id"]
             vergleich(ports.inventory.count(collection, id), parameter['value'].to_f, parameter['comparator'] || 'greater_equal')
+          when 'character'
+            # A7 (XP 111, 13. Art): Position/Blickrichtung einer Figur.
+            wert = ports.map.character_value(target: parameter['target'] || 'event',
+                                             event_id: parameter['character'] || parameter['event_id'],
+                                             param: parameter['param'] || 'direction')
+            !wert.nil? && vergleich(wert.to_f, parameter['value'].to_f, parameter['comparator'] || 'equal')
           when 'button' then ports.ui.last_button == parameter['button'].to_i
           when 'script'
             !!ports.script.run(script_key: parameter['script_key'],
@@ -117,18 +123,44 @@ module Rpg
             maximum = parameter.fetch('random_max', minimum).to_i
             interpreter.random.rand((maximum - minimum + 1)).to_f + minimum
           when 'item' then ports.inventory.count('items', parameter['item_id']).to_f
-          when 'actor' then ports.party.members.include?(parameter['actor_id'].to_i) ? 1.0 : 0.0
-          when 'enemy' then ports.battle.enemy_present?(parameter['enemy_slot'].to_i) ? 1.0 : 0.0
+          # A7 (XP 122): mit `param` wird ein echter Wert gelesen (Stufe, HP,
+          # Angriff …). Ohne param bleibt die alte Anwesenheitsprüfung gelten,
+          # damit bestehende Befehle sich nicht anders verhalten.
+          when 'actor'
+            wert = operand_wert(parameter, :held_wert, parameter['actor_id'])
+            wert.nil? ? (ports.party.members.include?(parameter['actor_id'].to_i) ? 1.0 : 0.0) : wert
+          when 'enemy'
+            wert = operand_wert(parameter, :gegner_wert, parameter['enemy_slot'])
+            wert.nil? ? (ports.battle.enemy_present?(parameter['enemy_slot'].to_i) ? 1.0 : 0.0) : wert
+          when 'character'
+            ports.map.character_value(target: parameter['target'] || 'event',
+                                      event_id: parameter['character'] || parameter['event_id'],
+                                      param: parameter['param'] || 'x').to_f
           when 'other'
-            case parameter['other']
+            # A7: `param` ist der Engine-Name, `other` der Katalog-Name.
+            case parameter['param'] || parameter['other']
             when 'party_size' then ports.party.members.size.to_f
             when 'gold' then ports.party.gold.to_f
             when 'steps' then ports.party.steps.to_f
             when 'timer' then ports.timer.remaining
+            when 'map_id' then defined?(::Game) && ::Game.respond_to?(:map_id) ? ::Game.map_id.to_f : 0.0
             else 0.0
             end
           else parameter['value'].to_f
           end
+        end
+
+        # A7: ein Helden-/Gegnerwert über Operands. Ohne `param` (Altdaten)
+        # bleibt nil, damit der Aufrufer auf sein bisheriges Verhalten fällt.
+        def operand_wert(parameter, methode, schluessel)
+          return nil unless parameter['param'] && defined?(::Operands)
+
+          objekt = if methode == :held_wert
+                     defined?(::Party) ? ::Party.held(schluessel) : nil
+                   else
+                     defined?(::Battle) ? ::Battle.enemy_slot(schluessel.to_i) : nil
+                   end
+          ::Operands.public_send(methode, objekt, parameter['param'])
         end
 
         def anwenden(alter_wert, operation, wert)

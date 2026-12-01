@@ -85,6 +85,7 @@ module MapCheck
     save_bgm resume_bgm memorize_audio restore_audio
     state actor_param actor_name actor_skill
     conditional_branch change_weapons change_armors change_windowskin change_battle_bgm change_battle_end_me scroll_map change_map_settings change_fog_color_tone change_fog_opacity show_animation change_transparent_flag wait_for_move_completion prepare_transition stop_se change_equipment change_actor_class change_actor_graphic change_enemy_hp change_enemy_sp change_enemy_state enemy_recover_all enemy_appearance enemy_transform show_battle_animation deal_damage force_action abort_battle game_over return_to_title_screen
+    set_event_location
   ].freeze
 
   TRIGGER   = %w[action touch auto parallel].freeze
@@ -127,7 +128,24 @@ module MapCheck
   VARIABLE_OPS = %w[set add sub mul div mod].freeze
   # Etappe 20d: Quellen des Operanden (XP 122). "const" ist der Default, wenn
   # `source` fehlt; "self" liest den bisherigen Variablenwert.
-  VARIABLE_QUELLEN = %w[const variable random item self].freeze
+  # A7 (XP 122): neben Konstante/Variable/Zufall/Item/eigenem Wert dürfen ein
+  # Heldenwert, ein Gegnerwert, eine Figur und ein Spielzähler Quelle sein.
+  VARIABLE_QUELLEN = %w[const variable random item self actor enemy character other].freeze
+  # XP nennt die Konstante im Katalog "constant" - gleiche Wirkung wie "const".
+  VARIABLE_QUELLEN_ALIAS = { 'constant' => 'const' }.freeze
+  # A7 (XP 111): die 13 Bedingungsarten der Verzweigung.
+  BEDINGUNGS_ARTEN = %w[switch variable self_switch timer actor enemy gold item
+                        weapon armor button script character].freeze
+  # A7: Werte einer Figur (XP 122 "Character", XP 111 "Character").
+  FIGUR_WERTE = %w[x y screen_x screen_y direction terrain_id].freeze
+  # A7: Ziele von "Event positionieren" (XP 202) und Blickrichtungen.
+  FIGUR_ZIELE = %w[player this_event event].freeze
+  RICHTUNGEN = [2, 4, 6, 8].freeze
+  # A7: Spielzähler als Operand (XP 122 "Other").
+  SPIEL_ZAEHLER = %w[map_id party_size gold steps timer save_count].freeze
+  # A7: XP-Wertnamen der Helden-/Gegnerquelle (Operands liest dieselben).
+  HELDEN_WERTE = %w[level hp sp exp maxhp maxsp str dex agi int atk pdef mdef eva].freeze
+  GEGNER_WERTE = %w[hp sp maxhp maxsp str dex agi int atk pdef mdef eva].freeze
   ACTOR_WERT_QUELLEN = %w[const variable].freeze
   TASTEN = (%w[e space enter escape up down left right shift ctrl alt tab
                backspace] + ('a'..'z').to_a + (1..12).map { |n| "f#{n}" }).freeze
@@ -404,6 +422,7 @@ module MapCheck
       return unless c.key?('source')
       quelle = c['source'].to_s.strip.downcase
       quelle = 'const' if quelle.empty?
+      quelle = VARIABLE_QUELLEN_ALIAS.fetch(quelle, quelle)
       unless VARIABLE_QUELLEN.include?(quelle)
         melde(FEHLER, w, "unbekannte Variable-Quelle '#{quelle}' (#{VARIABLE_QUELLEN.join('/')})")
         return
@@ -430,9 +449,33 @@ module MapCheck
       when 'const'
         # Der Wert wird unten bei der Operation geprüft (Altform ohne `op`
         # hat kein `source` und wird gar nicht erst hier geprüft).
+      when 'actor'
+        pruefe_operand_param(c, w, HELDEN_WERTE, 'Heldenwert')
+        if src.empty? && !text?(c['actor_id']) && !text?(c['actor'])
+          melde(FEHLER, w, "'src' (Held) fehlt oder ist leer")
+        end
+      when 'enemy'
+        pruefe_operand_param(c, w, GEGNER_WERTE, 'Gegnerwert')
+        platz = c.key?('enemy_slot') ? c['enemy_slot'] : src
+        melde(FEHLER, w, "'enemy_slot' (Gegnerplatz) fehlt oder ist keine Zahl") unless zahl?(platz)
+      when 'character'
+        pruefe_operand_param(c, w, FIGUR_WERTE, 'Figurwert')
+      when 'other'
+        pruefe_operand_param(c, w, SPIEL_ZAEHLER, 'Spielzähler')
       end
-      if !src.empty? && %w[const random self].include?(quelle)
+      if !src.empty? && %w[const random self other].include?(quelle)
         melde(WARNUNG, w, "'src' wird bei Quelle '#{quelle}' ignoriert")
+      end
+    end
+
+    # A7: `param` nennt den XP-Wert der Quelle. Ohne param bleibt der Befehl
+    # wirkungslos, darum ist das ein Fehler und keine Warnung.
+    def pruefe_operand_param(c, w, liste, label)
+      wert = (c['param'] || c['parameter']).to_s.strip.downcase
+      if wert.empty?
+        melde(FEHLER, w, "'param' (#{label}) fehlt (#{liste.join('/')})")
+      elsif !liste.include?(wert)
+        melde(FEHLER, w, "unbekannter #{label} '#{wert}' (#{liste.join('/')})")
       end
     end
 
@@ -441,6 +484,7 @@ module MapCheck
       op = c['op']
       if op
         quelle = c.key?('source') ? c['source'].to_s.strip.downcase : 'const'
+        quelle = VARIABLE_QUELLEN_ALIAS.fetch(quelle, quelle)
         if quelle.empty? || quelle == 'const'
           melde(WARNUNG, w, "'value' fehlt oder ist keine Zahl") unless zahl?(c['value'])
         end
@@ -1083,10 +1127,17 @@ module MapCheck
           melde(WARNUNG, w, "Script '#{c['name']}' ist nicht definiert")
         end
       when 'teleport', 'move_player'
-        %w[x z].each do |k|
-          melde(FEHLER, w, "'#{k}' fehlt oder ist keine Zahl") unless zahl?(c[k])
-        end
+        # move_player darf wie XP 202 eine Figur nennen (target/event_id) und
+        # die Kartenebene als y schreiben - dann gilt y statt z.
+        hat_y = c.key?('y') && !c.key?('z')
+        melde(FEHLER, w, "'x' fehlt oder ist keine Zahl") unless zahl?(c['x'])
+        melde(FEHLER, w, "'#{hat_y ? 'y' : 'z'}' fehlt oder ist keine Zahl") unless zahl?(c[hat_y ? 'y' : 'z'])
+        pruefe_figur_ziel(c, w) if typ == 'move_player'
         pruefe_kartenziel(c, w)
+      when 'set_event_location'
+        pruefe_event_position(c, w)
+      when 'conditional_branch'
+        pruefe_verzweigung(c, w)
       when 'weather'
         if !text?(c['name']) || !WETTER.include?(c['name'].to_s)
           melde(WARNUNG, w, "unbekanntes Wetter '#{c['name']}' (kein/regen/schnee)")
@@ -1626,6 +1677,61 @@ module MapCheck
 
     # Teleport/Bewegung kann eine Zielkarte nennen (Kartenwechsel); wenn eine
     # Kartenliste bekannt ist, muss das Ziel existieren.
+    # A7 (XP 202): Ziel einer Figur-Adresse. Ohne target gilt der Spieler.
+    def pruefe_figur_ziel(c, w)
+      ziel = c['target'].to_s.strip.downcase
+      return if ziel.empty?
+
+      unless FIGUR_ZIELE.include?(ziel)
+        melde(FEHLER, w, "unbekanntes Ziel '#{ziel}' (#{FIGUR_ZIELE.join('/')})")
+        return
+      end
+      if ziel == 'event' && !text?(c['event_id']) && !zahl?(c['event_id'])
+        melde(FEHLER, w, "'event_id' fehlt (Name oder Nummer des Events)")
+      end
+      return unless c.key?('direction')
+
+      return if RICHTUNGEN.include?(c['direction'].to_i) && zahl?(c['direction'])
+
+      melde(FEHLER, w, "'direction' muss 2/4/6/8 sein")
+    end
+
+    # A7 (XP 202): Event positionieren. x/y sind Pflicht (Kartenebene), z ist
+    # der gleichwertige Rune3D-Name; relative versetzt statt zu setzen.
+    def pruefe_event_position(c, w)
+      melde(FEHLER, w, "'x' fehlt oder ist keine Zahl") unless zahl?(c['x'])
+      ebene = c.key?('y') ? c['y'] : c['z']
+      melde(FEHLER, w, "'y' (Kartenebene) fehlt oder ist keine Zahl") unless zahl?(ebene)
+      pruefe_figur_ziel(c, w)
+      pruefe_kartenziel(c, w)
+    end
+
+    # A7 (XP 111): Verzweigung mit 13 Arten. then/else sind Listen (der Editor
+    # legt sie leer an); die Character-Art braucht eine Figur und einen Wert.
+    def pruefe_verzweigung(c, w)
+      %w[then else].each do |k|
+        melde(WARNUNG, w, "'#{k}' fehlt/keine Liste") unless c[k].is_a?(Array)
+      end
+      pruefe_befehle(c['then'], "#{w} (Dann)") if c['then'].is_a?(Array)
+      pruefe_befehle(c['else'], "#{w} (Sonst)") if c['else'].is_a?(Array)
+      art = c['kind'].to_s.strip.downcase
+      if art.empty?
+        melde(FEHLER, w, "'kind' (Bedingungsart) fehlt")
+        return
+      end
+      unless BEDINGUNGS_ARTEN.include?(art)
+        melde(FEHLER, w, "unbekannte Bedingungsart '#{art}' (#{BEDINGUNGS_ARTEN.join('/')})")
+        return
+      end
+      if c.key?('comparator') && !VERGLEICH.include?(c['comparator'].to_s)
+        melde(WARNUNG, w, "unbekannter Vergleich '#{c['comparator']}'")
+      end
+      return unless art == 'character'
+
+      pruefe_operand_param(c, w, FIGUR_WERTE, 'Figurwert')
+      pruefe_figur_ziel(c, w)
+    end
+
     def pruefe_kartenziel(c, w)
       ziel = c['map'] || c['to']
       return unless ziel

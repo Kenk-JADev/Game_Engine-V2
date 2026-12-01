@@ -312,7 +312,7 @@ check('Wackeln ohne Werte -> Warnung') do
   hat?(MapCheck.scan(karte_mit([{ 'cmd' => 'shake' }]), **OPTS),
        'shake ohne Werte', MapCheck::WARNUNG)
 end
-check('alle 103 Befehlstypen im Register der Prüfung') { MapCheck::CMD_TYPES.size == 103 }
+check('alle 104 Befehlstypen im Register der Prüfung') { MapCheck::CMD_TYPES.size == 104 }
 
 puts($fail.zero? ? 'ALLE CHECKS GRUEN' : "#{$fail} CHECK(S) FEHLGESCHLAGEN")
 exit($fail.zero? ? 0 : 1)

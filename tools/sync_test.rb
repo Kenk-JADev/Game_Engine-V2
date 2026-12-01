@@ -104,8 +104,32 @@ check('Variable-Quellen (C++ EVENT_SOURCES) == MapCheck::VARIABLE_QUELLEN') do
 end
 check('Quellen-Combo in editor_main.cpp nennt dieselben Quellen') do
   main = File.read(File.join(ROOT, 'src', 'editor', 'editor_main.cpp'), encoding: 'utf-8')
-  liste = main[/EV_SOURCES\[5\] = \{([^}]*)\}/, 1].to_s
+  liste = main[/EV_SOURCES\[\d+\] = \{([^}]*)\}/, 1].to_s
   liste.scan(/L"([^"]+)"/).flatten == MapCheck::VARIABLE_QUELLEN
+end
+# A7: die neuen Operanden-Quellen und die 13 Bedingungsarten stehen in Ruby
+# (MapCheck/Interpreter) und im Editor mit demselben Vokabular.
+check('Bedingungsarten (C++ EVENT_COND_KIND) == MapCheck::BEDINGUNGS_ARTEN') do
+  c_array('EVENT_COND_KIND') == MapCheck::BEDINGUNGS_ARTEN
+end
+check('Figurwerte (C++ EVENT_FIGUR_WERT) == MapCheck::FIGUR_WERTE') do
+  c_array('EVENT_FIGUR_WERT') == MapCheck::FIGUR_WERTE
+end
+check('Heldenwerte (C++ EVENT_HELD_WERT) == MapCheck::HELDEN_WERTE') do
+  c_array('EVENT_HELD_WERT') == MapCheck::HELDEN_WERTE
+end
+check('Gegnerwerte (C++ EVENT_GEGNER_WERT) == MapCheck::GEGNER_WERTE') do
+  c_array('EVENT_GEGNER_WERT') == MapCheck::GEGNER_WERTE
+end
+check('Spielzähler (C++ EVENT_SPIEL_ZAEHLER) == MapCheck::SPIEL_ZAEHLER') do
+  c_array('EVENT_SPIEL_ZAEHLER') == MapCheck::SPIEL_ZAEHLER
+end
+check('Figur-Ziele (C++ EVENT_ANIM_TARGET) == MapCheck::FIGUR_ZIELE') do
+  c_array('EVENT_ANIM_TARGET') == MapCheck::FIGUR_ZIELE
+end
+check('Interpreter-Quellen (QUELLEN) == MapCheck::VARIABLE_QUELLEN') do
+  block = INTERP[/QUELLEN = \{(.*?)\n  \}\.freeze/m, 1].to_s
+  block.scan(/^    '([a-z_]+)' =>/).flatten.sort == MapCheck::VARIABLE_QUELLEN.sort
 end
 check('Heldenwert-Quellen (F6-Modell) == MapCheck::ACTOR_WERT_QUELLEN') do
   c_array('EVENT_ACTOR_SOURCES') == MapCheck::ACTOR_WERT_QUELLEN
