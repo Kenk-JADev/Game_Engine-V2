@@ -186,6 +186,24 @@ require 'effects'
 require 'fade'
 require 'scripts'
 require 'rgss'
+require 'xp_boot'
+require 'xp_scenes'
+
+# S7: Der Default-Projektstart gehört den XP-Szenen (XP::Scene_Map). Der grosse
+# Teil dieses Tests prüft die Engine-Begegnungslogik und läuft darum gegen den
+# Engine-Fallback (ohne XP-Szenenquelle) - deterministisch und auch kopflos.
+# Am Dateiende wird dieselbe Welt mit XP-Quelle geprüft; volle XP-Szenen
+# sprengen auf ruby.wasm das Stacklimit, darum dort übersprungen (CRuby/CI
+# fährt sie). So sind beide Konfigurationen abgedeckt.
+$xp_szenen_quelle_aus = true
+class << XPBoot
+  alias_method :scene_sources_ohne_schalter, :scene_sources
+  def scene_sources(root = Rune::ROOT)
+    return [] if $xp_szenen_quelle_aus
+
+    scene_sources_ohne_schalter(root)
+  end
+end
 
 # Der Callback simuliert ein Script im Szenen-Frame. Mit aktivem Main-Fiber
 # läuft der über Scene_Map#main -> Graphics.update, nicht mehr über
@@ -1118,6 +1136,39 @@ check('der Spieler bleibt während des Textes eingefroren (F5)') do
   Game.interpreter.say(['Bitte stehen bleiben.'])
   game_frame(0.016)
   Rune::Simulation.paused && Game.interpreter.busy_text?
+end
+
+puts '== S7: Default-Projektstart mit XP-Szenenquelle =='
+if RUBY_PLATFORM.match?(/wasm|wasi/)
+  puts '  --   übersprungen auf ruby.wasm: volle XP-Szenen sprengen das Stacklimit'
+else
+  $xp_szenen_quelle_aus = false
+  XPBoot.instance_variable_set(:@scenes_loaded, false)
+  XPBoot.load_scenes!
+  XPBattleBridge.install!
+  prepare
+
+  check('Default-Karte ist XP::Scene_Map aus den Defaultscripts') do
+    $scene.is_a?(XP::Scene_Map) && Scripts.main_active?
+  end
+  check('XP-Karte läuft ohne Skriptfehler') { Issues.entries.empty? }
+  check('Esc gehört der XP-Karte: kein eingebautes Menü darüber') do
+    Rune::Input.keys = [:escape]
+    game_frame
+    oeffnet_xp = Game.instance_variable_get(:@menu).nil?
+    Rune::Input.keys = []
+    game_frame
+    oeffnet_xp
+  end
+  check('Begegnung startet den Kampf und wechselt auf die XP-Kampfszene') do
+    Game.map['encounters']['troops'] = ['waldweg']
+    counter(1)
+    step
+    Battle.active? && $scene.is_a?(XP::Scene_Battle) && Issues.entries.empty?
+  end
+  check('Karten-Interpreter ist der der Engine (kein zweiter)') do
+    $game_system.map_interpreter.equal?(Game.interpreter)
+  end
 end
 
 puts($fail.zero? ? 'ENCOUNTER-TEST OK (0 Fehler)' : "ENCOUNTER-TEST FEHLGESCHLAGEN (#{$fail} Fehler)")

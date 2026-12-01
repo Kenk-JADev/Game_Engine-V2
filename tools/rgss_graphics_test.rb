@@ -285,6 +285,14 @@ check('Cache: fehlende Datei -> leeres Bitmap, gecacht') do
   b = RPG::Cache.windowskin('nicht_da')
   a.is_a?(Bitmap) && a.equal?(b)
 end
+check('S8: entsorgtes Cache-Bitmap wird neu aufgebaut (Kampf -> Karte)') do
+  # XP Spriteset_Map#dispose entsorgt das Tileset aus dem Cache. Die nächste
+  # Karte darf kein entsorgtes Bitmap zurückbekommen.
+  a = RPG::Cache.tileset('wald_tileset')
+  a.dispose
+  b = RPG::Cache.tileset('wald_tileset')
+  b.is_a?(Bitmap) && !b.disposed? && !b.equal?(a)
+end
 rs = RPG::Sprite.new
 rs.bitmap = Bitmap.new(32, 32)
 rs.whiten

@@ -249,16 +249,39 @@ end
 check('$game_map.encounter_list/step -> Game.map') do
   $game_map.encounter_list == ['waldweg'] && $game_map.encounter_step == 25
 end
-check('B-XP/S8: autotile_names liefert 7 Namen statt nil (Spriteset_Map)') do
-  # XP::Spriteset_Map liest autotile_names[i]. Ohne 2D-Autotiles liefert die
-  # Brücke 7 leere Namen statt nil (kein nil[]-Absturz); ein gesetzter Wert
-  # bleibt erhalten. Die übrigen Tilemap-Felder nutzen die XP-Originale.
-  an = $game_map.autotile_names
-  ok = an.is_a?(Array) && an.size == 7 && an.all? { |n| n.is_a?(String) }
-  $game_map.autotile_names = ['a', 'b', 'c', 'd', 'e', 'f', 'g']
-  gesetzt = $game_map.autotile_names == ['a', 'b', 'c', 'd', 'e', 'f', 'g']
-  $game_map.autotile_names = nil
-  ok && gesetzt && $game_map.autotile_names.size == 7
+check('S7: map_interpreter ist der Engine-Interpreter (nur einer)') do
+  # XP Scene_Map#update fragt map_interpreter.running? - sähe es einen leeren
+  # zweiten Interpreter, könnte es mitten in einem laufenden Event eine
+  # Begegnung auslösen. Darum dasselbe Objekt, das Game.interpreter liefert.
+  engine = Object.new
+  Game.define_singleton_method(:interpreter) { engine }
+  gleich = $game_system.map_interpreter.equal?(engine)
+  Game.singleton_class.send(:remove_method, :interpreter)
+  gleich && $game_system.map_interpreter.respond_to?(:update)
+end
+check('S8: neue Karte hat XP-Blank-Werte statt nil (Spriteset_Map)') do
+  # XP::Spriteset_Map rechnet mit autotile_names[i], display_x/4, fog_zoom/100.
+  # Ohne rxdata setzt die Brücke die XP-Blank-Werte bei der Erzeugung.
+  m = Game_Map.new
+  m.autotile_names.is_a?(Array) && m.autotile_names.size == 7 &&
+    m.autotile_names.all? { |n| n.is_a?(String) } &&
+    m.tileset_name == '' && m.data.is_a?(Table) && m.priorities.is_a?(Table) &&
+    m.display_x.zero? && m.display_y.zero? && m.fog_zoom == 200 &&
+    m.fog_opacity == 64 && m.fog_ox.zero? && m.fog_tone.is_a?(Tone) &&
+    m.panorama_name == '' && m.fog_name == ''
+end
+check('S8: gesetzte Werte bleiben (Setup/Custom-Code überschreibt Blank)') do
+  m = Game_Map.new
+  m.autotile_names = ['a', 'b', 'c', 'd', 'e', 'f', 'g']
+  m.tileset_name = 'eigenes_tileset'
+  m.fog_zoom = 150
+  m.autotile_names.first == 'a' && m.tileset_name == 'eigenes_tileset' && m.fog_zoom == 150
+end
+check('S8: Blank-Werte überschreiben kein setup mit rxdata') do
+  m = Game_Map.new
+  m.setup(1)
+  # setup hat @map/@tileset_name aus den Daten gesetzt - nicht die Blank-Werte.
+  m.instance_variable_get(:@map).is_a?(RPG::Map) && m.data.is_a?(Table)
 end
 check('$game_map.event per ID und Name') do
   Game.events = [FakeEvent.new(7, 'Wache', 10.0, 12.0)]

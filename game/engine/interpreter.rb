@@ -219,8 +219,39 @@ class Interpreter
     true
   end
 
+  # Gemeinsamer Frame-Takt mit den XP-Szenen: Graphics.frame_count. Die Engine
+  # fährt den Interpreter in Game.update VOR dem Main-Fiber, der XP-Aufruf
+  # sieht dieselbe Nummer. Ohne Graphics (isolierte Tests) gibt es keine
+  # gemeinsame Uhr - dann dreht jeder Aufruf mit einem Frame als Vorgabe.
+  def frame_vermerken
+    return unless defined?(Graphics) && Graphics.respond_to?(:frame_count)
+
+    @xp_frame = Graphics.frame_count
+  end
+
+  def xp_frame_dt
+    rate = defined?(Graphics) && Graphics.respond_to?(:frame_rate) ? Graphics.frame_rate.to_f : 40.0
+    rate = 40.0 unless rate.positive?
+    if defined?(Graphics) && Graphics.respond_to?(:frame_count)
+      return nil if @xp_frame == Graphics.frame_count
+    end
+    1.0 / rate
+  end
+
   # Einen Frame weiterdrehen. Rendert bei Bedarf das Nachrichtenfenster.
-  def update(dt)
+  #
+  # S7: XP-Szenen rufen `map_interpreter.update` OHNE dt auf (ein Frame pro
+  # Tick). Es ist derselbe Interpreter, den die Engine schon in Game.update
+  # gefahren hat - darum ist der XP-Aufruf pro Frame idempotent: hat dieser
+  # Frame ihn schon gedreht, passiert nichts. Aufrufe MIT dt (Engine, Tests)
+  # bleiben unverändert und drehen immer.
+  def update(dt = nil)
+    if dt.nil?
+      dt = xp_frame_dt
+      return if dt.nil?
+    end
+    frame_vermerken
+
     if @message
       advance_text
       return

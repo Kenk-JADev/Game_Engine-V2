@@ -233,10 +233,28 @@ end
     # Ohne 089 - Main bleibt $scene wie bisher nil (alte Frame-Konvention).
     return false unless Scripts.respond_to?(:main_code?) && Scripts.main_code?
     return false if $scene.is_a?(Scene_Map)
+    return false if xp_map_scene?
     return false unless $scene.nil?
 
-    $scene = Scene_Map.new
+    $scene = neue_karten_szene
     true
+  end
+
+  # S7: Sind die XP-Szenen die Quelle des Spielablaufs (xp_szene_quelle?),
+  # gehört die Karte den XP-Defaultscripts: XP::Scene_Map. Sonst bleibt die
+  # Engine-Karte der Fallback (nacktes game/, ohne XP-Quelle). Entwickler-
+  # Unterklassen bleiben unberührt - hier wird nur der Standard gesetzt, wenn
+  # noch gar keine Szene steht ($scene.nil?). Stirbt der Fiber später, holt
+  # xp_szene_fallback! die Engine-Karte zurück.
+  def self.neue_karten_szene
+    if xp_szene_quelle? && defined?(XP::Scene_Map)
+      XP::Scene_Map.new
+    else
+      Scene_Map.new
+    end
+  rescue StandardError => e
+    Rune::Log.warn("XP-Karte nicht erzeugt (#{e.class}) - Engine-Karte als Fallback")
+    Scene_Map.new
   end
 
   # Karte mit Terrain, Objekten, Events und NPCs aufbauen und den Spieler
@@ -477,7 +495,25 @@ end
   def self.battle_start(troop_id, can_escape: true, can_lose: false)
     return false unless defined?(Battle)
 
-    Battle.start(troop_id, can_escape: can_escape, can_lose: can_lose)
+    ok = Battle.start(troop_id, can_escape: can_escape, can_lose: can_lose)
+    kampf_szene_uebernehmen! if ok
+    ok
+  end
+
+  # S8: Treibt eine XP-Karte den Frame, gehört der Szenenwechsel ihr: XP
+  # Scene_Map#main endet mit `break if $scene != self`, die Kartenschleife
+  # stoppt also durch den Wechsel auf die Kampfszene (kein zweites Pausen-Flag,
+  # kein Weiterrechnen der Karte während des Kampfes). Die Kampfszene wartet
+  # nur - simuliert wird der Kampf weiterhin genau einmal in Game.update.
+  # Ohne XP-Karte (Engine-Fallback) bleibt $scene unberührt.
+  def self.kampf_szene_uebernehmen!
+    return false unless xp_map_scene?
+    return false unless defined?(XP::Scene_Battle)
+
+    $scene = XP::Scene_Battle.new
+    true
+  rescue StandardError
+    false
   end
 
   # Zurück zum Titelbildschirm (19h.2: $game_temp.to_title/gameover wie XP).
@@ -647,6 +683,18 @@ end
   def self.xp_ui_active?
     defined?(XPBoot) && XPBoot.scenes_loaded? &&
       Scripts.respond_to?(:main_active?) && Scripts.main_active?
+  end
+
+  # S7: Die XP-Szenen sind die Quelle des Spielablaufs (Szenen geladen und ein
+  # 089 - Main vorhanden). Anders als xp_ui_active? hängt das nicht am gerade
+  # lebenden Fiber: beim Kaltstart steht die Karte, BEVOR der Fiber startet
+  # (Game.setup: RGSS.setup -> ensure_main_scene! -> start_main). Für die Wahl
+  # der Szenenklasse zählt die Quelle, für das Deferral der lebende Fiber.
+  def self.xp_szene_quelle?
+    defined?(XPBoot) && XPBoot.scenes_loaded? &&
+      Scripts.respond_to?(:main_code?) && Scripts.main_code?
+  rescue StandardError
+    false
   end
 
   # B-XP: Eine XP-UI-Szene steht (Menue/Titel/Datei/Laden/... - alles ausser
@@ -1284,8 +1332,11 @@ end
     if Scripts.respond_to?(:main_active?) && Scripts.main_active?
       ensure_main_scene!
     elsif Scripts.respond_to?(:start_main) && Scripts.start_main
-      $scene = Scene_Map.new if defined?(Scene_Map) && defined?(Scene_Title) &&
-                                $scene.is_a?(Scene_Title)
+      # S7: Der Fiber ist gestartet und hat die Szene gesetzt (089 - Main).
+      # Stand noch der Titel, gehört die Karte jetzt der XP-Quelle.
+      if defined?(Scene_Title) && $scene.is_a?(Scene_Title)
+        $scene = neue_karten_szene
+      end
     end
   end
 
@@ -1616,8 +1667,26 @@ end
       end
     end
 
+    xp_szene_fallback!
     @scene.update(dt)
     update_picking
+  end
+
+  # S7-Sicherheitsnetz: Eine XP-Szene kann nur der Main-Fiber fahren (sie hat
+  # kein update(dt)). Stirbt er - etwa durch einen Fehler in einem Projekt-
+  # Skript - darf die Karte nicht an einer unfahrbaren Szene hängen: die
+  # Engine-Karte übernimmt. Der Entwickler sieht den Skriptfehler im
+  # Fehlerfenster, das Spiel läuft weiter.
+  def self.xp_szene_fallback!
+    return false if xp_ui_active?
+    return false unless $scene && $scene.class.ancestors.any? { |a| a.name.to_s.start_with?('XP::') }
+    return false unless defined?(Scene_Map)
+
+    Rune::Log.warn('XP-Szenen ohne Main-Fiber - Engine-Karte übernimmt als Fallback')
+    $scene = Scene_Map.new
+    true
+  rescue StandardError
+    false
   end
 
   # ------------------------------------------------------------- Maus-Picking

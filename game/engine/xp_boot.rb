@@ -59,6 +59,9 @@ module XPBoot
     Rune::Log.info('XP-Boot: Game_* Defaultscripts 005-022 geladen (B-1)') if defined?(Rune::Log)
     load_interpreter!(root)   # B-2: XP::Interpreter (063-069)
     load_scenes!(root)        # B-3: XP::Scene_* (023-062 + 070-088)
+    # S8: die XP-Kampfszene auf den 3D-Kampf der Engine binden. Direkt nach den
+    # Defaults und VOR Scripts.run_startup - Projekt-Overrides gewinnen danach.
+    XPBattleBridge.install! if defined?(XPBattleBridge)
     true
   end
 
@@ -559,17 +562,6 @@ module XPBoot
         defined?(Game) && Game.respond_to?(:gy) ? Game.gy(x.to_f, z.to_f).to_f.round : 0
       end
 
-      # B-XP/S8: Spriteset_Map (027) liest `autotile_names[i]`. Das 3D-Terrain
-      # zeichnet die Engine, der Tilemap-Adapter ist ein No-Op (A10). Rune3D
-      # hat keine 2D-Autotiles: ist kein Satz gesetzt (@autotile_names nil aus
-      # dem JSON-Tileset), liefert die Brücke 7 leere Namen statt nil, damit
-      # XP::Scene_Map.main nicht an `nil[i]` abstürzt. Ein gesetzter Wert
-      # (Setup/Custom-Code) bleibt erhalten — die anderen Tilemap-Felder
-      # (tileset_name/data/priorities) nutzen die XP-Originale unverändert.
-      def autotile_names
-        @autotile_names || Array.new(7, '')
-      end
-
       def encounter_list
         enc = (Game.map || {})['encounters']
         return [] unless enc.is_a?(Hash)
@@ -590,6 +582,38 @@ module XPBoot
 
         30
       end
+    end
+    Game_Map.prepend(BlankMap)
+  end
+
+  # S8: Eine Rune3D-Karte kommt aus JSON, nicht aus Data/MapXXX.rxdata. XP
+  # Game_Map#setup füllt die 2D-Felder (Tileset/Panorama/Nebel) aus
+  # $data_tilesets - ohne rxdata blieben sie nil und XP::Spriteset_Map rechnete
+  # mit nil (`autotile_names[i]`, `display_x / 4`, `fog_zoom / 100.0`).
+  #
+  # Die Brücke setzt darum EINMAL bei der Erzeugung die XP-Blank-Werte. Die
+  # Leser bleiben die XP-Originale (attr_accessor/def data), setup mit rxdata
+  # und Projekt-Code überschreiben die Werte danach ganz normal - `||=` lässt
+  # einem Entwickler-Initializer den Vortritt. Das 3D-Terrain zeichnet weiter
+  # die Engine; der Tilemap-Adapter ist ein No-Op (A10).
+  module BlankMap
+    def initialize(*args)
+      super
+      return unless @map.nil?
+
+      @map = RPG::Map.new
+      kacheln = RPG::Tileset.new
+      %i[tileset_name autotile_names panorama_name panorama_hue fog_name fog_hue
+         fog_opacity fog_blend_type fog_zoom fog_sx fog_sy battleback_name
+         passages priorities terrain_tags].each do |feld|
+        if instance_variable_get(:"@#{feld}").nil?
+          instance_variable_set(:"@#{feld}", kacheln.public_send(feld))
+        end
+      end
+      @fog_ox ||= 0
+      @fog_oy ||= 0
+      @fog_tone ||= Tone.new(0, 0, 0, 0)
+      @need_refresh = false if @need_refresh.nil?
     end
   end
 

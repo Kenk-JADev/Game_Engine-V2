@@ -1158,7 +1158,11 @@ module RPG
     class << self
       def load_bitmap(folder, filename, hue = 0)
         key = "#{folder}/#{filename}/#{hue}"
-        return @cache[key] if @cache.key?(key)
+        # S8: XP Spriteset_Map#dispose entsorgt das Tileset-Bitmap, das aus
+        # diesem Cache kommt. Nach Kampf -> Karte würde der Cache sonst ein
+        # bereits entsorgtes Bitmap zurückgeben - dann neu aufbauen.
+        zwischengespeichert = @cache[key]
+        return zwischengespeichert if zwischengespeichert && !zwischengespeichert.disposed?
 
         bitmap = nil
         unless filename.to_s.empty?

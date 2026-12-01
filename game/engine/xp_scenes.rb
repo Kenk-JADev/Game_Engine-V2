@@ -116,3 +116,112 @@ module XPSceneBridge
     end
   end
 end
+
+# ============================================================================
+#  XPBattleBridge - S8: die XP-Kampfszene auf den 3D-Kampf der Engine.
+#
+# Ownership (eine Seite verarbeitet, die andere liest nur):
+#    * Die Engine simuliert und zeichnet den Kampf (Battle.update/Battle.draw,
+#      A6-Mathematik, 3D). Es gibt genau EINEN Kampf.
+#    * XP::Scene_Battle besitzt nur den Szenen-Lebenszyklus: Sie hält die Karte
+#      an und kehrt danach zurück. Das Anhalten ist der XP-Mechanismus selbst -
+#      Scene_Map#main endet mit `break if $scene != self`, der Szenenwechsel
+#      beendet also die Kartenschleife (kein zusätzliches Pausen-Flag).
+#    * 089 - Main (`$scene.main while $scene != nil`) ruft danach die Kampfszene
+#      und nach dem Kampf die neue Karte auf, genau wie in XP.
+#
+#  Bewusste Abweichung (A10): kein 2D-Spriteset_Battle/Kampffenster - die
+#  Kampfoberfläche ist die 3D-Ansicht der Engine.
+#
+#  Custom-Code: install! läuft direkt nach den Defaults (XPBoot.load!) und VOR
+#  Scripts.run_startup. Ein Projekt, das Scene_Battle#main überschreibt oder
+#  unterklasst, gewinnt damit wie in XP.
+# ============================================================================
+module XPBattleBridge
+  # XP-Ergebniscodes für $game_temp.battle_proc (0 Sieg, 1 Flucht, 2 Niederlage).
+  ERGEBNIS = { sieg: 0, flucht: 1, niederlage: 2 }.freeze
+
+  module_function
+
+  # Hängt die 3D-Anbindung an XP::Scene_Battle. Idempotent, nur nach dem Laden
+  # der Szenen sinnvoll. Ohne XP::Scene_Battle passiert nichts (Fallback).
+  def install!
+    return false unless defined?(::XP) && ::XP.const_defined?(:Scene_Battle)
+
+    ::XP::Scene_Battle.class_eval do
+      def main
+        XPBattleBridge.run(self)
+      end
+    end
+    true
+  end
+
+  # Der Szenen-Lebenszyklus eines Kampfes. `szene` ist die XP::Scene_Battle.
+  def run(szene)
+    kampf_starten(szene)
+    kampf_abwarten(szene)
+    kampf_beenden(szene)
+    true
+  end
+
+  # XP call_battle setzt nur die Flags ($game_temp.battle_troop_id) und wechselt
+  # die Szene; den Kampf startet hier die Engine. Läuft er schon (die Engine hat
+  # ihn über ein Event oder eine Begegnung gestartet), wird er nicht neu gesetzt.
+  def kampf_starten(_szene)
+    return false if !defined?(::Battle) || ::Battle.active?
+
+    temp = $game_temp
+    truppe = temp && temp.battle_troop_id
+    return false if truppe.nil? || truppe.to_s.empty?
+
+    ::Game.battle_start(truppe,
+                        can_escape: temp.battle_can_escape != false,
+                        can_lose: temp.battle_can_lose == true)
+  end
+
+  # Ein Frame pro Yield: die Engine fährt Battle.update in Game.update, diese
+  # Schleife wartet nur. Ohne Main-Fiber kann Graphics.update nicht yielden -
+  # dann sofort zurück, damit kopflose Aufrufe nicht hängen bleiben.
+  def kampf_abwarten(szene)
+    return false unless defined?(::Battle)
+
+    while ::Battle.active? && $scene.equal?(szene)
+      ::Graphics.update
+      ::Input.update
+      break unless defined?(::Scripts) && ::Scripts.respond_to?(:main_running?) &&
+                   ::Scripts.main_running?
+    end
+    true
+  end
+
+  # Ergebnis zurückmelden (XP battle_proc) und zur Karte zurückkehren. Ein
+  # anstehendes Gameover/Zum-Titel übernimmt die Engine im nächsten Frame
+  # (process_temp_scene_change) - die Karte wird trotzdem gesetzt, damit
+  # 089 - Main nicht dieselbe Kampfszene erneut aufruft.
+  def kampf_beenden(szene)
+    return false unless $scene.equal?(szene)
+
+    ergebnis = defined?(::Battle) ? ::Battle.result : nil
+    proc_nach_kampf(ergebnis)
+    $scene = ::XP::Scene_Map.new if ::XP.const_defined?(:Scene_Map)
+    true
+  end
+
+  # XP: `$game_temp.battle_proc.call(result)` nach dem Kampf (Event-Befehl
+  # "Kampf verarbeiten"). Der Proc wird vor dem Aufruf gelöscht, damit ein
+  # Fehler im Nutzercode ihn nicht ein zweites Mal auslöst.
+  def proc_nach_kampf(ergebnis)
+    temp = $game_temp
+    return false unless temp && ergebnis
+
+    code = ERGEBNIS[ergebnis]
+    return false if code.nil?
+
+    proc_obj = temp.battle_proc
+    return false unless proc_obj.respond_to?(:call)
+
+    temp.battle_proc = nil
+    proc_obj.call(code)
+    true
+  end
+end

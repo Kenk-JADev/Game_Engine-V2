@@ -104,7 +104,16 @@ module RGSS
     # (B-2) beim ersten Zugriff bereit ist. main=false als sicherer Übergang:
     # die Engine fährt Map-Events weiter über Game.update; der XP-Interpreter
     # übernimmt sie mit der vollen Game_Event-Brücke (B-3/A5).
+    # S7: EIN Karten-Interpreter. Solange die Engine ihn fährt (Game.update),
+    # ist das derselbe, den Game.interpreter liefert - sonst sähe XP
+    # Scene_Map#update mit `map_interpreter.running?` einen leeren zweiten
+    # Interpreter und könnte eine Begegnung mitten in einem laufenden Event
+    # auslösen. Interpreter#update ist für den XP-Aufruf ohne dt pro Frame
+    # idempotent, die Karte wird also nicht doppelt gefahren.
     def map_interpreter
+      engine = defined?(::Game) && ::Game.respond_to?(:interpreter) ? ::Game.interpreter : nil
+      return engine if engine
+
       @map_interpreter ||= neuer_interpreter
     end
 
