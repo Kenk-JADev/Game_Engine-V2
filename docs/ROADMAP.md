@@ -921,16 +921,17 @@ genau die Knöpfe, die man erreichen will. Tests: `tools/json_test.cpp`
     Eingaben werden vorher aufgelöst). ✅ Backend in `Issues`:
     `filter(severity:, area:)`, `counts` und optionale `location`
     (`map`/`event`/`path`/`object`/`command`) je Meldung — kopflos geprüft
-    (`tools/issues_test.rb`). Offen: „alle beheben"-Hinweise.
-  - ✅ **MapCheck-Regeln sichtbar:** der Probleme-Dialog hat einen Knopf
-    „Regeln anzeigen", der den portablen Regelkatalog `editor/issue_rules.h`
-    (23 Regeln in 8 Bereichen: Objekte, Block-Zonen, Erreichbarkeit,
-    Zufallskämpfe, Gelände, Atmosphäre, Events, Befehle — je mit typischer
-    Schwere) als lesbaren Text zeigt. Der Katalog beschreibt, WAS der Scan
-    prüft; die Prüfung bleibt bei `issues_scan_map`/`issues_scan_commands`
-    (Spiegel von `game/engine/mapcheck.rb`). Kopflos geprüft
-    (`tools/issue_rules_test.cpp`: Wohlformung, Bereichsabdeckung, Gruppierung,
-    Textmarker).
+    (`tools/issues_test.rb`).
+  - ✅ **MapCheck-Regeln sichtbar + „alle beheben"-Hinweise:** der Probleme-Dialog
+    hat einen Knopf „Regeln & Hinweise", der den portablen Katalog
+    `editor/issue_rules.h` zeigt: 23 Regeln in 8 Bereichen (Objekte,
+    Block-Zonen, Erreichbarkeit, Zufallskämpfe, Gelände, Atmosphäre, Events,
+    Befehle — je mit typischer Schwere) und danach je Bereich einen Hinweis,
+    wie sich die Funde beheben lassen (welcher Dialog/welches Feld). Der
+    Katalog beschreibt, WAS der Scan prüft und WIE man es korrigiert; die
+    Prüfung bleibt bei `issues_scan_map`/`issues_scan_commands` (Spiegel von
+    `game/engine/mapcheck.rb`). Kopflos geprüft (`tools/issue_rules_test.cpp`:
+    Wohlformung, Bereichsabdeckung, Gruppierung, Textmarker, Hinweis-Abdeckung).
   - **Backtrace-Fenster** für RGSS-Fehler mit Skript/Zeile und Sprung in F11.
   - ✅ **Log-Ansicht im Editor** (Ansicht-Menü „Log anzeigen..."): modusloser
     Dialog mit den letzten Logzeilen aus einem begrenzten Ringpuffer

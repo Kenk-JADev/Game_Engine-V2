@@ -57,8 +57,31 @@ inline const std::vector<IssueRule>& issue_rules() {
     return regeln;
 }
 
+// B8 „alle beheben"-Hinweise: je Bereich ein knapper Hinweis, wie sich die
+// Funde beheben lassen (welcher Dialog/welches Feld). Beschreibt den Weg zur
+// Korrektur, führt sie nicht selbst aus.
+struct IssueAreaHint {
+    const char* bereich;
+    const char* hinweis;
+};
+
+inline const std::vector<IssueAreaHint>& issue_area_hints() {
+    static const std::vector<IssueAreaHint> hinweise = {
+        {"Objekte", "Prefab-Typ in F5 wählen, Material in F3 laden, Position/Drehung im Inspektor korrigieren."},
+        {"Block-Zonen", "Block-Zonen im Karten-JSON prüfen: x/z/w/h als Zahlen, Breite/Höhe größer als 0."},
+        {"Erreichbarkeit", "Startpunkt, Events, NPCs und Wegpunkte im Verschieben-Modus aus Block-Zonen herauslegen."},
+        {"Zufallskämpfe", "Truppen und Regionen in F2 (Zufallskämpfe) gegen die Datenbank prüfen."},
+        {"Gelände", "Gelände-Parameter in F7 prüfen: Größe, Auflösung und Amplitude innerhalb der Grenzen."},
+        {"Atmosphäre", "Himmel, Nebel und Wetter in F2 prüfen: gültige Werte und Farbnamen."},
+        {"Events", "Trigger (action/touch/auto/parallel) und Seiten in F6 prüfen; 'commands' als Liste anlegen."},
+        {"Befehle", "Befehlstyp und Pflichtfelder in F6 prüfen; Zweige (then/else/options/branches/lines) vervollständigen."},
+    };
+    return hinweise;
+}
+
 // Lesbarer Text für den Dialog: nach Bereichen gruppiert, je Regel eine Zeile
-// mit Schwere-Marker. Leerzeichen/Umbrüche sind fest (UTF-8, ohne Win32).
+// mit Schwere-Marker, danach ein Hinweis je Bereich, wie sich Funde beheben
+// lassen. Leerzeichen/Umbrüche sind fest (UTF-8, ohne Win32).
 inline std::string issue_rules_text() {
     std::string out = "Diese Regeln prüft der Probleme-Scan (F10):\n\n";
     std::string last;
@@ -72,6 +95,13 @@ inline std::string issue_rules_text() {
         out += "  - ";
         out += r.text;
         out += (r.schwere >= 2 ? "  [Fehler]\n" : "  [Warnung]\n");
+    }
+    out += "\nSo beheben Sie die Funde:\n\n";
+    for (const IssueAreaHint& h : issue_area_hints()) {
+        out += h.bereich;
+        out += ": ";
+        out += h.hinweis;
+        out += "\n";
     }
     return out;
 }

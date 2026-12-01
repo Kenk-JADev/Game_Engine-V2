@@ -9,8 +9,10 @@
 #include <vector>
 
 using rune::editor::IssueRule;
+using rune::editor::IssueAreaHint;
 using rune::editor::issue_rules;
 using rune::editor::issue_rules_text;
+using rune::editor::issue_area_hints;
 
 static int g_fail = 0;
 static void check(bool ok, const char* was) {
@@ -70,7 +72,29 @@ int main() {
     }
     check(hat_fehler && hat_warnung, "Katalog hat Fehler- und Warnungs-Regeln");
 
-    if (g_fail == 0) std::printf("ISSUE-RULES-TEST OK (%zu Regeln)\n", regeln.size());
+    // B8 „alle beheben"-Hinweise: je Bereich ein nicht-leerer Hinweis, und
+    // jeder Regelbereich hat einen passenden Hinweis (volle Abdeckung).
+    const std::vector<IssueAreaHint>& hinweise = issue_area_hints();
+    check(!hinweise.empty(), "Hinweise sind nicht leer");
+    std::set<std::string> hint_bereiche;
+    bool hinweise_ok = true;
+    for (const IssueAreaHint& h : hinweise) {
+        if (!h.bereich || !h.hinweis || h.bereich[0] == '\0' || h.hinweis[0] == '\0')
+            hinweise_ok = false;
+        hint_bereiche.insert(h.bereich);
+    }
+    check(hinweise_ok, "jeder Hinweis hat Bereich und Text");
+    bool alle_abgedeckt = true;
+    for (const std::string& b : bereiche)
+        if (!hint_bereiche.count(b)) alle_abgedeckt = false;
+    check(alle_abgedeckt, "jeder Regelbereich hat einen Beheben-Hinweis");
+    check(text.find("So beheben Sie die Funde") != std::string::npos,
+          "Text enthält den Beheben-Abschnitt");
+    for (const IssueAreaHint& h : hinweise)
+        check(text.find(h.hinweis) != std::string::npos, "Text nennt jeden Hinweis");
+
+    if (g_fail == 0) std::printf("ISSUE-RULES-TEST OK (%zu Regeln, %zu Hinweise)\n",
+                                 regeln.size(), hinweise.size());
     else std::printf("ISSUE-RULES-TEST: %d Fehler\n", g_fail);
     return g_fail == 0 ? 0 : 1;
 }

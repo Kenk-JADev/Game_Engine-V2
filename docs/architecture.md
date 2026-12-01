@@ -635,15 +635,17 @@ Objektliste (`select_object`) und öffnet Event-Funde in F6 mit Seite und
 Oberbefehl (`open_event_at` + refs-Suche). Vorher werden offene Eingaben
 aufgelöst, damit nichts verloren geht. Die sichtbaren Zeilen bildet
 `g_pb.shown` auf `g_issues` ab (der Filter blendet Zeilen aus).
-**B8 — sichtbare MapCheck-Regeln:** der Knopf „Regeln anzeigen" (`IDPB_REGELN`)
-zeigt den portablen Katalog `editor/issue_rules.h` (`issue_rules()` /
-`issue_rules_text()`): 23 Regeln in 8 Bereichen (Objekte, Block-Zonen,
-Erreichbarkeit, Zufallskämpfe, Gelände, Atmosphäre, Events, Befehle), je mit
-typischer Schwere (1 Warnung / 2 Fehler), nach Bereichen gruppiert. Der
-Katalog beschreibt, WAS `issues_scan_map`/`issues_scan_commands` prüfen
-(Spiegel von `game/engine/mapcheck.rb`); er implementiert die Regeln nicht.
-Kopflos geprüft: `tools/issue_rules_test.cpp` (Wohlformung, Bereichsabdeckung,
-Gruppierung, Textmarker).
+**B8 — sichtbare MapCheck-Regeln + Beheben-Hinweise:** der Knopf „Regeln &
+Hinweise" (`IDPB_REGELN`) zeigt den portablen Katalog `editor/issue_rules.h`
+(`issue_rules()` / `issue_area_hints()` / `issue_rules_text()`): 23 Regeln in
+8 Bereichen (Objekte, Block-Zonen, Erreichbarkeit, Zufallskämpfe, Gelände,
+Atmosphäre, Events, Befehle), je mit typischer Schwere (1 Warnung / 2 Fehler),
+nach Bereichen gruppiert; danach je Bereich ein „alle beheben"-Hinweis
+(welcher Dialog/welches Feld korrigiert wird). Der Katalog beschreibt, WAS
+`issues_scan_map`/`issues_scan_commands` prüfen (Spiegel von
+`game/engine/mapcheck.rb`) und WIE man Funde behebt; er implementiert/behebt
+sie nicht. Kopflos geprüft: `tools/issue_rules_test.cpp` (Wohlformung,
+Bereichsabdeckung, Gruppierung, Textmarker, Hinweis-Abdeckung).
 
 **Editor — Log-Ansicht (Ansicht-Menü „Log anzeigen...", ID 136, B8):**
 `core::log_info/warn/error` schreiben nicht mehr nur nach stdout/Datei,
