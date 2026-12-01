@@ -1774,8 +1774,11 @@ setzt den Zähler zurück, XP löst nicht doppelt aus), und die Frame-Reihenfolg
 (XP-Fiber zuerst, leert `$game_temp`-Flags, dann `TempActions`) vermeidet
 doppelte Menü-/Flag-Verarbeitung. Der konkrete Absturz war
 `XP::Spriteset_Map#initialize` → `$game_map.autotile_names[i]` an `nil`; die
-Game_Map-Brücke liefert jetzt sichere Leerwerte (`autotile_names/tileset_name/
-data/priorities`, S8-Grundlage, `tools/xp_boot_test.rb`). Offen bleibt die
+Game_Map-Brücke liefert für `autotile_names` 7 leere Namen statt nil, wenn kein
+Satz gesetzt ist (ein gesetzter Wert bleibt erhalten). Die übrigen Tilemap-
+Felder (`tileset_name/data/priorities`) nutzen die XP-Originale unverändert —
+sie werden von Setup/Custom-Code gesetzt und dürfen nicht überschrieben werden
+(S8-Grundlage, `tools/xp_boot_test.rb`). Offen bleibt die
 Kampf-Verzahnung: Startet die Engine einen Kampf, bleibt `$scene = XP::Scene_Map`
 und dessen `update` liefe während des Kampfes weiter — hier muss die Karte
 angehalten bzw. auf die Kampf-Szene umgeschaltet werden (S8), bevor

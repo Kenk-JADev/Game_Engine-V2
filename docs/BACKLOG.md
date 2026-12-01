@@ -749,9 +749,12 @@ Bereiche: `Engine`, `Editor`, `Ruby`, `Tests`, `Werkzeuge`, `Doku`.
   deferralisieren; eigene Nicht-XP-Szenen fallen auf den Engine-Pfad zurück.
   Ladereihenfolge schützt Overrides (Defaults vor eigenen Projekt-Skripten).
 - S8-Grundlage: `XP::Spriteset_Map#initialize` stürzte an `$game_map.autotile_names[i]`
-  (nil) ab. Die Game_Map-Brücke liefert jetzt sichere Leerwerte
-  (`autotile_names/tileset_name/data/priorities`); das 3D-Terrain zeichnet die
-  Engine (Tilemap-Adapter = No-Op). Test: `tools/xp_boot_test.rb`.
+  (nil) ab. Die Game_Map-Brücke liefert für `autotile_names` 7 leere Namen statt
+  nil, wenn kein Satz gesetzt ist (gesetzter Wert bleibt erhalten). Die übrigen
+  Tilemap-Felder (`tileset_name/data/priorities`) nutzen die XP-Originale — sie
+  werden von Setup/Custom-Code gesetzt und dürfen nicht überschrieben werden.
+  Das 3D-Terrain zeichnet die Engine (Tilemap-Adapter = No-Op).
+  Test: `tools/xp_boot_test.rb`.
 - Bewusst offen (Stufe S7/S8): Default-Projektstart noch Engine-`Scene_Map`.
   Empirisch geprüft: Kampf startet korrekt, Frame-Reihenfolge vermeidet doppelte
   Menü-/Flag-Verarbeitung. Offen ist die Kampf-Verzahnung (bei Engine-Kampf bleibt

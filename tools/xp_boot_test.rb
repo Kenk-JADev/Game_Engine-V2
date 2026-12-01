@@ -249,13 +249,16 @@ end
 check('$game_map.encounter_list/step -> Game.map') do
   $game_map.encounter_list == ['waldweg'] && $game_map.encounter_step == 25
 end
-check('B-XP/S8: Spriteset_Map-Felder liefern sichere Leerwerte (kein nil[])') do
-  # XP::Spriteset_Map liest autotile_names[i] & Co. Das 3D-Terrain zeichnet die
-  # Engine (Tilemap-Adapter = No-Op), darum leere Felder statt nil-Absturz.
-  $game_map.autotile_names.is_a?(Array) && $game_map.autotile_names.size == 7 &&
-    $game_map.autotile_names.all? { |n| n.is_a?(String) } &&
-    $game_map.tileset_name.is_a?(String) &&
-    $game_map.data.nil? && $game_map.priorities.nil?
+check('B-XP/S8: autotile_names liefert 7 Namen statt nil (Spriteset_Map)') do
+  # XP::Spriteset_Map liest autotile_names[i]. Ohne 2D-Autotiles liefert die
+  # Brücke 7 leere Namen statt nil (kein nil[]-Absturz); ein gesetzter Wert
+  # bleibt erhalten. Die übrigen Tilemap-Felder nutzen die XP-Originale.
+  an = $game_map.autotile_names
+  ok = an.is_a?(Array) && an.size == 7 && an.all? { |n| n.is_a?(String) }
+  $game_map.autotile_names = ['a', 'b', 'c', 'd', 'e', 'f', 'g']
+  gesetzt = $game_map.autotile_names == ['a', 'b', 'c', 'd', 'e', 'f', 'g']
+  $game_map.autotile_names = nil
+  ok && gesetzt && $game_map.autotile_names.size == 7
 end
 check('$game_map.event per ID und Name') do
   Game.events = [FakeEvent.new(7, 'Wache', 10.0, 12.0)]

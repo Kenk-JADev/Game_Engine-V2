@@ -559,18 +559,16 @@ module XPBoot
         defined?(Game) && Game.respond_to?(:gy) ? Game.gy(x.to_f, z.to_f).to_f.round : 0
       end
 
-      # B-XP/S8: Spriteset_Map (027) baut ein 2D-Tilemap aus diesen Feldern.
-      # Das 3D-Terrain zeichnet die Engine, der Tilemap-Adapter ist ein No-Op
-      # (A10). Damit XP::Scene_Map.main nicht an `nil[i]` abstürzt, liefert die
-      # Brücke sichere Leerwerte: kein 2D-Kachelraster, keine Autotiles. Ein
-      # Projekt darf sie überschreiben (Custom-Code), wenn es 2D-Daten nutzt.
-      def tileset_name
-        (Game.map || {}).dig('terrain', 'tileset').to_s
+      # B-XP/S8: Spriteset_Map (027) liest `autotile_names[i]`. Das 3D-Terrain
+      # zeichnet die Engine, der Tilemap-Adapter ist ein No-Op (A10). Rune3D
+      # hat keine 2D-Autotiles: ist kein Satz gesetzt (@autotile_names nil aus
+      # dem JSON-Tileset), liefert die Brücke 7 leere Namen statt nil, damit
+      # XP::Scene_Map.main nicht an `nil[i]` abstürzt. Ein gesetzter Wert
+      # (Setup/Custom-Code) bleibt erhalten — die anderen Tilemap-Felder
+      # (tileset_name/data/priorities) nutzen die XP-Originale unverändert.
+      def autotile_names
+        @autotile_names || Array.new(7, '')
       end
-
-      def autotile_names = Array.new(7, '')
-      def data = nil
-      def priorities = nil
 
       def encounter_list
         enc = (Game.map || {})['encounters']
