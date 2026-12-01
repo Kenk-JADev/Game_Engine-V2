@@ -280,7 +280,7 @@ inline const std::vector<DatabaseFieldSpec>& database_area_fields(int index) {
             database_int("price", "Preis"),
             database_text("desc", "Beschreibung"),
             // B5: was die Engine zusätzlich liest (Combat.waffen_elemente).
-            database_optional(database_ids("element_set", "Angriffselemente (IDs)")),
+            database_ids("element_set", "Angriffselemente (IDs)"),
         },
         // 5 Rüstungen
         {
@@ -294,7 +294,7 @@ inline const std::vector<DatabaseFieldSpec>& database_area_fields(int index) {
             database_int("price", "Preis"),
             database_text("desc", "Beschreibung"),
             // B5: Ausweichen kommt aus der Rüstung (Combat.parameter).
-            database_optional(database_int("eva", "Ausweichen (eva)")),
+            database_int("eva", "Ausweichen (eva)"),
         },
         // 6 Gegner
         {

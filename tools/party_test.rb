@@ -209,7 +209,8 @@ Database.database['weapons'] = alte_waffen +
                                [{ 'id' => 'axt', 'name' => 'Axt', 'kind' => 'axe', 'atk' => 18 }]
 Database.database['armors'] = alte_ruestungen + [
   { 'id' => 'helm', 'name' => 'Helm', 'slot' => 'head', 'def' => 4 },
-  { 'id' => 'ring', 'name' => 'Ring', 'slot' => 'accessory', 'agi' => 2 }
+  { 'id' => 'ring', 'name' => 'Ring', 'slot' => 'accessory', 'agi' => 2 },
+  { 'id' => 'umhang', 'name' => 'Umhang', 'def' => 3 }   # ohne Platz (Altdaten)
 ]
 Party.setup(Database.database)
 
@@ -256,8 +257,8 @@ check('Rüstung mit Platz accessory gehört auf accessory') do
     Party.find('arik').equipment['accessory'] == 'ring'
 end
 check('Rüstung ohne Platz darf auf jeden Rüstungsplatz') do
-  Party.change_equipment('arik', 'armor', 'warded_cloak') == :ok &&
-    Party.change_equipment('arik', 'accessory', 'warded_cloak') == :ok
+  Party.change_equipment('arik', 'armor', 'umhang') == :ok &&
+    Party.change_equipment('arik', 'accessory', 'umhang') == :ok
 end
 check('Ablegen bleibt auch bei verbotener Klasse möglich') do
   Party.find('arik').class_id = 'vanguard'
