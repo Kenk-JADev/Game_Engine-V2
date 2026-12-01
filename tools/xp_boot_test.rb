@@ -277,6 +277,34 @@ check('S8: gesetzte Werte bleiben (Setup/Custom-Code überschreibt Blank)') do
   m.fog_zoom = 150
   m.autotile_names.first == 'a' && m.tileset_name == 'eigenes_tileset' && m.fog_zoom == 150
 end
+check('S8: Game_Map#update fährt einen Frame ohne rxdata (Scroll/Nebel)') do
+  # XP Game_Map#update rechnet mit @scroll_rest > 0 und @fog_tone_duration.
+  m = Game_Map.new
+  m.update
+  m.update
+  true
+end
+check('S8: Spriteset_Map liest Wetter über $game_screen (Backend-Vertrag)') do
+  Weather.set('regen', 2.0)
+  typ = $game_screen.weather_type
+  intensitaet = $game_screen.weather_intensity
+  Weather.set('kein', 0.0)
+  typ == 1 && intensitaet.to_f == 2.0 && $game_screen.weather_type.zero?
+end
+check('S8: FigureSprite liefert die XP-Lese-API für 3D-Figuren') do
+  figur = Class.new { include XPBoot::FigureSprite }.new
+  figur.tile_id.zero? && figur.character_name == '' && figur.transparent &&
+    figur.screen_z(8).zero? && figur.opacity == 255 && figur.animation_id.zero? &&
+    figur.pattern.zero? && figur.direction == 2 && figur.bush_depth.zero?
+end
+check('S8: eigene Methoden einer Figur gewinnen gegen die Brücke') do
+  eigene = Class.new do
+    include XPBoot::FigureSprite
+    def character_name = 'eigene_figur'
+    def transparent = false
+  end.new
+  eigene.character_name == 'eigene_figur' && eigene.transparent == false && eigene.tile_id.zero?
+end
 check('S8: Blank-Werte überschreiben kein setup mit rxdata') do
   m = Game_Map.new
   m.setup(1)

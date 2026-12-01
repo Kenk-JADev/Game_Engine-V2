@@ -133,6 +133,46 @@ module XPBoot
     screen_bridge!
     picture_bridge!
     troop_bridge!
+    figure_bridge!
+  end
+
+  # S8: XP::Spriteset_Map baut für jedes Ereignis aus `$game_map.events` einen
+  # Sprite_Character. Das sind Rune3D-Figuren (Event/Npc), keine XP
+  # Game_Event - ihnen fehlte die XP-Lese-API (tile_id/character_name/
+  # screen_x/...), der Sprite lief in NoMethodError.
+  #
+  # Bewusste Abweichung (A10/A2): die Engine zeichnet die Figuren in 3D. Der
+  # 2D-Sprite bleibt darum unsichtbar (transparent, kein Charset, keine
+  # Kachel) - er existiert nur, damit der XP-Spielablauf unverändert läuft.
+  # Vorhandene Methoden werden NICHT überschrieben: eine Figur oder ein
+  # Projekt-Skript, das eigene Werte liefert, behält sie.
+  def figure_bridge!
+    klassen = []
+    klassen << ::Event if defined?(::Event)
+    klassen << ::Npc if defined?(::Npc)
+    klassen.each do |klasse|
+      klasse.include(FigureSprite) if klasse.respond_to?(:include)
+    end
+    true
+  end
+
+  # Lese-API eines XP Game_Character, soweit Sprite_Character sie braucht.
+  module FigureSprite
+    def tile_id = 0
+    def character_name = ''
+    def character_hue = 0
+    def transparent = true
+    def pattern = 0
+    def direction = 2
+    def screen_x = 0
+    def screen_y = 0
+    def screen_z(_character_height = 0) = 0
+    def opacity = 255
+    def blend_type = 0
+    def bush_depth = 0
+    def animation_id = 0
+
+    def animation_id=(_id); end
   end
 
   # A2: $game_troop liest den laufenden Kampf aus Battle (eine Quelle für
@@ -610,9 +650,21 @@ module XPBoot
           instance_variable_set(:"@#{feld}", kacheln.public_send(feld))
         end
       end
+      # Nebel-Übergang und Scroll-Zustand: XP Game_Map#update rechnet damit
+      # jeden Frame (@scroll_rest > 0, @fog_tone_duration). Gemeinsame Events
+      # fährt die Engine (CommonEvents), darum hier leer statt doppelt.
       @fog_ox ||= 0
       @fog_oy ||= 0
       @fog_tone ||= Tone.new(0, 0, 0, 0)
+      @fog_tone_target ||= Tone.new(0, 0, 0, 0)
+      @fog_tone_duration ||= 0
+      @fog_opacity_duration ||= 0
+      @fog_opacity_target ||= 0
+      @scroll_direction ||= 2
+      @scroll_rest ||= 0
+      @scroll_speed ||= 4
+      @events ||= {}
+      @common_events ||= {}
       @need_refresh = false if @need_refresh.nil?
     end
   end

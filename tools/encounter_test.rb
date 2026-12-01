@@ -141,7 +141,20 @@ module Project
   def self.list = []
 end
 
+# Wetter-Attrappe mit der echten API (weather.rb): type/intensity/set. Die
+# XP-Szenen lesen sie über $game_screen.weather_type/weather_intensity
+# (Spriteset_Map#update), darum gehören sie zum Vertrag dieser Attrappe.
 module Weather
+  @type = 'kein'
+  @intensity = 0.0
+  def self.type = @type
+  def self.intensity = @intensity
+
+  def self.set(name, intensity = 1.0, _duration = 0.0)
+    @type = name.to_s
+    @intensity = intensity.to_f
+  end
+
   def self.load_map(_map); end
   def self.update(*_args); end
   def self.draw; end
