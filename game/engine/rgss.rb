@@ -241,7 +241,7 @@ module RGSS
   # Passierbarkeit reine Kartensache; hier schaltet es die Geländeprüfung
   # von $game_player.passable? ab, Default true).
   class GameTemp
-    attr_accessor :map_bgm, :message_text, :message_proc
+    attr_accessor :map_bgm, :message_proc
     attr_accessor :choice_start, :choice_max, :choice_cancel_type, :choice_proc
     attr_accessor :num_input_start, :num_input_variable_id, :num_input_digits_max
     attr_accessor :message_window_showing, :common_event_id
@@ -261,7 +261,7 @@ module RGSS
 
     def initialize
       @map_bgm = nil
-      @message_text = nil
+      @message_queue = []      # A2: wartende Texte (XP kennt nur einen)
       @message_proc = nil
       @choice_start = 99
       @choice_max = 0
@@ -309,6 +309,29 @@ module RGSS
     end
 
     def player_passable? = @passable
+
+    # A2: XP-Scripts setzen $game_temp.message_text = "..." und Scene_Map
+    # öffnet daraus das Nachrichtenfenster. Rune3D nimmt den Text in eine
+    # Warteschlange: mehrere Zuweisungen hintereinander gehen nicht verloren
+    # (XP überschreibt sie), TempActions.tick spielt sie der Reihe nach ab.
+    # nil/leer löscht die Warteschlange - wie XP das Fenster abbricht.
+    def message_text
+      @message_queue.first
+    end
+
+    def message_text=(text)
+      if text.nil? || text.to_s.empty?
+        @message_queue.clear
+      else
+        @message_queue << text.to_s
+      end
+    end
+
+    # Alle wartenden Texte (Kopie) - für Tests und Debug-Szenen.
+    def message_queue = @message_queue.dup
+
+    # Nächsten Text entnehmen (nil = keiner wartet).
+    def message_shift = @message_queue.shift
   end
 
   # ---------------------------------------------------------- $game_switches
@@ -421,6 +444,37 @@ module RGSS
     def steps = Party.steps
     def item_number(name) = Party.item_count(name.to_s)
 
+    # A2 (XP Game_Party): weapon_number/armor_number zählen den Bestand
+    # (optional samt angelegter Stücke) - Bedingung 111 fragt sie ab.
+    def weapon_number(id, include_equipment: false)
+      Party.equipment_count('weapons', id, include_equipment: include_equipment)
+    end
+
+    def armor_number(id, include_equipment: false)
+      Party.equipment_count('armors', id, include_equipment: include_equipment)
+    end
+
+    # A2: XP liest $game_party.weapons/armors als Hash {id => Anzahl} und
+    # verändert ihn über gain_weapon/lose_weapon (111/126/127/128).
+    def weapons = Party.equipment_stock('weapons')
+    def armors = Party.equipment_stock('armors')
+
+    def gain_weapon(id, count = 1)
+      Party.change_equipment_stock('weapons', id, count.to_i)
+    end
+
+    def lose_weapon(id, count = 1)
+      Party.change_equipment_stock('weapons', id, count.to_i, operation: 'subtract')
+    end
+
+    def gain_armor(id, count = 1)
+      Party.change_equipment_stock('armors', id, count.to_i)
+    end
+
+    def lose_armor(id, count = 1)
+      Party.change_equipment_stock('armors', id, count.to_i, operation: 'subtract')
+    end
+
     # Fertigkeiten (20a): XP kennt actor.skills / actor.learn_skill.
     def skills(actor) = Party.skills(actor)
     def learn_skill(actor, skill_id) = Party.learn_skill(actor, skill_id.to_s)
@@ -529,14 +583,49 @@ module RGSS
       Mover.routes.any?(&:spieler)
     end
 
-    # Kamera-/Sprite-Zentrierung gibt es in 3D automatisch.
-    def moving? = false
+    # A2: Bewegungsstatus echt. Eine laufende Bewegungsroute zählt immer;
+    # sonst entscheidet die zurückgelegte Strecke zwischen zwei update-
+    # Aufrufen (die Engine treibt die Physik, nicht dieses Objekt).
+    BEWEGUNG_MIN = 0.0001   # Meter: kleiner als ein Millimeter = Stand
 
+    def moving?
+      return true if move_route_forcing
+
+      @moving == true
+    end
+
+    # A2: Bildschirmkoordinaten wie XP (screen_x/screen_y). Die Kamera folgt
+    # dem Spieler, er steht darum in der Bildmitte - Characters rechnet das
+    # für alle Figuren gleich (32 px je Meter).
+    def screen_x
+      defined?(Characters) ? Characters.wert(:spieler, 'screen_x').to_i : Graphics.width / 2
+    end
+
+    def screen_y
+      defined?(Characters) ? Characters.wert(:spieler, 'screen_y').to_i : Graphics.height / 2
+    end
+
+    # A2: XP terrain_tag gibt es als Kachelnummer nicht; Rune3D meldet die
+    # Bodenhöhe als Geländewert (dokumentierte 3D-Abweichung, A10).
+    def terrain_tag
+      defined?(Characters) ? Characters.wert(:spieler, 'terrain_id').to_i : 0
+    end
+
+    # Kamera-/Sprite-Zentrierung gibt es in 3D automatisch (Kamera folgt).
     def center(_x = nil, _y = nil); end
 
-    # XP ruft Game_Player#update aus der Szenen-Schleife - hier treibt
-    # die Engine die Physik, dieser Haken bleibt leer.
-    def update; end
+    # XP ruft Game_Player#update aus der Szenen-Schleife. Die Physik treibt
+    # die Engine; hier wird nur der Bewegungsstatus nachgeführt (A2).
+    def update
+      pos = Rune::Player.position
+      if @letzte_position
+        dx = pos[0].to_f - @letzte_position[0]
+        dz = pos[2].to_f - @letzte_position[2]
+        @moving = Math.sqrt((dx * dx) + (dz * dz)) > BEWEGUNG_MIN
+      end
+      @letzte_position = [pos[0].to_f, pos[1].to_f, pos[2].to_f]
+      nil
+    end
 
     # XP Game_Player#make_encounter_count (022): rand(n) + rand(n) + 1 mit
     # n = encounter_step der Karte (Default 30) - im Mittel n Schritte bis
@@ -593,6 +682,15 @@ module RGSS
       # kann anywhere sein (Scripts prüfen oft voraus).
       px, _py, pz = Rune::Player.position
       (Game.gy(tx, tz) - Game.gy(px, pz)).abs <= MAX_STUFE
+    end
+
+    # A2: XP fragt Kachel-IDs ab. Rune3D malt Gelände statt Kacheln zu
+    # setzen, darum gibt es keine Kachelnummer (0) - der Geländewert ist
+    # die Bodenhöhe (wie Characters.terrain_id, dokumentiert in A10).
+    def tile_id(_x, _z, _layer = 0) = 0
+
+    def terrain_tag(x, z)
+      defined?(Game) && Game.respond_to?(:gy) ? Game.gy(x.to_f, z.to_f).to_f.round : 0
     end
 
     def refresh; end
@@ -676,6 +774,31 @@ module RGSS
       troops.select { |t| t.is_a?(String) && !t.strip.empty? }
     end
 
+    # A2: XP Game_Map#passable?(x, y, d) fragt die Kachel-Passage in eine
+    # Richtung. Rune3D hat keine Kacheln, aber Blockzonen und Objekt-
+    # hindernisse (Passage) - geprüft wird das Zielfeld einen Meter weiter.
+    # d = 2/4/6/8 (unten/links/rechts/oben), 0 = nur das Feld selbst.
+    RICHTUNG_SCHRITT = { 2 => [0, 1], 4 => [-1, 0], 6 => [1, 0], 8 => [0, -1] }.freeze
+
+    def passable?(x, z, d = 0)
+      dx, dz = RICHTUNG_SCHRITT[d.to_i] || [0, 0]
+      nx = x.to_f + dx
+      nz = z.to_f + dz
+      return false unless valid?(nx, nz)
+      return true unless defined?(Passage)
+
+      !Passage.blockiert?(nx, nz)
+    end
+
+    # A2: XP Game_Map#setup(map_id) lädt eine Karte. Rune3D wechselt über
+    # Game.enter_map (die Engine hält Terrain, Objekte und Musik zusammen).
+    def setup(map_id)
+      return false unless defined?(Game) && Game.respond_to?(:enter_map)
+
+      Game.enter_map(map_id)
+      true
+    end
+
     def encounter_step
       enc = (Game.map || {})['encounters']
       return 30 unless enc.is_a?(Hash)
@@ -694,10 +817,9 @@ module RGSS
   # 2=Schnee, 3=Sturm) und Rune3D-Namen (kein/regen/schnee, auch englisch)
   # werden beide verstanden; Sturm gibt es noch nicht -> dichter Schnee.
   class GameScreen
-    # XP-Zustände (005 - Game_Screen.rb): tone/flash/shake werden als Werte
-    # geführt, aber (noch) nicht gemalt - Rune3D hat keinen Tonwert-/Shake-
-    # Renderer (Backlog). pictures: Platzhalter-Hash, Bild-Objekte fehlen.
-    attr_reader :tone, :flash_color, :shake, :pictures, :weather_max
+    # XP-Zustände (005 - Game_Screen.rb). A2: tone wirkt über den Himmel,
+    # flash/shake über ScreenFx, pictures über das Bild-Backend (Pictures).
+    attr_reader :tone, :flash_color, :weather_max
 
     def initialize
       @tone = [0.0, 0.0, 0.0, 0.0]
@@ -706,7 +828,6 @@ module RGSS
       @shake_speed = 0
       @shake_duration = 0
       @shake = 0
-      @pictures = {}
       @weather_type = 0
       @weather_max = 0.0
     end
@@ -722,15 +843,76 @@ module RGSS
       end
     end
 
+    # A2: Blitz und Wackeln wirken jetzt wirklich (ScreenFx ist dasselbe
+    # Backend, das die Befehle flash/shake nutzen). XP zählt die Dauer in
+    # Frames; die Farbe darf ein RPG::Color, [r,g,b] oder 0xRRGGBB sein.
     def start_flash(color, duration)
-      @flash_color = Array(color).map(&:to_f)
+      werte = color.respond_to?(:red) ? [color.red, color.green, color.blue] : Array(color)
+      @flash_color = werte.map(&:to_f)
       @flash_duration = duration.to_i
+      staerke = color.respond_to?(:alpha) ? color.alpha.to_i : ScreenFx::MAX_STAERKE
+      ScreenFx.flash(werte, strength: staerke, frames: @flash_duration) if defined?(ScreenFx)
     end
 
     def start_shake(power, speed, duration)
       @shake_power = power.to_i
       @shake_speed = speed.to_i
       @shake_duration = duration.to_i
+      return unless defined?(ScreenFx)
+
+      ScreenFx.shake(power: @shake_power, speed: @shake_speed, frames: @shake_duration)
+    end
+
+    # A2: laufender Wackel-Versatz (XP liest $game_screen.shake pro Frame).
+    def shake
+      return @shake unless defined?(ScreenFx) && ScreenFx.respond_to?(:shake_aktuell)
+
+      zustand = ScreenFx.shake_aktuell
+      zustand ? zustand[:x].to_f : @shake
+    end
+
+    # A2: Bilder leben im Backend (Pictures). XP greift über
+    # $game_screen.pictures[n] auf Game_Picture-Objekte zu - diese Ansicht
+    # liefert dieselben Nummern als RGSS::GamePicture (show/move/rotate/
+    # start_tone_change/erase wirken sofort auf dem echten Bild).
+    def pictures
+      @picture_view ||= PictureView.new
+    end
+
+    # XP Game_Screen#update: Bilder und Effekte ticken in der Engine
+    # (Game.update); der Haken bleibt für Scripts erhalten.
+    def update; end
+
+    # A2: Ansicht der Bildnummern. `[]` liefert immer ein Objekt (auch für
+    # leere Nummern, wie XP), `each`/`size` nur die gezeigten Bilder.
+    class PictureView
+      include Enumerable
+
+      def [](nummer)
+        GamePicture.new(nummer.to_i)
+      end
+
+      def each(&block)
+        return enum_for(:each) unless block
+
+        nummern.each { |n| block.call(GamePicture.new(n)) }
+        self
+      end
+
+      def size = nummern.size
+      alias length size
+
+      def empty? = nummern.empty?
+
+      def to_a = nummern.map { |n| GamePicture.new(n) }
+
+      private
+
+      def nummern
+        return [] unless defined?(Pictures) && Pictures.respond_to?(:alle)
+
+        Pictures.alle.keys.sort
+      end
     end
 
     def weather(type = 'kein', power = 1.0)
@@ -820,6 +1002,160 @@ module RGSS
     data_index[sammlung.to_sym]&.[](schluessel.to_s)
   end
 
+  # ------------------------------------------------------- Game_Picture (A2)
+  # XP Game_Picture (006) als dünne Hülle über dem Bild-Backend. Alle Leser
+  # fragen den echten Stand, alle Schreiber wirken sofort - ein Script, das
+  # $game_screen.pictures[1].move(...) aufruft, bewegt damit das Bild.
+  class GamePicture
+    attr_reader :number
+
+    def initialize(number)
+      @number = number.to_i
+    end
+
+    def stand
+      defined?(Pictures) && Pictures.respond_to?(:get) ? Pictures.get(@number) : nil
+    end
+    private :stand
+
+    def name
+      s = stand
+      s ? File.basename(s[:datei].to_s, '.*') : ''
+    end
+
+    def origin = stand ? stand[:origin] : 0
+    def x = stand ? stand[:x].to_f : 0.0
+    def y = stand ? stand[:y].to_f : 0.0
+    def zoom_x = stand ? stand[:zoom_x].to_f : 100.0
+    def zoom_y = stand ? stand[:zoom_y].to_f : 100.0
+    def opacity = stand ? stand[:opacity].to_i : 255
+    def blend_type = stand ? stand[:blend].to_i : 0
+    def angle = stand ? stand[:angle].to_f : 0.0
+
+    # XP liefert ein Tone-Objekt (red/green/blue/gray), das Backend einen
+    # Hash - hier wird der Hash in ein Tone gekleidet, wenn es die Klasse gibt.
+    def tone
+      werte = stand ? stand[:tone] : { r: 0, g: 0, b: 0, gray: 0 }
+      return werte unless defined?(Tone)
+
+      Tone.new(werte[:r], werte[:g], werte[:b], werte[:gray])
+    end
+
+    # XP show(number ist schon gesetzt, name, origin, x, y, zoom_x, zoom_y,
+    #          opacity, blend_type)
+    def show(name, origin = 0, x = 0, y = 0, zoom_x = 100, zoom_y = 100,
+             opacity = 255, blend_type = 0)
+      return false unless defined?(Pictures)
+
+      Pictures.show(@number, name.to_s, x: x, y: y, zoom_x: zoom_x, zoom_y: zoom_y,
+                    opacity: opacity, blend: blend_type, origin: origin)
+    end
+
+    # XP move(duration, origin, x, y, zoom_x, zoom_y, opacity, blend_type) -
+    # duration in FRAMES (das Backend rechnet selbst in Sekunden um).
+    def move(duration = 0, origin = 0, x = 0, y = 0, zoom_x = 100, zoom_y = 100,
+             opacity = 255, blend_type = 0)
+      return false unless defined?(Pictures)
+
+      Pictures.move(@number, x: x, y: y, zoom_x: zoom_x, zoom_y: zoom_y,
+                    opacity: opacity, blend: blend_type, origin: origin,
+                    frames: duration.to_i)
+    end
+
+    # XP rotate(speed): Grad pro Frame.
+    def rotate(speed)
+      return false unless defined?(Pictures)
+
+      Pictures.rotate(@number, speed: speed)
+    end
+
+    # XP start_tone_change(tone, duration) - Tone-Objekt oder Hash.
+    def start_tone_change(tone, duration = 0)
+      return false unless defined?(Pictures)
+
+      werte = if tone.respond_to?(:red)
+                { r: tone.red, g: tone.green, b: tone.blue, gray: tone.gray }
+              elsif tone.is_a?(Hash)
+                { r: tone[:r] || tone['r'], g: tone[:g] || tone['g'],
+                  b: tone[:b] || tone['b'], gray: tone[:gray] || tone['gray'] }
+              else
+                r, g, b, gray = Array(tone)
+                { r: r, g: g, b: b, gray: gray }
+              end
+      Pictures.tint(@number, tone: werte.transform_values { |v| v.to_i },
+                    frames: duration.to_i)
+    end
+
+    def erase
+      return false unless defined?(Pictures)
+
+      Pictures.erase(@number)
+    end
+
+    # XP Game_Picture#update treibt Drehung/Übergang; das macht Pictures.update.
+    def update; end
+  end
+
+  # ------------------------------------------------ $game_troop / $game_battle
+  # A2: Kampf-Skripte erwarten diese Globalen. Rune3D führt den Kampf in
+  # Battle (eine Quelle für Zustände, Runden und Ergebnis) - die Wrapper
+  # lesen live daraus, statt einen zweiten Zustand zu halten.
+  class GameTroop
+    def enemies = kampf? ? Battle.enemies : []
+    def members = enemies
+    def size = enemies.size
+    def empty? = enemies.empty?
+    def exist? = enemies.any? { |e| !e.dead? }
+    def dead? = enemies.all?(&:dead?)
+
+    def [](index) = enemies[index.to_i]
+
+    def each(&block) = enemies.each(&block)
+
+    # XP: Truppen-ID der laufenden Begegnung (1-basiert in XP, hier die
+    # Rune3D-ID aus database.json).
+    def troop_id
+      defined?($game_temp) && $game_temp ? $game_temp.battle_troop_id : 0
+    end
+
+    def turn_count = kampf? ? Battle.turn.to_i : 0
+
+    private
+
+    def kampf?
+      defined?(Battle) && Battle.respond_to?(:active?) && Battle.active?
+    end
+  end
+
+  class GameBattle
+    def in_battle? = kampf?
+    alias in_battle in_battle?
+
+    def turn_count = kampf? ? Battle.turn.to_i : 0
+    def actors = kampf? ? Battle.actors : []
+    def enemies = kampf? ? Battle.enemies : []
+    def phase = kampf? ? Battle.phase : nil
+    def result = kampf? ? Battle.result : nil
+    def can_escape? = !kampf? || Battle.can_escape
+    def can_lose? = kampf? && Battle.can_lose
+    def log = kampf? ? Battle.log : []
+
+    # XP $game_battle.forcing_battler / abort: die Flags liegen in $game_temp.
+    def forcing_battler
+      defined?($game_temp) && $game_temp ? $game_temp.forcing_battler : nil
+    end
+
+    def abort!
+      Battle.abort! if kampf?
+    end
+
+    private
+
+    def kampf?
+      defined?(Battle) && Battle.respond_to?(:active?) && Battle.active?
+    end
+  end
+
   # A8/B-1: Umkehrung von data_id - der Rune3D-String-ID eines 1-basierten
   # XP-Index. Die XP-Defaultscripts rufen gain_item(1, 3) mit Integer-Index;
   # das Backend (Party) kennt String-IDs ('heiltrank'). Diese Brücke übersetzt.
@@ -856,6 +1192,10 @@ module RGSS
       $game_map    = GameMap.new
       $game_screen = GameScreen.new
     end
+    # A2: Kampf-Globalen gibt es in beiden Fällen - sie lesen live aus Battle
+    # und überschreiben nichts, was die XP-Scripts selbst tragen würden.
+    $game_troop  = GameTroop.new unless defined?($game_troop) && $game_troop
+    $game_battle = GameBattle.new unless defined?($game_battle) && $game_battle
     Rune::Log.info("RGSS-Schicht bereit (#{VERSION})")
   end
 
@@ -888,6 +1228,33 @@ module Graphics
     # Etappe 39: XP-Szenen rufen Graphics.update in ihrer Schleife. Im
     # Main-Fiber ist das der Frame-Yield; im Root-Fiber passiert nichts.
     Scripts.yield_frame if defined?(Scripts) && Scripts.respond_to?(:yield_frame)
+  end
+
+  # A4: Auflösung der Zeichenfläche. XP hat feste 640x480; Rune3D zeichnet
+  # RGSS-Grafik in echte Fensterpixel (siehe graphics.rb/Plane), darum ist
+  # das Fenster die Wahrheit - ohne Fenster (kopflose Tests) gilt der
+  # XP-Vertrag 640x480. Skripte, die Fenster zentrieren, treffen damit beide
+  # Fälle (bewusste Abweichung, A10).
+  RGSS_BREITE = 640
+  RGSS_HOEHE  = 480
+
+  def self.width
+    defined?(Rune::Window) && Rune::Window.respond_to?(:width) ? Rune::Window.width.to_i : RGSS_BREITE
+  end
+
+  def self.height
+    defined?(Rune::Window) && Rune::Window.respond_to?(:height) ? Rune::Window.height.to_i : RGSS_HOEHE
+  end
+
+  # A4: Graphics.play_movie gibt es in Rune3D nicht - es gibt keinen
+  # Video-Decoder im Backend. Statt eines stillen No-Ops wird der Aufruf
+  # gemeldet (Log + Issue-Backlog, sichtbar in F10) und false zurückgegeben.
+  def self.play_movie(filename)
+    Rune::Log.warn("Graphics.play_movie('#{filename}'): kein Video-Backend (Rune3D)")
+    if defined?(Issues) && Issues.respond_to?(:report)
+      Issues.report('Graphics', "play_movie('#{filename}') ohne Video-Backend")
+    end
+    false
   end
 
   # Helligkeit 0..255 (RGSS). 255 = Bild sichtbar, 0 = schwarz.
@@ -980,7 +1347,29 @@ module Input
     F5 => %i[f5], F6 => %i[f6], F7 => %i[f7], F8 => %i[f8], F9 => %i[f9],
   }.freeze
 
-  def self.update; end   # Engine-Polling; hier nichts zu tun
+  # A4: RGSS-Tastenmodell. Die Engine pollt die Tasten selbst; `update`
+  # hält zusätzlich fest, WIE LANGE eine Taste schon liegt - nur damit
+  # repeat? wie in XP nach einer Pause im festen Takt weiterfeuert.
+  # Ohne update-Aufruf bleibt repeat? == trigger? (alter Vertrag).
+  REPEAT_START = 20      # Frames bis zum ersten Wiederholen (~0,5 s bei 40)
+  REPEAT_TAKT  = 6       # Frames zwischen den Wiederholungen (~0,15 s)
+  @gehalten = {}
+
+  def self.update
+    TASTEN.each_key do |button|
+      if press?(button)
+        @gehalten[button] = (@gehalten[button] || 0) + 1
+      else
+        @gehalten.delete(button)
+      end
+    end
+    nil
+  end
+
+  # Nur für Tests/Neustart: den Wiederhol-Zähler leeren.
+  def self.repeat_reset
+    @gehalten = {}
+  end
 
   # Ein Frame gedrückt? (Symbol-Argumente gehen direkt, z.B. :e)
   def self.trigger?(button)
@@ -992,9 +1381,17 @@ module Input
     tasten(button).any? { |k| Rune::Input.down?(k) }
   end
 
-  # Auto-Repeat gibt es in der Engine nicht - wie trigger? (dokumentiert).
+  # A4: Auto-Repeat wie XP - frisch gedrückt sofort, dann nach REPEAT_START
+  # Frames im REPEAT_TAKT. Gezählt wird nur, wenn ein Script Input.update
+  # ruft (die XP-Szenen tun das); ohne Zähler bleibt es bei trigger?.
   def self.repeat?(button)
-    trigger?(button)
+    return true if trigger?(button)
+    return false unless press?(button)
+
+    seit = @gehalten[button]
+    return false if seit.nil? || seit < REPEAT_START
+
+    ((seit - REPEAT_START) % REPEAT_TAKT).zero?
   end
 
   # Richtung als RGSS-Zahl: 2=unten, 4=links, 6=rechts, 8=oben, 0=keine.
@@ -1189,6 +1586,43 @@ module Audio
     liste
   end
   private_class_method :merke
+
+  # A4: Abspielposition der Kanäle in SAMPLES (RGSS Audio.bgm_pos). Ohne
+  # Datei-Klang ist das 0 - prozedurale Klänge haben keine Datei-Position.
+  # me_pos/se_pos lesen den zuletzt gestarteten Einmal-Sound des Kanals.
+  def self.bgm_pos
+    kanal_position(@bgm_datei || @bgm)
+  end
+
+  def self.bgs_pos
+    kanal_position(@bgs_datei || @bgs)
+  end
+
+  def self.me_pos
+    eintrag = @me.last
+    eintrag ? kanal_position(eintrag[0]) : 0
+  end
+
+  def self.se_pos
+    eintrag = @se.last
+    eintrag ? kanal_position(eintrag[0]) : 0
+  end
+
+  # A4: Länge des laufenden Musikstücks in Samples (0 = unbekannt). Zusammen
+  # mit bgm_pos ergibt das den Fortschritt, den ein Script anzeigen kann.
+  def self.bgm_laenge
+    return 0 unless defined?(AudioFiles) && AudioFiles.respond_to?(:laenge)
+
+    AudioFiles.laenge(@bgm_datei || @bgm).to_i
+  end
+
+  def self.kanal_position(name)
+    return 0 if name.nil? || name.to_s.empty?
+    return 0 unless defined?(AudioFiles) && AudioFiles.respond_to?(:position)
+
+    AudioFiles.position(name).to_i
+  end
+  private_class_method :kanal_position
 
   def self.basisname(filename)
     File.basename(filename.to_s).sub(/\.[^.]*/, '')

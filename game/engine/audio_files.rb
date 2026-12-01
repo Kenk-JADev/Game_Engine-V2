@@ -165,6 +165,32 @@ module AudioFiles
       true
     end
 
+    # A4 (RGSS Audio.bgm_pos/bgs_pos/se_pos): Abspielposition in Samples.
+    # Ohne Datei/Stimme ist das 0 - ein prozeduraler Klang hat keine Datei-
+    # position, darum fragt die RGSS-Schicht dort nicht nach.
+    def position(name)
+      klang = klangname(name)
+      return 0 if klang.nil?
+      return 0 unless defined?(Rune::Sound) && Rune::Sound.respond_to?(:position)
+
+      Rune::Sound.position(klang).to_i
+    end
+
+    # A4: Länge in Samples (0 = unbekannt). Position/Länge = Fortschritt.
+    def laenge(name)
+      klang = klangname(name)
+      return 0 if klang.nil?
+      return 0 unless defined?(Rune::Sound) && Rune::Sound.respond_to?(:length)
+
+      Rune::Sound.length(klang).to_i
+    end
+
+    # Aufgelöster Klangname eines Aufrufnamens (nil = keine Datei dazu).
+    def klangname(name)
+      pfad = @zuletzt[name.to_s]
+      pfad ? @geladen[pfad] : @geladen[name.to_s]
+    end
+
     def geladen?(name)
       name = name.to_s
       return @geladen.key?(name) if @geladen.key?(name)

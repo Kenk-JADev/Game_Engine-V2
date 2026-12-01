@@ -1175,6 +1175,14 @@ Suite auf einem frischen Checkout und in CI auf Linux. `--strict` macht
 Übersprungene zu Fehlern (Windows-Job), `-v` zeigt Ausgaben auch bei Grün,
 `--only NAME` filtert.
 
+**Ohne Ruby-Installation:** `tools/ruby_wasm.mjs` fährt dieselben Tests unter
+`ruby.wasm` in Node (WASI-Shim im Speicher, Repo-Dateibaum als Preopen-Verzeichnis).
+Aufruf `node tools/ruby_wasm.mjs --all`; die Einrichtung (drei npm-Pakete per
+curl) steht im Kopf der Datei. Gedacht für Umgebungen ohne CRuby - die CI prüft
+weiterhin mit echtem Ruby. Bekannte Grenzen der WASI-Laufzeit: kein `IO.popen`
+(`prepare_material_live_test`), kein `File#flock` (`project_test`), kleinerer
+Stack (`menu`/`runtime_boot`/`xp_scenes`), fehlende Dateirechte (`xp_manifest`).
+
 ### Karten-Validierung in Ruby: MapCheck
 
 Der Editor prüft Karten seit 18h in C++ (`issues_scan_map`). Dieselben Regeln
@@ -2079,6 +2087,12 @@ Audio.bgm_play('Audio/BGM/dorf', 80, 120)          # RGSS-Aufruf, Pitch 120 %
   `$game_system.battle_bgm`; `Battle.musik_ende(sieg:)` spielt bei einem Sieg
   zuerst `battle_end_me` und stellt dann mit `bgm_restore` zurück (Reihenfolge
   wie `Scene_Battle#battle_end`). `abort!` stellt ohne ME zurück.
+- **Abspielposition (A4):** `sound::position_of(name)`/`length_of(name)` liefern
+  Samples (44100 Hz, mono) der ersten Stimme dieses Namens, erreichbar als
+  `Rune::Sound.position(name)` / `Rune::Sound.length(name)` (0 ohne Stimme).
+  `AudioFiles.position`/`laenge` lösen den Aufrufnamen auf den Klangnamen auf;
+  `Audio.bgm_pos`/`bgs_pos`/`se_pos`/`me_pos` und `Audio.bgm_laenge` bilden damit
+  die RGSS-Positions-API ab. Prozedurale Klänge haben keine Dateiposition (0).
 - **Fade über Zeit:** `sound::set_volume(name, vol)`/`volume_of(name)`,
   erreichbar als `Rune::Sound.volume(name, vol = nil)`. `AudioFiles.fade`
   (Sekunden) / `fade_ms` (RGSS-Millisekunden) merken sich Dauer, Rest und
@@ -2202,6 +2216,68 @@ Das Formular zeigt die vier Kanäle als `r,g,b,grau` in einem Feld (je −255..2
 und `frames` getrennt; der Blitz moderiert die Farbe wie `fade`.
 **Tests:** `tools/screen_fx_test.rb` (36 Checks; Ton, Blitz, Wackeln),
 `json_test` prüft Lesen, Null-Kanäle, Grenzen und Fehlerfälle (838 Checks).
+
+### RGSS-Rest-API und Spielobjekte (A2/A4)
+
+Die Lücken aus dem XP-Vergleich, die ein Custom-Script sofort merkt:
+
+- **`Graphics.width`/`height`** liefern die echte Fenstergröße (RGSS-Grafik wird
+  in Fensterpixeln gezeichnet); ohne Fenster gilt der XP-Vertrag 640×480.
+  `Graphics.play_movie` hat kein Video-Backend: es warnt, meldet ins
+  Issue-Backlog (F10) und gibt `false` zurück statt still zu verschwinden.
+- **`Input.update`** zählt neu, wie lange eine Taste liegt; `Input.repeat?`
+  feuert damit wie XP (frisch sofort, nach 20 Frames im 6er-Takt). Ohne
+  `update`-Aufruf bleibt es bei `trigger?` - alte Scripts ändern ihr Verhalten
+  nicht. `Input.dir8` (Diagonalen 1/3/7/9) war schon da.
+- **`Audio.bgm_pos`/`bgs_pos`/`se_pos`/`me_pos`** lesen die Abspielposition in
+  Samples, `Audio.bgm_laenge` die Länge - neue Bindung
+  `Rune::Sound.position`/`length` (siehe Ton aus Dateien). Position/Länge
+  ergibt den Fortschritt, den ein Script anzeigen kann.
+- **`$game_party`**: `weapons`/`armors` (Hash wie XP), `weapon_number`/
+  `armor_number` (optional `include_equipment:`), `gain_weapon`/`lose_weapon`/
+  `gain_armor`/`lose_armor`. `Party.equipment_count` zählt bei Rüstungen beide
+  Plätze (`armor`, `accessory`), nicht nur den ersten.
+- **`$game_player`**: `moving?` ist echt (laufende Route oder Strecke seit dem
+  letzten `update`), `screen_x`/`screen_y` rechnen über `Characters` (Kamera
+  folgt, 32 px/m), `terrain_tag` liefert die Bodenhöhe (3D statt Kachel-ID).
+- **`$game_map`**: `passable?(x, z, d)` prüft Kartengrenze und `Passage`
+  (Blockzonen + Hindernisse) statt Kachel-IDs, `tile_id` ist 0, `terrain_tag`
+  die Bodenhöhe. Die XP-Brücke (`xp_boot.rb`) überschreibt `passable?`, weil
+  das Original jede Figur nach `tile_id` fragt - Rune3D-Figuren haben keine.
+- **`$game_screen`**: `start_flash`/`start_shake` wirken jetzt über `ScreenFx`
+  (dasselbe Backend wie die Befehle `flash`/`shake`); `ScreenFx.flash` nimmt
+  zusätzlich echtes RGB (Integer, Hex-String, `Color`, `[r,g,b]`) statt nur der
+  fünf Namen. `pictures[n]` ist eine Ansicht des Bild-Backends: mit geladenen
+  XP-Scripts ein `::Game_Picture` (Brücke in `xp_boot.rb`), sonst
+  `RGSS::GamePicture` - beide zeigen/bewegen/drehen/tönen/löschen wirklich.
+- **`$game_temp.message_text`** nimmt Script-Text in eine Warteschlange (XP
+  überschreibt ihn); `TempActions.tick` spielt ihn über den Handler `:message`
+  ins Nachrichtenfenster (`Interpreter#say`). Szenenwechsel haben Vorrang.
+- **`$game_troop`/`$game_battle`** lesen den laufenden Kampf live aus `Battle`
+  (Gegner, Runden, Ergebnis, Flucht/Niederlage-Regeln). Ohne Kampf ist die
+  Truppe leer; die XP-eigene Gegnerliste bleibt erhalten, wenn kein
+  Rune3D-Kampf läuft (`setup` baut sie weiter aus `$data_troops`).
+
+**Zwei stille Fallen, die dabei aufgeflogen sind:**
+
+1. `Interpreter#update` führte die 30 Registry-Befehle (Etappe 48) als Kette
+   leerer `when`-Zweige. In Ruby teilt ein leerer Zweig den Rumpf des nächsten
+   **nicht** - 29 Befehle aus Karten-Events wurden verschluckt, nur der letzte
+   lief. Jetzt hat jede Zeile einen eigenen Rumpf (`runtime_befehl`).
+   `tools/sync_test.rb` wacht über leere `when`-Ketten,
+   `tools/event_commands_engine_test.rb` fährt alle 30 Typen durch den
+   Interpreter (nicht nur durch die typisierte Schicht).
+2. `XPCommandBridge.execute` galt als erfolgreich, wenn `XP::Interpreter`
+   wegen eines Szenen-Flags (`gameover`, `menu_calling`, …) sofort abbrach -
+   der Befehl war dann verloren. `xp_blockiert?` gibt in dem Fall `nil`, die
+   Engine führt ihn selbst aus. Operanden-Quellen, die nur die Engine live
+   kennt (`self`/`actor`/`enemy`/`character`/`other`), gehen ebenfalls an
+   `Operands` statt an XP (`engine_operand?`).
+
+**Tests:** `tools/rgss_test.rb` (A2/A4-Blöcke: Auflösung, Repeat-Takt,
+Audio-Positionen, Bestand, Bewegungsstatus, Passage, Blitz/Bilder, Nachrichten-
+Warteschlange, Kampf-Globalen), `tools/event_commands_engine_test.rb`
+(155 Prüfungen), `tools/sync_test.rb`.
 
 ### Namenseingabe (XP 303)
 

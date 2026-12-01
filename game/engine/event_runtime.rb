@@ -36,6 +36,12 @@ module EventRuntime
     nil
   end
 
+  # A2: Klang-Angabe als Hash wie RPG::AudioFile (Lautstärke 0..100, Pitch
+  # 50..150 - XP-Vertrag, die Audio-Schicht klemmt selbst).
+  def ton(name, volume, pitch)
+    { 'name' => name.to_s, 'volume' => (volume || 100).to_i, 'pitch' => (pitch || 100).to_i }
+  end
+
   def compare(a, op, b)
     case op.to_s
     when '==', 'equal' then a == b
@@ -105,12 +111,15 @@ module EventRuntime
       $game_system.windowskin_name = cmd['skin_key'] || cmd['name'] if $game_system
       nil
     end,
+    # A2: XP führt battle_bgm/battle_end_me als RPG::AudioFile (name/volume/
+    # pitch). Ein nackter String würde bgm_play/me_play ins Leere laufen
+    # lassen - darum hier derselbe Aufbau wie in der typisierten Schicht.
     'change_battle_bgm' => lambda do |cmd, _interp|
-      $game_system.battle_bgm = cmd['bgm_key'] || cmd['name'] if $game_system
+      $game_system.battle_bgm = ton(cmd['bgm_key'] || cmd['name'], cmd['volume'], cmd['pitch']) if $game_system
       nil
     end,
     'change_battle_end_me' => lambda do |cmd, _interp|
-      $game_system.battle_end_me = cmd['me_key'] || cmd['name'] if $game_system
+      $game_system.battle_end_me = ton(cmd['me_key'] || cmd['name'], cmd['volume'], cmd['pitch']) if $game_system
       nil
     end,
     'scroll_map' => lambda do |cmd, _interp|

@@ -128,6 +128,122 @@ module XPBoot
     player_bridge!
     map_bridge!
     screen_bridge!
+    picture_bridge!
+    troop_bridge!
+  end
+
+  # A2: $game_troop liest den laufenden Kampf aus Battle (eine Quelle für
+  # Gegner, Runden und Ergebnis). XP würde seine eigenen Game_Enemy-Objekte
+  # bauen - die kennt das Rune3D-Kampfsystem nicht. Die Leser bleiben XP-
+  # Namen, dazu kommen die Rune3D-Bequemen (size/exist?/dead?/turn_count).
+  def troop_bridge!
+    return unless defined?(Game_Troop)
+
+    Game_Troop.class_eval do
+      # Läuft ein Rune3D-Kampf, sind dessen Gegner die Wahrheit. Sonst
+      # bleibt XP's eigene Liste (setup baut sie aus $data_troops, B-1).
+      alias_method :xp_enemies, :enemies
+      def enemies
+        XPBoot.kampf_laeuft? ? Battle.enemies : xp_enemies
+      end
+
+      def members = enemies
+      def size = enemies.size
+      def empty? = enemies.empty?
+      def exist? = enemies.any? { |e| !e.dead? }
+      def dead? = enemies.all?(&:dead?)
+      def [](index) = enemies[index.to_i]
+      def turn_count = XPBoot.kampf_laeuft? ? Battle.turn.to_i : 0
+
+      def troop_id
+        defined?($game_temp) && $game_temp ? $game_temp.battle_troop_id : 0
+      end
+    end
+  end
+
+  # Läuft der Rune3D-Kampf? (Guard für kopflose Tests ohne Battle.)
+  def kampf_laeuft?
+    defined?(Battle) && Battle.respond_to?(:active?) && Battle.active?
+  end
+
+  # A2: XP Game_Picture hält seinen Zustand selbst und braucht Sprite_Picture
+  # zum Zeichnen - das gibt es in Rune3D nicht. Die Schreiber gehen darum an
+  # das Bild-Backend (Pictures), die Leser lesen den echten Stand zurück.
+  def picture_bridge!
+    return unless defined?(Game_Picture)
+
+    Game_Picture.class_eval do
+      def a2_stand
+        defined?(Pictures) && Pictures.respond_to?(:get) ? Pictures.get(@number.to_i) : nil
+      end
+
+      def name
+        s = a2_stand
+        s ? File.basename(s[:datei].to_s, '.*') : @name.to_s
+      end
+
+      def x = a2_stand ? a2_stand[:x].to_f : @x.to_f
+      def y = a2_stand ? a2_stand[:y].to_f : @y.to_f
+      def zoom_x = a2_stand ? a2_stand[:zoom_x].to_f : @zoom_x.to_f
+      def zoom_y = a2_stand ? a2_stand[:zoom_y].to_f : @zoom_y.to_f
+      def opacity = a2_stand ? a2_stand[:opacity].to_i : @opacity.to_i
+      def blend_type = a2_stand ? a2_stand[:blend].to_i : @blend_type.to_i
+      def angle = a2_stand ? a2_stand[:angle].to_f : @angle.to_f
+      def origin = a2_stand ? a2_stand[:origin].to_i : @origin.to_i
+
+      # XP-Tone-Objekt aus dem Backend-Hash (Pictures führt r/g/b/gray).
+      def tone
+        s = a2_stand
+        return @tone unless s && defined?(Tone)
+
+        w = s[:tone]
+        Tone.new(w[:r], w[:g], w[:b], w[:gray])
+      end
+
+      def show(name, origin, x, y, zoom_x, zoom_y, opacity, blend_type)
+        @number = @number.to_i
+        return false unless defined?(Pictures)
+
+        Pictures.show(@number, name.to_s, x: x, y: y, zoom_x: zoom_x, zoom_y: zoom_y,
+                      opacity: opacity, blend: blend_type, origin: origin)
+      end
+
+      def move(duration, origin, x, y, zoom_x, zoom_y, opacity, blend_type)
+        return false unless defined?(Pictures)
+
+        Pictures.move(@number.to_i, x: x, y: y, zoom_x: zoom_x, zoom_y: zoom_y,
+                      opacity: opacity, blend: blend_type, origin: origin,
+                      frames: duration.to_i)
+      end
+
+      def rotate(speed)
+        return false unless defined?(Pictures)
+
+        Pictures.rotate(@number.to_i, speed: speed)
+      end
+
+      def start_tone_change(tone, duration)
+        return false unless defined?(Pictures)
+
+        werte = if tone.respond_to?(:red)
+                  { r: tone.red, g: tone.green, b: tone.blue, gray: tone.gray }
+                else
+                  r, g, b, gray = Array(tone)
+                  { r: r, g: g, b: b, gray: gray }
+                end
+        Pictures.tint(@number.to_i, tone: werte.transform_values { |v| v.to_i },
+                      frames: duration.to_i)
+      end
+
+      def erase
+        return false unless defined?(Pictures)
+
+        Pictures.erase(@number.to_i)
+      end
+
+      # Der Übergang läuft in Pictures.update (Game.update treibt es).
+      def update; end
+    end
   end
 
   # $game_party: Gold/Items/Helden/Schritte liegen im Backend (Party, an
@@ -157,6 +273,38 @@ module XPBoot
       def learn_skill(actor, skill_id) = Party.learn_skill(actor, skill_id.to_s)
       def forget_skill(actor, skill_id) = Party.forget_skill(actor, skill_id.to_s)
 
+      # A2: Ausrüstungsbestand wie XP (Hash {id => Anzahl}, gain/lose).
+      def weapons = Party.equipment_stock('weapons')
+      def armors = Party.equipment_stock('armors')
+
+      def weapon_number(id, include_equipment: false)
+        Party.equipment_count('weapons', equipment_key(:weapons, id),
+                              include_equipment: include_equipment)
+      end
+
+      def armor_number(id, include_equipment: false)
+        Party.equipment_count('armors', equipment_key(:armors, id),
+                              include_equipment: include_equipment)
+      end
+
+      def gain_weapon(id, count = 1)
+        Party.change_equipment_stock('weapons', equipment_key(:weapons, id), count.to_i)
+      end
+
+      def lose_weapon(id, count = 1)
+        Party.change_equipment_stock('weapons', equipment_key(:weapons, id), count.to_i,
+                                     operation: 'subtract')
+      end
+
+      def gain_armor(id, count = 1)
+        Party.change_equipment_stock('armors', equipment_key(:armors, id), count.to_i)
+      end
+
+      def lose_armor(id, count = 1)
+        Party.change_equipment_stock('armors', equipment_key(:armors, id), count.to_i,
+                                     operation: 'subtract')
+      end
+
       # Rune3D-Zusatz (kein RGSS): ganze Party heilen, wie der heal-Befehl.
       def heal_all(amount = 0) = Party.heal_all(amount.to_i)
 
@@ -172,8 +320,20 @@ module XPBoot
 
         RGSS.data_key(:items, name) || name.to_s
       end
+
+      # A2: dasselbe für Waffen/Rüstungen (XP 127/128 nutzen Indizes).
+      def equipment_key(sammlung, id)
+        return id.to_s unless id.is_a?(Integer)
+
+        RGSS.data_key(sammlung, id) || id.to_s
+      end
     end
   end
+
+  # A2: Unter dieser Strecke (Meter) gilt der Spieler als stehend.
+  A2_BEWEGUNG_MIN = 0.0001
+  # A2: XP-Richtung -> Schritt in der Kartenebene (x/z), eine Kachel = 1 m.
+  RICHTUNG_SCHRITT = { 2 => [0, 1], 4 => [-1, 0], 6 => [1, 0], 8 => [0, -1] }.freeze
 
   # $game_player: Position/Bewegung in 3D über Rune::Player; Schritt-/
   # Encounter-Zähler sind reine XP-Logik. XP-y ist die Kartenebene (= Welt-z),
@@ -252,9 +412,42 @@ module XPBoot
         Mover.routes.any?(&:spieler)
       end
 
-      def moving? = false
+      # A2: Bewegungsstatus echt (Route läuft immer, sonst zählt die
+      # Strecke zwischen zwei update-Aufrufen - die Engine treibt die Physik).
+      def moving?
+        return true if move_route_forcing
+
+        @a2_moving == true
+      end
+
+      # A2: Bildschirmkoordinaten wie XP; die Kamera folgt dem Spieler,
+      # Characters rechnet dieselbe Projektion für alle Figuren.
+      def screen_x
+        defined?(Characters) ? Characters.wert(:spieler, 'screen_x').to_i : Graphics.width / 2
+      end
+
+      def screen_y
+        defined?(Characters) ? Characters.wert(:spieler, 'screen_y').to_i : Graphics.height / 2
+      end
+
+      # A2: Geländewert = Bodenhöhe (Rune3D hat keine Kachelnummern, A10).
+      def terrain_tag
+        defined?(Characters) ? Characters.wert(:spieler, 'terrain_id').to_i : 0
+      end
+
       def center(_x = nil, _y = nil); end
-      def update; end
+
+      def update
+        pos = Rune::Player.position
+        if @a2_letzte_position
+          dx = pos[0].to_f - @a2_letzte_position[0]
+          dz = pos[2].to_f - @a2_letzte_position[2]
+          @a2_moving = Math.sqrt((dx * dx) + (dz * dz)) > XPBoot::A2_BEWEGUNG_MIN
+        end
+        @a2_letzte_position = [pos[0].to_f, pos[1].to_f, pos[2].to_f]
+        nil
+      end
+
       def refresh; end
 
       def make_encounter_count
@@ -345,6 +538,28 @@ module XPBoot
       def blocked?(x, z) = Passage.zone?(x, z)
       def hindernis?(x, z) = Passage.hindernis?(x, z)
 
+      # A2: XP Game_Map#passable? liest Kachel-IDs und fragt jedes Event nach
+      # tile_id - Rune3D-Figuren haben keine Kacheln (NoMethodError). Die
+      # 3D-Passage entscheidet: Kartengrenze, Blockzonen/Hindernisse.
+      # d = 2/4/6/8 (unten/links/rechts/oben), 0 = nur das Feld selbst.
+      def passable?(x, z, d = 0)
+        dx, dz = XPBoot::RICHTUNG_SCHRITT[d.to_i] || [0, 0]
+        nx = x.to_f + dx
+        nz = z.to_f + dz
+        return false unless valid?(nx, nz)
+        return true unless defined?(Passage)
+
+        !Passage.blockiert?(nx, nz)
+      end
+
+      # A2: keine Kachelnummern in 3D - der Geländewert ist die Bodenhöhe.
+      def tile_id(_x, _z, _layer = 0) = 0
+
+      def terrain_tag(x, z)
+        defined?(Game) && Game.respond_to?(:gy) ? Game.gy(x.to_f, z.to_f).to_f.round : 0
+      end
+
+
       def encounter_list
         enc = (Game.map || {})['encounters']
         return [] unless enc.is_a?(Hash)
@@ -394,6 +609,27 @@ module XPBoot
       end
 
       def weather_intensity = Weather.intensity
+
+      # A2: Blitz und Wackeln wirken über ScreenFx (dasselbe Backend wie die
+      # Befehle flash/shake). Die XP-Zustände bleiben zusätzlich erhalten,
+      # damit Scripts sie lesen können.
+      alias_method :xp_start_flash, :start_flash
+      def start_flash(color, duration)
+        xp_start_flash(color, duration)
+        return unless defined?(ScreenFx)
+
+        werte = color.respond_to?(:red) ? [color.red, color.green, color.blue] : Array(color)
+        staerke = color.respond_to?(:alpha) ? color.alpha.to_i : ScreenFx::MAX_STAERKE
+        ScreenFx.flash(werte, strength: staerke, frames: duration.to_i)
+      end
+
+      alias_method :xp_start_shake, :start_shake
+      def start_shake(power, speed, duration)
+        xp_start_shake(power, speed, duration)
+        return unless defined?(ScreenFx)
+
+        ScreenFx.shake(power: power.to_i, speed: speed.to_i, frames: duration.to_i)
+      end
 
       alias_method :xp_start_tone_change, :start_tone_change
       def start_tone_change(tone, duration = 0)

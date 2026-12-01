@@ -117,19 +117,26 @@ die Szenen (A3/A8).
 (`load_data_globals`), `game/engine/boot.rb`, `game/data/database.json`
 (+ `system`/`animations`/`tilesets`, synchron in `projekte/dorf`).
 
-## A2. Spielobjekte `$game_*` — Priorität: Mittel
+## A2. Spielobjekte `$game_*` — Priorität: Mittel — ✅ umgesetzt
 
-| Bereich | Stand heute | Lücke | Ausbau |
-|---|---|---|---|
-| `$game_system/switches/variables/self_switches` | ✅ live gekoppelt | — | — |
-| `$game_party` | ✅ Gold/Items/Skills/Steps | `actors`-Array-Verhalten, `item_number`-Aliases | XP-Methodennamen vervollständigen (`gain_item`/`lose_item` sind da; `armor_number`/`weapon_number` ergänzen) |
-| `$game_player` | ✅ Position/Richtung/transparent/through | `moving?` immer false, `center` No-Op, `screen_x/y` fehlt | Bewegungsstatus echt, Bildschirmkoordinaten für Skripte |
-| `$game_map` | ✅ events/encounter_step/width/height | `tile_id`/`passable?` pro Kachel, `events`-Iteration wie XP | 3D-Passage auf XP-`passable?(x,y,d)` abbilden; `map_id`/`setup`-Verhalten |
-| `$game_screen` | ⚠️ Wetter/Tone | Flash/Shake/Pictures ohne RGSS-Wirkung | `start_flash`/`start_shake`/`pictures` an `ScreenFx`/`Pictures` koppeln |
-| `$game_temp` | ✅ Calling-Flags wirksam | `message_text`-Warteschlange wie XP | Nachrichten-Queue für Skripte, die Text direkt setzen |
-| `$game_troop`/`$game_battle` | ❌ | Kampf-Skripte erwarten diese Globalen | Kampfzustand als RGSS-Objekte exposing (Gegner, Runden, Ergebnis) |
+| Bereich | Stand |
+|---|---|
+| `$game_system/switches/variables/self_switches` | ✅ live gekoppelt |
+| `$game_party` | ✅ `actors`/`steps`/`item_number`, dazu `weapons`/`armors` (Hash), `weapon_number`/`armor_number` mit `include_equipment:`, `gain_weapon`/`lose_weapon`/`gain_armor`/`lose_armor`; `Party.equipment_count` zählt beide Rüstungsplätze |
+| `$game_player` | ✅ `moving?` echt (Route oder Strecke seit `update`), `screen_x`/`screen_y` über `Characters`, `terrain_tag` = Bodenhöhe; `center` bleibt No-Op (Kamera folgt in 3D automatisch) |
+| `$game_map` | ✅ `passable?(x,z,d)` über Kartengrenze + `Passage`, `tile_id` = 0 und `terrain_tag` = Bodenhöhe (3D statt Kacheln), `events` als ID-Hash; `setup` bleibt der XP-Adapter (`RPG.map_from_json`) |
+| `$game_screen` | ✅ `start_flash`/`start_shake` wirken über `ScreenFx` (echtes RGB), `pictures[n]` über das Bild-Backend (`RGSS::GamePicture` bzw. gebrücktes `::Game_Picture`) |
+| `$game_temp` | ✅ `message_text` als Warteschlange, `TempActions.tick` spielt sie über `:message` ins Nachrichtenfenster |
+| `$game_troop`/`$game_battle` | ✅ lesen den laufenden Kampf live aus `Battle` (Gegner, Runden, Ergebnis, `can_escape?`/`can_lose?`); ohne Rune3D-Kampf bleibt die XP-eigene Truppenliste |
 
-**Dateien:** `game/engine/rgss.rb`, `game/engine/battle.rb`, `game/main.rb`.
+**Bewusst offen:** `Graphics.play_movie` braucht einen Video-Decoder (A4),
+ein echtes Ton-Mapping für `screen_tone` einen Shader (B-Stufen).
+
+**Dateien:** `game/engine/rgss.rb`, `game/engine/xp_boot.rb` (Brücken für
+`passable?`/Bilder/Truppe), `game/engine/party.rb`, `game/engine/screen_fx.rb`,
+`game/engine/temp_actions.rb`, `game/engine/event_runtime.rb`
+(`battle_bgm`/`battle_end_me` als `RPG::AudioFile`-Hash), `game/main.rb`,
+`tools/rgss_test.rb`.
 
 ## A3. RGSS-Grafik: Bitmap/Sprite/Window/Viewport & Hilfsklassen — Priorität: Hoch — ✅ umgesetzt
 
@@ -171,15 +178,21 @@ Tilemap→3D-Terrain (A10).
 `tools/rgss_graphics_test.rb` (neu), `tools/graphics_test.rb`.
 **Meilenstein S4/S7** aus dem Stufenplan.
 
-## A4. `Graphics` / `Input` / `Audio` — Priorität: Mittel
+## A4. `Graphics` / `Input` / `Audio` — Priorität: Mittel — ✅ umgesetzt
 
-| Modul | Stand heute | Lücke | Ausbau |
-|---|---|---|---|
-| `Graphics` | ✅ frame_rate/count, fadeout/fadein, brightness, freeze/transition (S5) | `Graphics.width/height`, `play_movie` | freeze = Frame-Snapshot, transition = Überblendung (S5 ✅); Auflösung als 640×480-Vertrag |
-| `Input` | ✅ Konstanten, trigger?/press?/repeat?/dir4 | `dir8`, `Input.update`-Vertrag, Tasten-Mapping | dir8 + vollständiges RGSS-Tastenmodell |
-| `Audio` | ✅ Datei (WAV/OGG/MP3), Pitch, fade, memorize/restore | `Audio.bgm_pos`/`se_pos` selten gebraucht | Rest-API nachziehen, wo Skripte sie erwarten |
+| Modul | Stand |
+|---|---|
+| `Graphics` | ✅ frame_rate/count, fadeout/fadein, brightness, freeze/transition (S5); `width`/`height` = echte Fenstergröße (ohne Fenster 640×480); `play_movie` warnt + meldet ins Backlog und gibt `false` (kein Video-Backend) |
+| `Input` | ✅ Konstanten, trigger?/press?/dir4/dir8; `update` zählt die Haltedauer, `repeat?` feuert nach 20 Frames im 6er-Takt (ohne `update` weiter wie `trigger?`) |
+| `Audio` | ✅ Datei (WAV/OGG/MP3), Pitch, fade, memorize/restore; `bgm_pos`/`bgs_pos`/`se_pos`/`me_pos` + `bgm_laenge` über die neue Bindung `Rune::Sound.position`/`length` |
 
-**Dateien:** `game/engine/rgss.rb` (Graphics/Input/Audio), `game/engine/audio_files.rb`.
+**Bewusst offen:** Video-Wiedergabe (`play_movie`) und MIDI-Positionen - der
+Mixer spielt PCM, ein Decoder fehlt (Backlog).
+
+**Dateien:** `game/engine/rgss.rb` (Graphics/Input/Audio),
+`game/engine/audio_files.rb` (`position`/`laenge`/`klangname`),
+`src/core/sound.{h,cpp}` (`position_of`/`length_of`), `src/ruby/vm.cpp`
+(`Rune::Sound.position`/`length`), `tools/rgss_test.rb`.
 
 ## A5. Szenen & Menü — Priorität: Hoch
 
@@ -935,10 +948,10 @@ saturation: 1.2, ... }`, `nil` schaltet ab, `Rune::Gfx.post` liest.
 5. B1/B2/B9 Editor-Layout, Werkzeuge, DPI/Undo/Einstellungen — tägliche DX;
    B4/B5 grafische Befehls-/Datenbank-Bedienung.
 
-**Danach (Mittel):** A2 `$game_*`-Feinheiten, A4 Input.dir8,
-A7 Befehls-Restlücken, restliche XP-Stufen (S8), B3 Kartenbaum, B6
-Syntaxfarben, B7 Tileset/Asset-Browser, B8 Playtest-/Diagnose-Ausbau, A9
-Dateischutz.
+**Danach (Mittel):** restliche XP-Stufen (S8), B3 Kartenbaum, B7
+Tileset/Asset-Browser, B8 Playtest-/Diagnose-Ausbau, A9 Dateischutz.
+(A2 `$game_*`, A4 Graphics/Input/Audio, A7 Befehls-Restlücken und B6
+Syntaxfarben sind umgesetzt.)
 
 **Bewusst zurückgestellt:** echte 2D-Tilemap/Plane (A10 — 3D-Adapter genügt),
 Marshal-Savegames (JSON bleibt), Hardware-GPU-/DPI-Live-Tests (bleiben manuell).

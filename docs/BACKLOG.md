@@ -338,12 +338,28 @@ Bereiche: `Engine`, `Editor`, `Ruby`, `Tests`, `Werkzeuge`, `Doku`.
   seit 19l erledigt (siehe Erledigt-Eintrag 19l).
 - Betroffene Stellen: `game/engine/battle.rb`, `docs/architecture.md` (19i).
 - Gefunden in: Etappe 19i (Roadmap aus 19e, XP-Defaultscript als Referenz).
+### [Engine] `Graphics.play_movie` ohne Video-Backend — offen (bewusste Grenze, A4)
+- Symptom: `Graphics.play_movie("intro.avi")` gibt `false` zurück, warnt im Log
+  und meldet ins Issue-Backlog (F10). Es wird nichts abgespielt.
+- Vermutung/Analyse: Der Mixer (`src/core/sound.cpp`) spielt nur PCM, das
+  Grafik-Backend kann Einzelbilder. Ein Video-Pfad braucht Demux + Decoder
+  (z. B. Theora/WebM) und einen Frame-Upload pro Bild - eigenes Vorhaben.
+  Bis dahin ist die Meldung ehrlicher als ein stilles No-Op.
+- Betroffene Stellen: `game/engine/rgss.rb` (`Graphics.play_movie`),
+  `src/core/sound.cpp`, `src/gfx/`.
+- Gefunden in: A4 (RGSS-Rest-API).
+
 ### [Engine] RGSS-Schicht deckt noch nicht alles ab — offen (Feature-Fehlend)
 - Stand 20a: `$data_skills`/`$data_states` ergänzt; `$game_*` komplett inkl.
   `$game_temp`, `$data_actors/items/skills/states/system`
   (Hashes mit String-IDs), `Sprite/Window/Viewport/Bitmap` (über die UI-
   Primitive), `$scene` mit `Graphics.scene_update`, `$game_player.passable?`
   echt (Kartengrenzen + Geländestufe) - siehe Erledigt-Eintrag 19h.
+- A2/A4 erledigt: `Graphics.width/height`, `Input.update`/`repeat?`,
+  `Audio.*_pos`, `$game_party`-Bestandsnamen, `$game_player.moving?`/
+  `screen_x/y`, `$game_map.passable?`/`tile_id`/`terrain_tag`,
+  `$game_screen.start_flash`/`start_shake`/`pictures`,
+  `$game_temp.message_text`-Warteschlange, `$game_troop`/`$game_battle`.
 - Es fehlen weiterhin: `Tilemap`/`Plane` (3D-Terrain ersetzt Kachel-Ebenen),
   Bitmap aus Dateien laden (nur Farbe/Text-Merker), Viewport-Clipping,
   Sprite-Tonwerte (tone), Marshal-Format (bleibt JSON), Audio-Pitch,
@@ -528,6 +544,35 @@ Bereiche: `Engine`, `Editor`, `Ruby`, `Tests`, `Werkzeuge`, `Doku`.
 - Gefunden in: Runde 12 (Y4-Nachgang).
 
 ## Erledigt
+### [Engine] Interpreter verschluckte 29 der 30 Registry-Befehle — erledigt (A2/A4)
+- Symptom: Karten-Events mit `conditional_branch`, `change_weapons`,
+  `scroll_map`, `show_animation`, `game_over` … taten nichts; nur
+  `return_to_title_screen` (der letzte Typ der Kette) wirkte.
+- Ursache: In Ruby hat jeder `when`-Zweig einen eigenen Rumpf. Die Kette
+  `when 'a'` / `when 'b'` / … / `when 'z' then code` führt `code` NUR für `z`
+  aus - kein Fall-Through wie in C. Die Tests der Etappe 48 liefen über den
+  typisierten `Rpg`-Interpreter und sahen den JSON-Weg nie.
+- Fix: jede `when`-Zeile bekommt `then return if runtime_befehl(cmd)`;
+  `tools/sync_test.rb` findet leere `when`-Ketten,
+  `tools/event_commands_engine_test.rb` fährt alle 30 Typen durch
+  `Interpreter#update` und prüft Stichproben mit echter Wirkung.
+- Betroffene Stellen: `game/engine/interpreter.rb`, `tools/sync_test.rb`,
+  `tools/event_commands_engine_test.rb`.
+- Gefunden in: A7 (Character-Bedingung im Dann-Zweig), behoben in A2/A4.
+
+### [Engine] XP-Brücke meldete Erfolg, obwohl nichts lief — erledigt (A2/A4)
+- Symptom: Nach einem `game_over`- oder `menu`-Befehl setzte ein folgender
+  `switch`/`variable`-Befehl nichts mehr, ohne Fehler.
+- Ursache: `XP::Interpreter#update` bricht bei gesetzten Szenen-Flags sofort
+  ab. `XPCommandBridge.execute` gab trotzdem den Interpreter zurück (truthy),
+  der Engine-Zweig (`xp_ausfuehren(cmd) || …`) wurde übersprungen.
+- Fix: `xp_blockiert?` prüft die Flags und liefert `nil`, damit die Engine den
+  Befehl selbst ausführt. Zusätzlich `engine_operand?`: Operanden-Quellen
+  `self`/`actor`/`enemy`/`character`/`other` liest immer `Operands` (XP kennt
+  die Rune3D-Zustände nicht; ein fehlender Gegner wäre dort der Wert 0).
+- Betroffene Stellen: `game/engine/xp_command_bridge.rb`.
+- Gefunden in: A7 (Gegnerquelle ohne Kampf), behoben in A2/A4.
+
 ### [Ruby] CommandValidator + neue Beispielwerte (Etappe 47) — erledigt
 - Symptom: Es gab keinen benannten, wiederverwendbaren Validator, der beim Laden
   von Maps/Common Events IDs + Asset-Keys + Block-/Indent-Konsistenz gegen einen

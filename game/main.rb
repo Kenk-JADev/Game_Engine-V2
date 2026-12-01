@@ -579,7 +579,13 @@ end
         Rune::Camera.yaw = yaw if yaw
         reset_step_tracking if respond_to?(:reset_step_tracking)
       end,
-      title: -> { to_title! }
+      title: -> { to_title! },
+      # A2: Script-Nachricht ($game_temp.message_text) ins Nachrichtenfenster.
+      # Mehrere Zeilen bleiben getrennt, wie beim Befehl 'text'.
+      message: lambda do |text|
+        @interpreter ||= Interpreter.new
+        @interpreter.say(text.to_s.split("\n"))
+      end
     }
   end
 

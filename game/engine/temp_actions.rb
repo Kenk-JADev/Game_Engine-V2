@@ -21,6 +21,7 @@ module TempActions
   #   :menu     -> (speichern_gewuenscht)
   #   :transfer -> (map_id, x, z, yaw) - x/z/yaw sind nil, wenn XP sie nicht setzt
   #   :title    -> ()
+  #   :message  -> (text)  - A2: $game_temp.message_text aus einem Script
   # Rückgabe: true, wenn etwas ausgeführt wurde (der Frame endet dann).
   def self.tick(handler = {})
     return false unless defined?($game_temp) && $game_temp
@@ -64,6 +65,23 @@ module TempActions
       t.to_title = false
       Rune::Log.info('$game_temp: Titel angefordert')
       ruf(handler[:title])
+      return true
+    end
+
+    # A2: Nachrichtentext aus einem Script ($game_temp.message_text = "...").
+    # XP öffnet daraus das Nachrichtenfenster; hier bekommt der Handler den
+    # Text (main.rb reicht ihn an Interpreter#say). Szenenwechsel haben wie
+    # in XP Vorrang. Ohne Handler bleibt der Text stehen - er geht nicht
+    # verloren, sondern wartet auf das nächste Fenster.
+    if t.respond_to?(:message_text) && !t.message_text.nil? && handler[:message].respond_to?(:call)
+      text = t.message_text
+      if t.respond_to?(:message_shift)
+        t.message_shift
+      else
+        t.message_text = nil
+      end
+      Rune::Log.info('$game_temp: Nachricht angefordert')
+      ruf(handler[:message], text)
       return true
     end
 

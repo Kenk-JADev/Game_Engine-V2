@@ -831,12 +831,31 @@ class Party
     end
   end
 
+  # A2: Bestand als Hash {id => Anzahl} (Kopie) - RGSS liest
+  # $game_party.weapons/armors so. Schreiben geht über gain/lose_weapon.
+  def self.equipment_stock(kind)
+    (kind.to_s == 'weapons' ? @weapons : @armors).dup
+  end
+
+  # A2: include_equipment zählt angelegte Stücke mit. XP armor_number
+  # berücksichtigt alle Rüstungsplätze; Rune3D fasst Schild/Helm/Körper im
+  # Platz 'armor' zusammen (armor_slot) und kennt dazu 'accessory' - beide
+  # werden gezählt, nicht nur der erste.
+  ARMOR_SLOTS = %w[armor accessory].freeze
+
   def self.equipment_count(kind, id, include_equipment: false)
     store = kind.to_s == 'weapons' ? @weapons : @armors
     n = store[id.to_s].to_i
     return n unless include_equipment
-    slot = kind.to_s == 'weapons' ? 'weapon' : 'armor'
-    n + @actors.count { |a| a.equipment[slot].to_s == id.to_s }
+
+    key = id.to_s
+    if kind.to_s == 'weapons'
+      n + @actors.count { |a| a.equipment['weapon'].to_s == key }
+    else
+      @actors.sum do |a|
+        ARMOR_SLOTS.count { |slot| a.equipment[slot].to_s == key }
+      end
+    end
   end
 
   def self.change_equipment_stock(kind, id, amount, include_equipment: false, operation: 'add')

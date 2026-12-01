@@ -746,6 +746,69 @@ check('typisierte Character-Bedingung liest über den Karten-Port') do
   ports.map.character_value(target: 'event', event_id: 'waechter', param: 'x') == 9.0
 end
 
+puts '== A7-Fix: der Interpreter reicht JEDEN Registry-Typ weiter =='
+# Der Fall: in Ruby teilt ein leerer when-Zweig den Rumpf des nächsten nicht.
+# Die 30 Etappe-48-Typen standen als leere Kette im Interpreter - nur der
+# letzte lief, alle anderen wurden aus Karten-Events stillschweigend
+# verschluckt (die Tests oben liefen über den typisierten Rpg-Interpreter).
+# Darum hier der Weg über Interpreter#update, wie ihn ein Karten-Event nimmt.
+$registry_gesehen = []
+module EventRuntime
+  class << self
+    alias_method :ohne_protokoll, :execute
+    def execute(cmd, interp)
+      $registry_gesehen << cmd['cmd'].to_s
+      ohne_protokoll(cmd, interp)
+    end
+  end
+end
+
+REGISTRY_TYPEN = %w[
+  conditional_branch change_weapons change_armors change_windowskin
+  change_battle_bgm change_battle_end_me scroll_map change_map_settings
+  change_fog_color_tone change_fog_opacity show_animation change_transparent_flag
+  wait_for_move_completion prepare_transition stop_se change_equipment
+  change_actor_class change_actor_graphic change_enemy_hp change_enemy_sp
+  change_enemy_state enemy_recover_all enemy_appearance enemy_transform
+  show_battle_animation deal_damage force_action abort_battle game_over
+  return_to_title_screen
+].freeze
+
+def durch_interpreter(cmd)
+  i = Interpreter.new
+  i.start([cmd])
+  6.times { i.update(0.05) }
+  i
+end
+
+Party.setup(Database.database)
+MapEffects.reset!
+REGISTRY_TYPEN.each { |typ| durch_interpreter({ 'cmd' => typ }) }
+fehlend = REGISTRY_TYPEN - $registry_gesehen
+check("alle #{REGISTRY_TYPEN.size} Registry-Typen erreichen EventRuntime (#{fehlend.join(', ')})") do
+  fehlend.empty?
+end
+
+# Stichproben mit echter Wirkung - der Rumpf läuft nicht nur an.
+durch_interpreter({ 'cmd' => 'change_weapons', 'weapon_id' => 'rune_blade', 'amount' => 3 })
+gleich(3, Party.equipment_count('weapons', 'rune_blade'), 'change_weapons über den Interpreter (XP 127)')
+durch_interpreter({ 'cmd' => 'change_armors', 'armor_id' => 'warded_cloak', 'amount' => 2 })
+gleich(2, Party.equipment_count('armors', 'warded_cloak'), 'change_armors über den Interpreter (XP 128)')
+durch_interpreter({ 'cmd' => 'change_fog_opacity', 'opacity' => 90 })
+gleich(90, MapEffects.fog[:opacity], 'change_fog_opacity über den Interpreter (XP 206)')
+durch_interpreter({ 'cmd' => 'change_map_settings', 'target' => 'battleback', 'asset_key' => 'bb/wald' })
+gleich('bb/wald', MapEffects.battleback_key, 'change_map_settings über den Interpreter (XP 204)')
+durch_interpreter({ 'cmd' => 'change_battle_bgm', 'bgm_key' => 'bgm/kampf' })
+check('change_battle_bgm über den Interpreter (XP 241)') do
+  $game_system.battle_bgm['name'].to_s == 'bgm/kampf'
+end
+GameState.set_switch('405', false)
+durch_interpreter({ 'cmd' => 'conditional_branch', 'kind' => 'switch', 'switch_id' => '405',
+                    'value' => false, 'then' => [{ 'cmd' => 'switch', 'name' => '405', 'value' => true }],
+                    'else' => [] })
+check('conditional_branch über den Interpreter nimmt den Dann-Zweig (XP 111)') { GameState.switch('405') }
+$game_temp = RGSS::GameTemp.new   # game_over/return_to_title_screen haben Flags gesetzt
+
 puts($fehler.zero? ? "EVENT-COMMANDS AN DER ENGINE OK (#{$pruefungen} Prüfungen, 0 Fehler)"
                    : "EVENT-COMMANDS AN DER ENGINE FEHLGESCHLAGEN (#{$fehler} von #{$pruefungen})")
 exit($fehler.zero? ? 0 : 1)

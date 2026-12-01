@@ -88,6 +88,24 @@ end
 check('Interpreter behandelt jeden Befehlstyp (when-Zeilen, 6er-Einzug)') do
   interp_whens(6).sort == cmd_ruby.sort
 end
+# A7-Fix: In Ruby hat jeder when-Zweig einen eigenen Rumpf - ein leerer Zweig
+# vor dem nächsten when tut NICHTS (anders als ein C-Fall-Through). Die alte
+# Kette der 30 Registry-Typen hat darum 29 Befehle verschluckt. Dieser Wächter
+# findet jede solche leeren Kette im Befehls-case.
+check('kein leerer when-Zweig im Befehls-case (Ruby teilt keine Rümpfe)') do
+  zeilen = INTERP.lines
+  leer = []
+  zeilen.each_with_index do |z, i|
+    next unless z =~ /^ {6}when\s+'([^']+)'/ && !z.include?(' then ')
+
+    name = Regexp.last_match(1)
+    j = i + 1
+    j += 1 while j < zeilen.size && (zeilen[j].strip.empty? || zeilen[j].strip.start_with?('#'))
+    leer << name if j < zeilen.size && zeilen[j] =~ /^ {6}when\s/
+  end
+  puts "  leere when-Zweige: #{leer.join(', ')}" unless leer.empty?
+  leer.empty?
+end
 
 puts '== Kleine Vokabular-Listen =='
 check('EV_TRIGGERS (C++) == MapCheck::TRIGGER') do

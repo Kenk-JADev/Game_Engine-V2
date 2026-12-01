@@ -84,18 +84,48 @@ module ScreenFx
     end
 
     # Blitz: Farbe (weiss/rot/gruen/blau/gelb), Stärke 0..255, Dauer.
+    # A2 (RGSS $game_screen.start_flash): zusätzlich echte RGB-Werte - ein
+    # Integer 0xRRGGBB, ein Hex-String ('FF8800'/'#ff8800'), ein RPG::Color
+    # oder [r, g, b]. Damit blitzt ein Script in genau seiner Farbe statt in
+    # der nächstliegenden der fünf Namen.
     def flash(farbe = STANDARD_FARBE, strength: MAX_STAERKE, frames: 20)
-      name = farbe.to_s.strip.downcase
-      name = STANDARD_FARBE if name.empty?
-      return false unless FARBEN.key?(name)
+      hex = rgb_wert(farbe)
+      name = farbe.is_a?(String) || farbe.is_a?(Symbol) ? farbe.to_s.strip.downcase : ''
+      if hex.nil?
+        name = STANDARD_FARBE if name.empty?
+        return false unless FARBEN.key?(name)
 
+        hex = FARBEN[name]
+      else
+        name = FARBEN.key(hex) || 'rgb'
+      end
       staerke = strength.to_i.clamp(0, MAX_STAERKE)
       dauer = dauer_sekunden(frames)
       # Dauer 0 = ein einzelner Frame in voller Stärke (XP zeigt ihn trotzdem).
       dauer = 1.0 / frame_rate if dauer.zero?
-      @flash = { farbe: name, strength: staerke, dauer: dauer, rest: dauer }
+      @flash = { farbe: name, hex: hex, strength: staerke, dauer: dauer, rest: dauer }
       Rune::Log.info("ScreenFx: Blitz #{name} #{staerke} (#{frames} Frames)")
       true
+    end
+
+    # A2: RGB aus Zahl/Hex-String/Color/Array. nil = kein RGB-Wert (Name).
+    def rgb_wert(farbe)
+      werte = if farbe.is_a?(Integer)
+                return farbe.clamp(0, 0xFFFFFF)
+              elsif farbe.is_a?(Array)
+                farbe
+              elsif farbe.respond_to?(:red) && farbe.respond_to?(:blue)
+                [farbe.red, farbe.green, farbe.blue]
+              elsif farbe.is_a?(String)
+                text = farbe.strip.delete_prefix('#')
+                return nil unless text.match?(/\A\h{6}\z/)
+
+                return text.to_i(16)
+              end
+      return nil unless werte.is_a?(Array) && werte.size >= 3
+
+      r, g, b = werte.first(3).map { |v| v.to_i.clamp(0, 255) }
+      (r << 16) | (g << 8) | b
     end
 
     # Bildschirmwackeln (XP 225): power/speed 1..9, Dauer in Frames.
@@ -194,7 +224,7 @@ module ScreenFx
         zeichne_tone(w, h)
       end
       if @flash
-        Rune::Gfx.rect(0, 0, w, h, FARBEN[@flash[:farbe]], flash_alpha)
+        Rune::Gfx.rect(0, 0, w, h, @flash[:hex] || FARBEN[@flash[:farbe]], flash_alpha)
       end
     end
 

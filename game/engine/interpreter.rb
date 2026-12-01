@@ -595,38 +595,41 @@ class Interpreter
         end
       # Etappe 48: die 30 neuen XP-Befehle. Je Typ eine when-Zeile (Register-
       # Sync, tools/befehle_test.rb + sync_test.rb); die Wirkung liegt in der
-      # EventRuntime-Registry, nicht in diesem Switch (ein gemeinsamer Rumpf).
-      when 'conditional_branch'
-      when 'change_weapons'
-      when 'change_armors'
-      when 'change_windowskin'
-      when 'change_battle_bgm'
-      when 'change_battle_end_me'
-      when 'scroll_map'
-      when 'change_map_settings'
-      when 'change_fog_color_tone'
-      when 'change_fog_opacity'
-      when 'show_animation'
-      when 'change_transparent_flag'
-      when 'wait_for_move_completion'
-      when 'prepare_transition'
-      when 'stop_se'
-      when 'change_equipment'
-      when 'change_actor_class'
-      when 'change_actor_graphic'
-      when 'change_enemy_hp'
-      when 'change_enemy_sp'
-      when 'change_enemy_state'
-      when 'enemy_recover_all'
-      when 'enemy_appearance'
-      when 'enemy_transform'
-      when 'show_battle_animation'
-      when 'deal_damage'
-      when 'force_action'
-      when 'abort_battle'
-      when 'game_over'
-      when 'return_to_title_screen'
-        return if EventRuntime.execute(cmd, self) == :wait
+      # EventRuntime-Registry, nicht in diesem Switch.
+      # A7-Fix: JEDE Zeile braucht einen eigenen Rumpf. In Ruby teilt ein
+      # leerer when-Zweig den Körper des nächsten NICHT (anders als C) - die
+      # alte Kette aus 29 leeren Zweigen tat darum nichts, nur der letzte
+      # Befehl lief. Betraf alle Karten-Events dieser Typen.
+      when 'conditional_branch' then return if runtime_befehl(cmd)
+      when 'change_weapons' then return if runtime_befehl(cmd)
+      when 'change_armors' then return if runtime_befehl(cmd)
+      when 'change_windowskin' then return if runtime_befehl(cmd)
+      when 'change_battle_bgm' then return if runtime_befehl(cmd)
+      when 'change_battle_end_me' then return if runtime_befehl(cmd)
+      when 'scroll_map' then return if runtime_befehl(cmd)
+      when 'change_map_settings' then return if runtime_befehl(cmd)
+      when 'change_fog_color_tone' then return if runtime_befehl(cmd)
+      when 'change_fog_opacity' then return if runtime_befehl(cmd)
+      when 'show_animation' then return if runtime_befehl(cmd)
+      when 'change_transparent_flag' then return if runtime_befehl(cmd)
+      when 'wait_for_move_completion' then return if runtime_befehl(cmd)
+      when 'prepare_transition' then return if runtime_befehl(cmd)
+      when 'stop_se' then return if runtime_befehl(cmd)
+      when 'change_equipment' then return if runtime_befehl(cmd)
+      when 'change_actor_class' then return if runtime_befehl(cmd)
+      when 'change_actor_graphic' then return if runtime_befehl(cmd)
+      when 'change_enemy_hp' then return if runtime_befehl(cmd)
+      when 'change_enemy_sp' then return if runtime_befehl(cmd)
+      when 'change_enemy_state' then return if runtime_befehl(cmd)
+      when 'enemy_recover_all' then return if runtime_befehl(cmd)
+      when 'enemy_appearance' then return if runtime_befehl(cmd)
+      when 'enemy_transform' then return if runtime_befehl(cmd)
+      when 'show_battle_animation' then return if runtime_befehl(cmd)
+      when 'deal_damage' then return if runtime_befehl(cmd)
+      when 'force_action' then return if runtime_befehl(cmd)
+      when 'abort_battle' then return if runtime_befehl(cmd)
+      when 'game_over' then return if runtime_befehl(cmd)
+      when 'return_to_title_screen' then return if runtime_befehl(cmd)
       else
         Rune::Log.warn("Interpreter: unbekanntes Kommando '#{cmd['cmd']}' übersprungen")
         Issues.report('Interpreter', "unbekanntes Kommando '#{cmd['cmd']}'")
@@ -661,6 +664,12 @@ class Interpreter
   # der XP-Brücke erledigt; nil = nicht zuständig (Engine-Fallback bleibt).
   # So trägt der XP-Interpreter die Kernbefehle, die Engine koordiniert
   # weiter Stapel/Verzweigung/Fenster (Übergangsgerüst bis B-3/B-5).
+  # A7-Fix: ein Befehl der EventRuntime-Registry. true = die Liste wartet
+  # (blockierender Befehl), false = weiter zum nächsten Befehl.
+  def runtime_befehl(cmd)
+    EventRuntime.execute(cmd, self) == :wait
+  end
+
   def xp_ausfuehren(cmd)
     return nil unless defined?(XPCommandBridge) && XPCommandBridge.interpreter_ready?
 

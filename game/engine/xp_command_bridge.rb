@@ -90,9 +90,25 @@ module XPCommandBridge
     end
   end
 
+  # A7: Diese Operanden-Quellen liest die Engine live (Operands). XP kennt
+  # die Rune3D-Zustände nicht: $game_actors/$game_troop sind nicht das
+  # Backend, und ein fehlender Gegner ist in XP der Wert 0 - Rune3D lässt
+  # die Variable dann unverändert. Die Listen-Übersetzung (to_rgss) bleibt
+  # vollständig, damit ein Export nach RGSS alle Quellen mitnimmt.
+  ENGINE_QUELLEN = %w[self actor enemy character other].freeze
+
+  def engine_operand?(cmd)
+    return false unless cmd.is_a?(Hash) && cmd['cmd'].to_s == 'variable'
+
+    ENGINE_QUELLEN.include?(cmd['source'].to_s.strip.downcase)
+  end
+
   # Führt einen einzelnen JSON-Befehl über XP::Interpreter aus. nil, wenn der
   # Befehl nicht über die Brücke läuft (Engine bleibt zuständig).
   def execute(cmd)
+    return nil if engine_operand?(cmd)
+    return nil if xp_blockiert?
+
     rgss = command(cmd)
     return nil unless rgss
     return nil unless interpreter_ready?
@@ -101,6 +117,18 @@ module XPCommandBridge
     it.setup([rgss, ec(0)], 0)
     it.update
     it
+  end
+
+  # A7-Fix: XP::Interpreter#update bricht sofort ab, wenn ein Szenen-Flag
+  # steht (Kampf/Menü/Laden/Name/Game Over) oder eine Aktion erzwungen wird.
+  # Dann wurde NICHTS ausgeführt - früher galt der leere Lauf trotzdem als
+  # Erfolg und der Befehl war verloren. nil lässt die Engine ihn ausführen.
+  def xp_blockiert?
+    return false unless defined?($game_temp) && $game_temp
+
+    t = $game_temp
+    !!(t.battle_calling || t.shop_calling || t.name_calling || t.menu_calling ||
+       t.save_calling || t.gameover || t.forcing_battler)
   end
 
   def interpreter_ready?

@@ -157,6 +157,18 @@ float volume_of(const std::string& name) {
     return 0.0f;
 }
 
+size_t position_of(const std::string& name) {
+    for (int i = 0; i < g_voice_count; ++i) {
+        if (g_voices[i].name == name) return g_voices[i].pos;
+    }
+    return 0;
+}
+
+size_t length_of(const std::string& name) {
+    auto it = g_sounds.find(name);
+    return it == g_sounds.end() ? 0 : it->second.size();
+}
+
 void play(const std::string& name, float volume) {
     auto it = g_sounds.find(name);
     if (it == g_sounds.end() || it->second.empty()) return;

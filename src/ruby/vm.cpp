@@ -1315,6 +1315,16 @@ VALUE rune_sound_ready(VALUE) {
     return core::sound::ready() ? Qtrue : Qfalse;
 }
 
+// A4 (RGSS Audio.bgm_pos/bgs_pos/se_pos): Position in Samples, 0 ohne Stimme.
+VALUE rune_sound_position(VALUE, VALUE name) {
+    return ULL2NUM(static_cast<unsigned long long>(core::sound::position_of(to_std(name))));
+}
+
+// A4: Länge des angemeldeten Klangs in Samples (0 = unbekannt).
+VALUE rune_sound_length(VALUE, VALUE name) {
+    return ULL2NUM(static_cast<unsigned long long>(core::sound::length_of(to_std(name))));
+}
+
 VALUE rune_sound_loop(int argc, VALUE* argv, VALUE) {
     VALUE name, volume = Qnil;
     rb_scan_args(argc, argv, "11", &name, &volume);
@@ -1410,6 +1420,8 @@ void register_bindings() {
     rb_define_module_function(mSound, "loop", RUBY_METHOD_FUNC(rune_sound_loop), -1);
     rb_define_module_function(mSound, "stop", RUBY_METHOD_FUNC(rune_sound_stop), 1);
     rb_define_module_function(mSound, "ready?", RUBY_METHOD_FUNC(rune_sound_ready), 0);
+    rb_define_module_function(mSound, "position", RUBY_METHOD_FUNC(rune_sound_position), 1);
+    rb_define_module_function(mSound, "length", RUBY_METHOD_FUNC(rune_sound_length), 1);
 
     VALUE mApp = rb_define_module_under(mRune, "App");
     rb_define_module_function(mApp, "quit", RUBY_METHOD_FUNC(rune_app_quit), 0);
