@@ -1146,12 +1146,16 @@ else
   XPBoot.instance_variable_set(:@scenes_loaded, false)
   XPBoot.load_scenes!
   XPBattleBridge.install!
+  Scripts.stop_main   # alter Fiber steckt in der Engine-Karte: neu starten
   prepare
 
-  check('Default-Karte ist XP::Scene_Map aus den Defaultscripts') do
+  check("Default-Karte ist XP::Scene_Map (ist: #{$scene.class}, " \
+        "quelle: #{Game.xp_szene_quelle?}, fiber: #{Scripts.main_active?})") do
     $scene.is_a?(XP::Scene_Map) && Scripts.main_active?
   end
-  check('XP-Karte läuft ohne Skriptfehler') { Issues.entries.empty? }
+  check("XP-Karte läuft ohne Skriptfehler (#{Issues.entries.inspect})") do
+    Issues.entries.empty?
+  end
   check('Esc gehört der XP-Karte: kein eingebautes Menü darüber') do
     Rune::Input.keys = [:escape]
     game_frame

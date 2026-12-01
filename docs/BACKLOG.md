@@ -748,22 +748,44 @@ Bereiche: `Engine`, `Editor`, `Ruby`, `Tests`, `Werkzeuge`, `Doku`.
   `ancestors`), damit Entwickler-Unterklassen und Reopens von XP-Szenen korrekt
   deferralisieren; eigene Nicht-XP-Szenen fallen auf den Engine-Pfad zurück.
   Ladereihenfolge schützt Overrides (Defaults vor eigenen Projekt-Skripten).
-- S8-Grundlage: `XP::Spriteset_Map#initialize` stürzte an `$game_map.autotile_names[i]`
-  (nil) ab. Die Game_Map-Brücke liefert für `autotile_names` 7 leere Namen statt
-  nil, wenn kein Satz gesetzt ist (gesetzter Wert bleibt erhalten). Die übrigen
-  Tilemap-Felder (`tileset_name/data/priorities`) nutzen die XP-Originale — sie
-  werden von Setup/Custom-Code gesetzt und dürfen nicht überschrieben werden.
-  Das 3D-Terrain zeichnet die Engine (Tilemap-Adapter = No-Op).
-  Test: `tools/xp_boot_test.rb`.
-- Bewusst offen (Stufe S7/S8): Default-Projektstart noch Engine-`Scene_Map`.
-  Empirisch geprüft: Kampf startet korrekt, Frame-Reihenfolge vermeidet doppelte
-  Menü-/Flag-Verarbeitung. Offen ist die Kampf-Verzahnung (bei Engine-Kampf bleibt
-  `$scene = XP::Scene_Map`, dessen `update` liefe weiter → Karte anhalten bzw. auf
-  Kampf-Szene schalten, S8) und die Windows-Sichtprüfung der Spriteset-Renderung.
-  Erst dann `ensure_main_scene!` auf `XP::Scene_Map` umstellen.
-- Betroffene Stellen: `game/main.rb` (`menu_szene?`, Esc-Block, Titel-Draw,
-  `xp_map_scene?`/`xp_menu_scene?`), `game/engine/xp_boot.rb` (Game_Map-Brücke),
-  `docs/architecture.md` („UI-Deferral an die XP-Defaultscripts").
+- **S7/S8 umgesetzt — Default-Karte XP-getrieben, Kampf verzahnt:**
+  `ensure_main_scene!`/`neue_karten_szene` setzen `XP::Scene_Map`. Klassenwahl
+  über `xp_szene_quelle?` (Szenen geladen + 089), nicht über den lebenden Fiber:
+  `Game.setup` baut die Karte vor `start_main` — daran war der erste Versuch
+  wirkungslos geblieben.
+- Karten-Anhalten über den XP-Mechanismus (`break if $scene != self`):
+  `Game.battle_start` wechselt eine treibende XP-Karte auf `XP::Scene_Battle`.
+  `XPBattleBridge` (`xp_scenes.rb`) gibt dieser Szene nur den Lebenszyklus:
+  Kampf aus den XP-Flags starten (falls nicht schon aktiv), in Frames warten,
+  `battle_proc` mit XP-Code 0/1/2 aufrufen, zurück auf die Karte. Die Engine
+  simuliert/zeichnet den 3D-Kampf genau einmal (A10: kein 2D-Spriteset_Battle).
+- Ein Karten-Interpreter: `$game_system.map_interpreter` = `Game.interpreter`,
+  damit XP `running?` denselben Stand sieht (kein Kampf mitten im Event).
+  `Interpreter#update` ist für den XP-Aufruf ohne dt pro Frame idempotent;
+  Aufrufe mit dt drehen unverändert.
+- `XPBoot::BlankMap` (präpendiert) setzt die 2D-Felder einer JSON-Karte einmal
+  bei der Erzeugung auf XP-Blank-Werte (`RPG::Tileset.new`/`RPG::Map.new`) —
+  die Leser bleiben die XP-Originale, `setup`/Custom-Code überschreibt normal.
+  Vorher: `Spriteset_Map` rechnete mit nil (`autotile_names[i]`, `display_x/4`,
+  `fog_zoom/100.0`). `RPG::Cache` liefert nach `dispose` ein frisches Bitmap.
+- Fallbacks: ohne XP-Quelle die Engine-Karte; `xp_szene_fallback!` holt sie
+  bei totem Fiber zurück (XP-Szenen haben kein `update(dt)`).
+- Custom-Code: `XPBattleBridge.install!` nach den Defaults, vor
+  `Scripts.run_startup` — Projekt-Overrides/Unterklassen gewinnen; `BlankMap`
+  ruft `super` und überschreibt keine Leser.
+- Tests: `tools/xp_battle_test.rb` neu (34 Checks), `xp_boot_test`
+  (Blank-Werte/Setup/Interpreter-Identität), `rgss_graphics_test` (Cache),
+  `encounter_test` (Engine-Fallback + XP-Quelle; letztere auf ruby.wasm
+  übersprungen, CRuby/CI fährt sie). WASI --all 74 OK/7 bekannte Grenzen.
+- Offen: Windows-Sichtprüfung der Renderung (2D-Sprites/Fenster über der
+  3D-Welt, Kampfübergang, Rückkehr auf die Karte).
+- Betroffene Stellen: `game/main.rb` (`neue_karten_szene`, `xp_szene_quelle?`,
+  `kampf_szene_uebernehmen!`, `xp_szene_fallback!`, `menu_szene?`, Esc-Block,
+  Titel-Draw), `game/engine/xp_scenes.rb` (`XPBattleBridge`),
+  `game/engine/xp_boot.rb` (`BlankMap`), `game/engine/rgss.rb`
+  (`map_interpreter`), `game/engine/interpreter.rb` (Frame-Takt),
+  `game/engine/graphics.rb` (`RPG::Cache`), `docs/architecture.md`
+  („Default-Karte und Kampf: wer verarbeitet was").
 
 ### [Engine] Spielstand ohne RGSS-Zustand, Slot-Vorschau ohne Gesichter, touch nicht atomar — erledigt (A9)
 - Symptom: Gespeichert wurden nur Karte/Position/Schalter/Variablen/Party;

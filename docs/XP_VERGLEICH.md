@@ -176,7 +176,7 @@ Maximum" für die Listengröße gibt es nicht — Neu/Löschen bleibt der Weg.
 | XP-Szene | Rune3D | Status |
 |---|---|---|
 | Scene_Title (New Game/Continue/Shutdown, per Script überschreibbar) | `Scene_Title` + `Scene_File` (Continue → Slot-Wähler), Launcher entfernt, Override via Projekt-autoload vor dem Szenenaufbau (LOGIK_PRUEFUNG AB, Runde 12) | ✅ |
-| Scene_Map | Game (3D-Karte) | ✅ |
+| Scene_Map | **`XP::Scene_Map` ist der Default** (S7): `ensure_main_scene!` → `neue_karten_szene`. Karte hält bei Kampf über den XP-Szenenwechsel an (`break if $scene != self`); ein Karten-Interpreter (`map_interpreter` = `Game.interpreter`). Engine-`Scene_Map` bleibt Fallback ohne XP-Quelle / bei totem Fiber | ✅ |
 | Scene_Menu (Item/Skill/Equip/Status/Save/End + PlayTime/Steps/Gold + Gesichter) | Esc-Menü: Gegenstand/Fertigkeit/Status, Speichern/Laden, Titel; Party-Panel mit **prozeduralen Gesichtern** (Farbe + Initialen + HP-Streifen, 20b-Nacharbeit) | ⚠️ Equip fehlt (keine Waffen/Rüstungen), Gesichter sind keine Bilddateien |
 | Scene_Item (Items außerhalb des Kampfs) | — | ❌ |
 | Scene_Skill | Menüpunkt „Fertigkeit": Held → Fertigkeiten mit MP-Kosten und Beschreibung (nur Ansehen wie XP) | ⚠️ kein Anwenden außerhalb des Kampfes |
@@ -184,7 +184,7 @@ Maximum" für die Listengröße gibt es nicht — Neu/Löschen bleibt der Weg.
 | Scene_Status | Party-Zeilen (HP/MP/Level) | ⚠️ ohne Detailwerte (ATK/DEF/EVA, EXP-Balken) |
 | Scene_File / Save / Load | Slots im Menü | ✅ sinngemäß |
 | Scene_End (Beenden) | — | ❌ |
-| Scene_Battle | `battle.rb` | ⚠️ Grundgerüst |
+| Scene_Battle | `XP::Scene_Battle` besitzt den Szenen-Lebenszyklus (`XPBattleBridge`, S8): Kampf aus `$game_temp`-Flags starten, in Frames warten, `battle_proc` mit XP-Code 0/1/2, zurück zur Karte. Simulation/Zeichnung: `battle.rb` (3D, A6-Mathematik) | ⚠️ 3D-Kampf statt 2D-Spriteset_Battle/Kampffenster (bewusst, A10); Sichtprüfung Windows offen |
 | Scene_Shop | — | ❌ |
 | Scene_Name (Namenseingabe) | — | ⚠️ als Fenster `UI.name_input` (R30), keine eigene Szene |
 | Scene_Gameover | eigene Szene `Scene_Gameover` (Game-Over-Panel, Taste → Titel) | ✅ |
@@ -247,7 +247,7 @@ Maximum" für die Listengröße gibt es nicht — Neu/Löschen bleibt der Weg.
 | `Graphics/Input/Audio`, `Sprite/Window/Viewport/Bitmap` | ✅ | ⚠️ kein Bitmap-Dateiladen, kein freeze/transition, Audio ohne Pitch |
 | `$scene` + Szenen | ✅ (Scripts können Szenen stellen) | ⚠️ Engine-Takt statt eigener Hauptschleife |
 | Tilemap/Plane | — | ❌ bewusst (3D-Terrain ersetzt Kachel-Ebenen) |
-| XP-Defaultscripts (90 Dateien) direkt nutzbar | Manifest `game/engine/xp_manifest.rb` (S1): Reihenfolge, Stufen, Engine-Konflikte; 51 Klassenrümpfe laden isoliert, 38 brauchen RGSS-Grafik, 089 Main gesperrt; 000–004 durch Engine-Wrapper ersetzt, API-Vertrag in `tools/xp_contract_test.rb` (S2); Etappe 28 (ungetestet): F11 zeigt alle 90 Defaults, Start lädt aktive Klassenrümpfe im Namensraum `XP`, Fehler im Backtrace-Fenster; **als Spielablauf läuft noch keine XP-Datei** | ❌ Laufzeit offen (S2–S8, `docs/STUFENPLAN_EDITOR_UND_XP_SCRIPTS.md`) |
+| XP-Defaultscripts (90 Dateien) direkt nutzbar | Manifest `game/engine/xp_manifest.rb` (S1): Reihenfolge, Stufen, Engine-Konflikte; 51 Klassenrümpfe laden isoliert, 38 brauchen RGSS-Grafik, 089 Main gesperrt; 000–004 durch Engine-Wrapper ersetzt, API-Vertrag in `tools/xp_contract_test.rb` (S2); Etappe 28: F11 zeigt alle 90 Defaults, Start lädt sie im Namensraum `XP`, Fehler im Backtrace-Fenster. **Der Spielablauf läuft jetzt aus den XP-Dateien**: `XP::Scene_Map` ist die Default-Karte, `XP::Scene_Battle` besitzt den Kampf-Lebenszyklus (`XPBattleBridge`), UI-Deferral für Menü/Titel/Text. Projekt-Overrides gewinnen (Defaults vor `Scripts.run_startup`) | ⚠️ Kern läuft (B-XP, S7/S8-Verzahnung); offen: alle 90 Defaults in `scripts.json` des Projekts (`XPScriptsImport` hat noch keine Aufrufer), Shop-/Namenseingabe-Text auf XP, Windows-Sichtprüfung |
 
 ---
 

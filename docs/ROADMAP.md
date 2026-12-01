@@ -104,13 +104,22 @@ der XP-Fiber stirbt. **Custom-Code geschützt:** Erkennung über die Vererbungs-
 kette (`is_a?`/`ancestors`), damit Entwickler-Unterklassen/Reopens von XP-Szenen
 deferralisieren; Ladereihenfolge Defaults vor eigenen Skripten. Kopflos geprüft
 (`tools/xp_ui_test.rb`, 18 Checks).
-**Offen (S7/S8):** Default-Projektstart noch Engine-`Scene_Map`. Der konkrete
-Absturz (`Spriteset_Map` → `autotile_names` nil) ist per Game_Map-Brücke behoben
-(S8-Grundlage, `tools/xp_boot_test.rb`); Kampf startet korrekt, Frame-Reihenfolge
-vermeidet doppelte Flags. Offen: Kampf-Verzahnung (Karte bei Engine-Kampf
-anhalten/auf Kampf-Szene schalten) + Windows-Sichtprüfung der Spriteset-Renderung,
-dann `ensure_main_scene!` auf `XP::Scene_Map`. Details: `docs/architecture.md`
-(„UI-Deferral an die XP-Defaultscripts").
+**✅ S7/S8 — Default-Karte XP-getrieben, Kampf verzahnt:** `ensure_main_scene!`
+setzt jetzt `XP::Scene_Map` (`neue_karten_szene`). Die Klassenwahl hängt an
+`xp_szene_quelle?` (Szenen geladen + 089), nicht am lebenden Fiber — der
+Kaltstart baut die Karte vor `start_main`. Die Karte hält über den
+XP-Mechanismus selbst an (`break if $scene != self`): `Game.battle_start`
+wechselt auf `XP::Scene_Battle`, dessen `main` (`XPBattleBridge`) nur den
+Szenen-Lebenszyklus besitzt — simuliert/zeichnet wird der 3D-Kampf einmal in
+der Engine, danach `battle_proc` (XP 0/1/2) und zurück auf die Karte. Ein
+Karten-Interpreter (`map_interpreter` = `Game.interpreter`, XP-Aufruf ohne dt
+pro Frame idempotent). `Game_Map` bekommt XP-Blank-Werte bei der Erzeugung
+statt Leser-Overrides; `RPG::Cache` baut nach `dispose` neu auf. Fallbacks:
+ohne XP-Quelle und bei totem Fiber (`xp_szene_fallback!`) die Engine-Karte.
+Kopflos geprüft (`tools/xp_battle_test.rb`, 34 Checks; `encounter_test` fährt
+die XP-Quelle auf CRuby). **Offen:** Windows-Sichtprüfung der Renderung
+(2D-Sprites/Fenster über der 3D-Welt, Kampfübergang). Details:
+`docs/architecture.md` („Default-Karte und Kampf: wer verarbeitet was").
 
 ## A1. Datenmodell `$data_*` und `RPG::*` — Priorität: Hoch — ✅ umgesetzt
 

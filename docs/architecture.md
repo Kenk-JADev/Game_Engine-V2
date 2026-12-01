@@ -1767,24 +1767,99 @@ schützt Overrides: `XPBoot.load!` (Defaults) läuft vor `Scripts.run_startup`
 (eigene Projekt-Skripte), eigene Skripte gewinnen also. Geprüft in
 `tools/xp_ui_test.rb` (Abschnitt „Custom-Code").
 
-**Bewusst offen (Stufe S7/S8):** Der Default-Projektstart nutzt noch die Engine-
-`Scene_Map` (`ensure_main_scene!`). Der direkte Wechsel auf `XP::Scene_Map`
-wurde empirisch untersucht: Der Kampf startet korrekt (Engine `battle_start`
-setzt den Zähler zurück, XP löst nicht doppelt aus), und die Frame-Reihenfolge
-(XP-Fiber zuerst, leert `$game_temp`-Flags, dann `TempActions`) vermeidet
-doppelte Menü-/Flag-Verarbeitung. Der konkrete Absturz war
-`XP::Spriteset_Map#initialize` → `$game_map.autotile_names[i]` an `nil`; die
-Game_Map-Brücke liefert für `autotile_names` 7 leere Namen statt nil, wenn kein
-Satz gesetzt ist (ein gesetzter Wert bleibt erhalten). Die übrigen Tilemap-
-Felder (`tileset_name/data/priorities`) nutzen die XP-Originale unverändert —
-sie werden von Setup/Custom-Code gesetzt und dürfen nicht überschrieben werden
-(S8-Grundlage, `tools/xp_boot_test.rb`). Offen bleibt die
-Kampf-Verzahnung: Startet die Engine einen Kampf, bleibt `$scene = XP::Scene_Map`
-und dessen `update` liefe während des Kampfes weiter — hier muss die Karte
-angehalten bzw. auf die Kampf-Szene umgeschaltet werden (S8), bevor
-`ensure_main_scene!` auf `XP::Scene_Map` umgestellt wird. Zusätzlich ist die
-Spriteset-Renderung (2D-Sprites über der 3D-Welt) nur per Windows-Sichtprüfung
-endgültig verifizierbar. Die UI-Deferral-Mechanik ist dafür vorbereitet.
+### Default-Karte und Kampf: wer verarbeitet was (S7/S8)
+
+Der Default-Projektstart läuft jetzt **XP-getrieben**: `ensure_main_scene!`
+setzt `XP::Scene_Map` aus den Defaultscripts, nicht die Engine-`Scene_Map`.
+
+**Zwei Prädikate, zwei Fragen.** `xp_ui_active?` (Szenen geladen **und** der
+Main-Fiber lebt) entscheidet das *Deferral* — wem gehört dieser Frame.
+`xp_szene_quelle?` (Szenen geladen **und** ein `089 - Main` vorhanden)
+entscheidet die *Klassenwahl* beim Aufbau. Sie darf nicht am lebenden Fiber
+hängen: `Game.setup` baut die Karte (`RGSS.setup` → `ensure_main_scene!`),
+**bevor** `start_main` den Fiber startet. Ein Prädikat für beide Fragen war
+der Grund, warum der erste Umstellungsversuch wirkungslos blieb — die
+Engine-Karte stand schon, bevor der Fiber existierte.
+
+**Karten-Anhalten über den XP-Mechanismus.** `XP::Scene_Map#main` endet mit
+`break if $scene != self`. Ein Szenenwechsel beendet also die Kartenschleife
+von selbst — es gibt kein zweites Pausen-Flag und kein Weiterrechnen der
+Karte während des Kampfes. `Game.battle_start` wechselt eine treibende
+XP-Karte darum auf `XP::Scene_Battle`; `089 - Main`
+(`$scene.main while $scene != nil`) ruft sie auf, wie in XP.
+
+**Kampf-Ownership (`XPBattleBridge`, `game/engine/xp_scenes.rb`).** Die Engine
+simuliert und zeichnet den 3D-Kampf genau einmal (`Battle.update` in
+`Game.update`, `Battle.draw`). `XP::Scene_Battle#main` besitzt nur den
+Szenen-Lebenszyklus:
+
+1. `kampf_starten` — startet den Engine-Kampf aus den XP-Flags
+   (`$game_temp.battle_troop_id/battle_can_escape/battle_can_lose`), falls er
+   nicht schon läuft (Event-/Begegnungsstart der Engine).
+2. `kampf_abwarten` — ein `Graphics.update`/`Input.update` pro Frame; die
+   Schleife endet, wenn der Kampf fertig ist oder `$scene` wechselte.
+3. `kampf_beenden` — `$game_temp.battle_proc.call(code)` mit den XP-Codes
+   (0 Sieg, 1 Flucht, 2 Niederlage; der Proc wird vor dem Aufruf gelöscht,
+   damit ein Fehler im Nutzercode ihn nicht doppelt auslöst), danach zurück
+   auf `XP::Scene_Map`.
+
+Bewusste Abweichung (A10): kein 2D-`Spriteset_Battle`/Kampffenster — die
+Kampfoberfläche ist die 3D-Ansicht der Engine. Ein anstehendes
+`gameover`/`to_title` verarbeitet weiter die Engine
+(`process_temp_scene_change`); die Karte wird trotzdem gesetzt, damit
+`089 - Main` nicht dieselbe Kampfszene erneut aufruft.
+
+**Ein Karten-Interpreter.** `$game_system.map_interpreter` ist
+`Game.interpreter` — nicht ein zweiter, leerer `XP::Interpreter`. Sonst sähe
+`XP::Scene_Map#update` mit `map_interpreter.running?` einen leeren Stand und
+könnte eine Begegnung mitten in einem laufenden Event auslösen. Damit beide
+Seiten denselben Interpreter fahren können, ist `Interpreter#update` für den
+**XP-Aufruf ohne `dt`** pro Frame idempotent (`Graphics.frame_count` ist die
+gemeinsame Uhr; die Engine fährt ihn in `Game.update` vor dem Main-Fiber).
+Aufrufe **mit** `dt` (Engine, Tests) drehen unverändert immer.
+
+**Begegnungen** zählt und startet die Engine (`Game.update`: Kachelschritt →
+`decrease_encounter_count` → `battle_start` → `make_encounter_count`).
+`XP::Scene_Map#update` prüft denselben Zähler, sieht ihn nach dem Start
+zurückgesetzt und löst darum nicht ein zweites Mal aus.
+
+**Fallbacks.** `neue_karten_szene` nimmt die Engine-`Scene_Map`, wenn keine
+XP-Quelle vorliegt (nacktes `game/`) oder `XP::Scene_Map.new` fehlschlägt.
+`xp_szene_fallback!` (vor `@scene.update(dt)`) holt die Engine-Karte zurück,
+wenn der Fiber stirbt — XP-Szenen haben kein `update(dt)`, die Karte darf an
+einer unfahrbaren Szene nicht hängen. Der Skriptfehler bleibt im
+Fehlerfenster sichtbar.
+
+**2D-Felder einer JSON-Karte.** XP `Game_Map#setup` füllt Tileset/Panorama/
+Nebel aus `$data_tilesets`; eine Rune3D-Karte kommt aus JSON, ohne rxdata
+blieben die Felder `nil` und `XP::Spriteset_Map` rechnete mit `nil`
+(`autotile_names[i]`, `display_x / 4`, `fog_zoom / 100.0`). `XPBoot::BlankMap`
+(präpendiert) setzt darum **einmal bei der Erzeugung** die XP-Blank-Werte aus
+`RPG::Tileset.new`/`RPG::Map.new`. Die Leser bleiben die XP-Originale;
+`setup` mit rxdata und Projekt-Code überschreiben normal (`||=` lässt einem
+Entwickler-Initializer den Vortritt). Der Tilemap-Adapter bleibt ein No-Op,
+das 3D-Terrain zeichnet die Engine. Zusätzlich liefert `RPG::Cache` nach
+einem `dispose` ein frisches Bitmap — `Spriteset_Map#dispose` entsorgt das
+Tileset, sonst bekäme die nächste Karte (Kampf → Karte) ein entsorgtes.
+
+**Custom-Code.** `XPBattleBridge.install!` läuft direkt nach den Defaults
+(`XPBoot.load!`) und **vor** `Scripts.run_startup`: ein Projekt, das
+`Scene_Battle#main` überschreibt oder unterklasst, gewinnt. Unterklassen ohne
+eigenen Code erben die Brücke. `Game_Map`-Leser werden nicht überschrieben,
+`BlankMap` ruft `super`.
+
+**Tests.** `tools/xp_battle_test.rb` (34 Checks: Brücke, Ergebnis-Codes,
+Karten-Anhalten, Klassenwahl, Fallbacks, Custom-Code, Interpreter-Takt),
+`tools/xp_boot_test.rb` (Blank-Werte, Setup, Interpreter-Identität),
+`tools/rgss_graphics_test.rb` (Cache nach `dispose`). `tools/encounter_test.rb`
+prüft die Engine-Begegnungslogik gegen den Engine-Fallback und am Dateiende
+dieselbe Welt mit XP-Quelle — volle XP-Szenen sprengen auf ruby.wasm das
+Stacklimit, darum wird dieser Teil dort übersprungen und auf CRuby (CI)
+gefahren.
+
+**Offen:** Die Sichtprüfung am Windows-Build (2D-Sprites/Fenster über der
+3D-Welt, Kampfübergang, Rückkehr auf die Karte) steht aus — kopflos ist die
+Renderung nicht verifizierbar.
 
 **$game_temp:** `message_text/message_proc/common_event_id/player_passable/
 transition_processing/...` - flüchtig pro `RGSS.reset!`, das jetzt
