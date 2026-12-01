@@ -695,7 +695,7 @@ genau die Knöpfe, die man erreichen will. Tests: `tools/json_test.cpp`
     Einfärben erzeugt Undo-Schritte, und ein Undo darf nie eine Farbe statt der
     eigenen Eingabe zurücknehmen. Skripte über 256 KiB bleiben ungefärbt.
     Offen: Regex-Literale, Heredocs und `%w[]` werden nicht eigens erkannt.
-  - Zeilennummern-Spalte (✅), aktuelle Zeile/Spalte (✅), Fehlerzeile markieren.
+  - Zeilennummern-Spalte (✅), aktuelle Zeile/Spalte (✅), Fehlerzeile markieren (✅).
   - **Suche über alle Skripte** (✅): Knopf „Alle Scripts“ neben „Weiter“ öffnet
     eine Trefferliste (`script_search.h` + `script_search_win.h`). Doppelklick
     oder „Springen“ wählt das Script und markiert die Fundstelle; Esc schließt.
@@ -726,7 +726,19 @@ genau die Knöpfe, die man erreichen will. Tests: `tools/json_test.cpp`
     überschreibt die Original-Schreibweise (`DEFAULT` → `defAULT`) und ist damit
     nicht rückholbar. Kopflos an den echten 90 XP-Defaultscripts geprüft: Hin-
     und Rück-Ersetzen ist bytegleich, Metadaten und Zeilenenden bleiben gleich.
-  - Sprung zur Fehlerzeile aus dem Backtrace-Fenster.
+  - **Sprung zur Fehlerzeile** (✅): `script_error.h` liest Script und Zeile aus
+    der Syntaxprüfung (`F11:N:`) und aus dem Text des Fensters
+    „Rune3D - Script-Fehler“ — Kopfzeile `Script 'Name' Zeile N:`, Backtrace
+    `Script 'Name':N:in 'update'` und roh `Section###:N:`. Nach der
+    Syntaxprüfung wird die gemeldete Zeile angesprungen und in der Randspalte
+    rot markiert; **Strg+G** nimmt eine Zeilennummer oder die eingefügte Meldung
+    und wechselt bei Bedarf das Script. `Section###` wird wie `load_project`
+    gezählt (nur `autoload`, XP 89 läuft als Fiber und fehlt). Die Syntaxprüfung
+    liest bewusst nur ihre eigene `F11:`-Form, damit geprüfter Code wie
+    `Script 'x':1` die Zeile nicht verfälscht. Die Markierung gilt nur für das
+    geladene Script und wird beim Wechsel verworfen.
+    Offen: Laufzeitfehler automatisch vom Spielprozess in den Editor melden
+    (bisher wird die Meldung kopiert und eingefügt).
   - Skript-Reihenfolge per Drag, Neu/Löschen/Kopieren/Einfügen, Autoload-Flag.
   - Optional: einfache Autovervollständigung der RGSS-API (`$game_*`, Klassen).
 

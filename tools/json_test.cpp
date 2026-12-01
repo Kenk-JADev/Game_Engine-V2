@@ -26,6 +26,7 @@
 #include "editor/map_dialog_layout.h"
 #include "editor/script_syntax.h"
 #include "editor/script_search.h"
+#include "editor/script_error.h"
 #include "editor/xp_default_scripts.h"
 #include <filesystem>
 #include "editor/database_layout.h"
@@ -1990,6 +1991,91 @@ void script_replace_tests() {
     const ScriptSearchResult rest = script_search_all(mut, "puts");
     check("alter Begriff nur noch im geschützten Script", rest.total == 1 && rest.hits[0].script == 3);
     check("neuer Begriff ist da", script_search_all(mut, "print").total == 3);
+}
+
+void script_error_tests() {
+    using namespace rune::editor;
+    std::printf("== Editor: F11 Fehlerzeile aus Prüfung und Backtrace ==\n");
+    using S = ScriptErrorSource;
+
+    // Die Formen, die die Engine wirklich ausgibt (scripts.rb, error_report).
+    ScriptErrorLocation loc = script_error_parse_line("Script '007 - Game_Actor' Zeile 12: RuntimeError ist aufgetreten.");
+    check("Kopfzeile des Fehlerfensters", loc.ok && loc.line == 12 &&
+          loc.name == "007 - Game_Actor" && loc.source == S::Name);
+    loc = script_error_parse_line("  Script '007 - Game_Actor':12:in 'update'");
+    check("Backtrace-Zeile mit Einrückung", loc.ok && loc.line == 12 &&
+          loc.name == "007 - Game_Actor" && loc.source == S::Name);
+    loc = script_error_parse_line("Section007:12:in 'update'");
+    check("roher Section-Backtrace", loc.ok && loc.line == 12 && loc.section == 7 && loc.source == S::Section);
+    loc = script_error_parse_line("F11:3: syntax error, unexpected end-of-input");
+    check("Syntaxprüfung des Editors", loc.ok && loc.line == 3 && loc.source == S::Current);
+    loc = script_error_parse_line("  42  ");
+    check("nackte Zeilennummer", loc.ok && loc.line == 42 && loc.source == S::Current);
+    check("Text ohne Angabe", !script_error_parse_line("irgendwas ohne Zahl").ok);
+    check("Section ohne Zeile", !script_error_parse_line("Section007:in 'x'").ok);
+    check("Script ohne Zeile", !script_error_parse_line("Script 'Name':in 'x'").ok);
+    check("Zeile 0 wird verworfen", !script_error_parse("F11:0: Fehler").ok);
+    check("überlange Zahl läuft nicht über", !script_error_parse_line("F11:99999999999999: x").ok);
+
+    // Ganzer Fehlertext: die Kopfzeile steht vor dem Backtrace und gewinnt.
+    const std::string report =
+        "Script '007 - Game_Actor' Zeile 12: NoMethodError ist aufgetreten.\n"
+        "\n"
+        "undefined method 'foo'\n"
+        "\n"
+        "Backtrace:\n"
+        "  Script '007 - Game_Actor':12:in 'update'\n"
+        "  Script '089 - Main':4:in 'block in main'\n";
+    loc = script_error_parse(report);
+    check("erste brauchbare Angabe gewinnt", loc.ok && loc.line == 12 && loc.name == "007 - Game_Actor");
+    check("mehrzeiliger Text wird durchsucht", script_error_parse("\n\nF11:9: x").line == 9);
+    check("leerer Text liefert nichts", !script_error_parse("").ok);
+
+    // Auflösung gegen die Scriptliste.
+    const JsonValue doc = json_parse(R"({"scripts":[
+        {"name":"ohne autoload","code":"a"},
+        {"name":"000 - Game_Temp","code":"b","autoload":true,"xp_default":"000"},
+        {"name":"Projekt","code":"c","autoload":true},
+        {"name":"089 - Main","code":"d","autoload":true,"xp_default":"089"},
+        {"name":"Danach","code":"e","autoload":true}
+    ]})");
+    loc = script_error_parse_line("Script 'Projekt':1:in 'x'");
+    check("Name wird aufgelöst", script_error_resolve(doc, loc, 0) == 2);
+    loc = script_error_parse_line("Script 'Gibt es nicht':1:in 'x'");
+    check("unbekannter Name löst nicht auf", script_error_resolve(doc, loc, 0) == -1);
+    loc = script_error_parse_line("F11:2: x");
+    check("ohne Namen gilt das aktuelle Script", script_error_resolve(doc, loc, 3) == 3);
+    check("ungültiges aktuelles Script", script_error_resolve(doc, loc, 99) == -1);
+
+    // Section-Zählung wie load_project: nur autoload, XP 89 fehlt.
+    check("Section 0 ist der erste Autoload-Eintrag", script_error_section_index(doc, 0) == 1);
+    check("Section 1 überspringt Nicht-Autoload", script_error_section_index(doc, 1) == 2);
+    check("Section 2 überspringt XP 89", script_error_section_index(doc, 2) == 4);
+    check("Section hinter dem Ende", script_error_section_index(doc, 3) == -1);
+    check("negative Section", script_error_section_index(doc, -1) == -1);
+    loc = script_error_parse_line("Section002:5:in 'x'");
+    check("Section-Angabe wird aufgelöst", script_error_resolve(doc, loc, 0) == 4);
+    check("xp_default als Zahl zählt gleich", script_error_xp_number(json_parse("\"089\"")) == 89 &&
+          script_error_xp_number(json_parse("89")) == 89 && script_error_xp_number(json_parse("\"abc\"")) == 0);
+
+    // Zeilenbereich für Sprung und Markierung.
+    const std::string code = "eins\nzwei\ndrei\n";
+    std::size_t a = 0, b = 0;
+    check("Zeile 1 beginnt am Anfang", script_error_line_span(code, 1, a, b) && a == 0 && b == 4);
+    check("Zeile 2 ohne Zeilenende", script_error_line_span(code, 2, a, b) && a == 5 && b == 9);
+    check("letzte leere Zeile erreichbar", script_error_line_span(code, 4, a, b) && a == 15 && b == 15);
+    check("Zeile hinter dem Ende", !script_error_line_span(code, 5, a, b));
+    check("Zeile 0 gibt es nicht", !script_error_line_span(code, 0, a, b));
+    check("CRLF-Zeile endet vor dem CR", script_error_line_span("a\r\nbb\r\n", 1, a, b) && a == 0 && b == 1);
+    check("Sprungposition passt zur Anzeige", script_display_offset(code, 5) == 6);
+
+    // Die Syntaxprüfung liest nur ihre eigene Form: geprüfter Code kann selbst
+    // wie eine Backtrace-Zeile aussehen und darf die Zeile nicht verfälschen.
+    const std::string tricky = "  puts \"Script 'Fake':1:in 'x'\"\nF11:7: syntax error\n";
+    check("Syntaxprüfung nimmt die F11-Zeile", script_error_parse_syntax(tricky).line == 7);
+    check("Codeinhalt lenkt die Syntaxprüfung nicht ab", script_error_parse(tricky).line == 1);
+    check("Syntaxprüfung ohne F11 meldet nichts", !script_error_parse_syntax("kein Dateiname").ok);
+    check("Syntaxprüfung ignoriert Zeile 0", !script_error_parse_syntax("F11:0: x").ok);
 }
 
 // Härtetest an der echten Nutzlast: den 90 XP-Defaultscripts, die das Spiel
@@ -5337,6 +5423,7 @@ int main(int argc, char** argv) {
     script_syntax_tests();
     script_search_tests();
     script_replace_tests();
+    script_error_tests();
     script_replace_default_tests(wurzel);
     map_dialog_layout_tests();
     database_layout_tests();

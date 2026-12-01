@@ -35,6 +35,7 @@ struct ScriptDlgState {
     bool loaded = false, baseline_present = false, dirty = false, touched = false;
     bool syncing = false, ready = false, select_queued = false, select_delayed = false;
     bool rich = false;   // B6: Codebereich ist ein RichEdit (Syntaxfarben möglich)
+    int error_line = 0;  // B6: markierte Fehlerzeile des aktuellen Scripts (0 = keine)
 };
 static ScriptDlgState g_sc;
 
@@ -253,6 +254,7 @@ void sc_refresh_fields() {
     EnableWindow(GetDlgItem(g_sc.win, IDSC_APPLY), valid);
     EnableWindow(GetDlgItem(g_sc.win, IDSC_CHECK), valid && g_sc.before.code_editable);
     g_sc.touched = false;
+    g_sc.error_line = 0;   // B6: Fehlermarkierung gilt nur für das geladene Script
     sc_title();
     sc_layout();
     sc_cursor_update();
@@ -339,16 +341,20 @@ bool sc_flush_selection() {
 // B6: Sprung aus der Trefferliste. Offene Änderungen werden zuerst übernommen
 // (wie beim Klick in die Scriptliste), damit nichts verloren geht. Die
 // Byte-Position des Treffers wird in die CRLF-Anzeige des Felds umgesetzt.
-bool sc_jump_to_hit(ScriptSearchHit hit, const std::string& needle) {
+// Script auswählen und anzeigen; offene Änderungen werden vorher übernommen.
+// Gemeinsamer Weg für Trefferliste und Fehlerzeile.
+bool sc_show_script(int index) {
     if (!g_sc.win || !g_sc.loaded || !sc_flush_selection()) return false;
     const JsonValue* list = sc_list();
-    if (!list || hit.script >= list->arr.size()) return false;
-    const JsonValue& item = list->arr[hit.script];
-    if (!item.is_obj()) { sc_status("Dieser Eintrag ist kein Script — Sprung nicht möglich"); return false; }
+    if (!list || index < 0 || static_cast<std::size_t>(index) >= list->arr.size()) return false;
+    if (!list->arr[static_cast<std::size_t>(index)].is_obj()) {
+        sc_status("Dieser Eintrag ist kein Script — Sprung nicht möglich");
+        return false;
+    }
     if (!sc_apply()) return false;
-    if (static_cast<int>(hit.script) != g_sc.sel) {
-        listbox_select_data(g_sc.list, static_cast<LPARAM>(hit.script));
-        g_sc.sel = static_cast<int>(hit.script);
+    if (index != g_sc.sel) {
+        listbox_select_data(g_sc.list, static_cast<LPARAM>(index));
+        g_sc.sel = index;
         sc_refresh_list();
         sc_refresh_fields();
     }
@@ -356,6 +362,12 @@ bool sc_jump_to_hit(ScriptSearchHit hit, const std::string& needle) {
         sc_status("Script ist geschützt — die Fundstelle kann nicht angezeigt werden");
         return false;
     }
+    return true;
+}
+
+bool sc_jump_to_hit(ScriptSearchHit hit, const std::string& needle) {
+    if (hit.script > 0x7FFFFFFFu) return false;
+    if (!sc_show_script(static_cast<int>(hit.script))) return false;
     const JsonValue* current = sc_item();
     if (!current) return false;
     const ScriptForm stored = script_form_read(*current);
@@ -371,6 +383,60 @@ bool sc_jump_to_hit(ScriptSearchHit hit, const std::string& needle) {
     sc_cursor_update();
     sc_status("Zeile " + std::to_string(hit.line) + "  ·  Spalte " + std::to_string(hit.column));
     return true;
+}
+
+// B6: Fehlerzeile markieren und anspringen. Gerechnet wird auf dem Text, wie er
+// im Feld steht (der Prüfling kann ungespeichert sein), und die Byte-Position
+// wird in die UTF-16-Anzeige umgesetzt.
+bool sc_mark_error_line(int line, const std::string& why) {
+    if (!g_sc.code || line < 1) return false;
+    std::string code;
+    if (!control_text_strict(g_sc.code, code)) return false;
+    std::size_t begin = 0, end = 0;
+    if (!script_error_line_span(code, line, begin, end)) {
+        g_sc.error_line = 0;
+        sc_cursor_update();
+        sc_status("Zeile " + std::to_string(line) + " gibt es in diesem Script nicht");
+        return false;
+    }
+    g_sc.error_line = line;
+    const std::size_t a = script_display_offset(code, begin);
+    const std::size_t b = script_display_offset(code, end);
+    SendMessageW(g_sc.code, EM_SETSEL, static_cast<WPARAM>(a), static_cast<LPARAM>(b));
+    SendMessageW(g_sc.code, EM_SCROLLCARET, 0, 0);
+    SetFocus(g_sc.code);
+    sc_cursor_update();
+    sc_status(why + "  ·  Zeile " + std::to_string(line));
+    return true;
+}
+
+// B6: Strg+G — Zeilennummer oder eingefügte Meldung aus dem Script-Fehlerfenster.
+void sc_goto_error() {
+    if (!g_sc.win || !g_sc.loaded) return;
+    if (!sc_flush_selection()) return;
+    std::wstring input;
+    if (!editor_prompt_text(g_sc.win, L"Zur Fehlerzeile springen",
+            L"Zeilennummer oder Meldung aus „Rune3D - Script-Fehler“ einfügen:", input, input))
+        return;
+    const std::string text = wide_to_utf8(input);
+    const ScriptErrorLocation loc = script_error_parse(text);
+    if (!loc.ok) {
+        data_prompt(g_sc.win, L"Die Eingabe enthält keine Zeilennummer.\n\n"
+                              L"Erlaubt sind z. B. „12“, „F11:12: …“, "
+                              L"„Script 'Name':12:in 'update'“ oder die ganze Meldung.",
+                    L"Fehlerzeile", MB_OK | MB_ICONINFORMATION);
+        return;
+    }
+    const int index = script_error_resolve(g_sc.root, loc, g_sc.sel);
+    if (index < 0) {
+        const std::string msg = loc.source == ScriptErrorSource::Name
+            ? "Ein Script namens „" + loc.name + "“ gibt es in diesem Projekt nicht."
+            : "Die Angabe lässt sich keinem Script zuordnen.";
+        data_prompt(g_sc.win, utf8_to_wide(msg).c_str(), L"Fehlerzeile", MB_OK | MB_ICONWARNING);
+        return;
+    }
+    if (!sc_show_script(index)) return;
+    sc_mark_error_line(loc.line, loc.source == ScriptErrorSource::Name ? loc.name : "Fehlerzeile");
 }
 
 void sc_queue_selection() {
@@ -503,6 +569,9 @@ void sc_check_syntax() {
         sc_status("Ruby-Syntaxprüfung meldet einen Fehler");
         const std::wstring text = L"Prüfung ohne Ausführung:\r\n\r\n" + utf8_to_wide(message);
         data_prompt(g_sc.win, text.c_str(), L"Ruby-Syntax", MB_OK | MB_ICONWARNING);
+        // B6: nach dem Bestätigen zur gemeldeten Zeile springen und sie markieren.
+        const ScriptErrorLocation loc = script_error_parse_syntax(message);
+        if (loc.ok) sc_mark_error_line(loc.line, "Syntaxfehler");
     }
 }
 
@@ -586,7 +655,16 @@ LRESULT CALLBACK sc_gutter_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
                 }
                 if (y >= rc.bottom) break;
                 RECT row{0, y, rc.right - main_layout_scale(7, g_sc.dpi), y + height};
-                SetTextColor(dc, line == active ? RGB(42, 77, 120) : RGB(115, 125, 138));
+                // B6: die gemeldete Fehlerzeile fällt in der Randspalte auf.
+                if (g_sc.error_line > 0 && line + 1 == g_sc.error_line) {
+                    HBRUSH mark = CreateSolidBrush(RGB(253, 235, 235));
+                    RECT band{0, y, rc.right, y + height};
+                    FillRect(dc, &band, mark ? mark : GetSysColorBrush(COLOR_BTNFACE));
+                    if (mark) DeleteObject(mark);
+                    SetTextColor(dc, RGB(170, 20, 20));
+                } else {
+                    SetTextColor(dc, line == active ? RGB(42, 77, 120) : RGB(115, 125, 138));
+                }
                 wchar_t label[32]; std::swprintf(label, 32, L"%d", line + 1);
                 DrawTextW(dc, label, -1, &row, DT_RIGHT | DT_SINGLELINE | DT_NOPREFIX | DT_NOCLIP);
             }
@@ -754,8 +832,14 @@ LRESULT CALLBACK sc_code_subclass(HWND h, UINT msg, WPARAM wp, LPARAM lp, UINT_P
         return 0;
     }
     if (msg == WM_KEYDOWN && wp == VK_F3) { sc_find_next(); return 0; }
-    if (msg == WM_CHAR && ((wp == 6 && (GetKeyState(VK_CONTROL) & 0x8000)) ||
-                           (wp == 8 && (GetKeyState(VK_CONTROL) & 0x8000)))) return 0;   // Strg+F/H ohne Zeichen
+    // B6: Strg+G = zur Fehlerzeile (Zeilennummer oder eingefügte Meldung).
+    if (msg == WM_KEYDOWN && wp == 'G' && (GetKeyState(VK_CONTROL) & 0x8000)) {
+        sc_goto_error();
+        return 0;
+    }
+    // Strg+F/H/G dürfen kein Steuerzeichen in den Code schreiben (6/8/7).
+    if (msg == WM_CHAR && (GetKeyState(VK_CONTROL) & 0x8000) &&
+        (wp == 6 || wp == 8 || wp == 7)) return 0;
     if (msg == WM_CHAR && wp == L'\t') {
         sc_indent_selection((GetKeyState(VK_SHIFT) & 0x8000) != 0);
         return 0;
@@ -1014,7 +1098,7 @@ void open_script_editor() {
     g_sc.autoload = sc_control(L"Button",
         L"Als RGSS-Startscript ausführen (XP-Defaultscripts und 089 - Main bleiben geschützt)",
         WS_TABSTOP | BS_AUTOCHECKBOX, IDSC_AUTOLOAD);
-    sc_control(L"Static", L"Ruby / RGSS   ·   Strg+F: suchen   ·   Strg+H: ersetzen   ·   F3: weiter   ·   Tab: ein-/ausrücken   ·   Strg+S: speichern", 0, IDSC_CODE_LABEL);
+    sc_control(L"Static", L"Ruby / RGSS   ·   Strg+F: suchen   ·   Strg+H: ersetzen   ·   F3: weiter   ·   Strg+G: Fehlerzeile   ·   Tab: ein-/ausrücken   ·   Strg+S: speichern", 0, IDSC_CODE_LABEL);
     g_sc.gutter = sc_control(gutter.lpszClassName, nullptr, 0, IDSC_GUTTER);
     const wchar_t* code_class = sc_code_class();
     g_sc.rich = sc_richedit_available();

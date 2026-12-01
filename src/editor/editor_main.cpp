@@ -71,6 +71,7 @@
 #include "editor/script_layout.h"    // B5: Reflow-Layout des Script-Editors (F11)
 #include "editor/script_syntax.h"    // B6: RGSS-Tokenizer und Palette
 #include "editor/script_search.h"    // B6: Suche über alle Scripts
+#include "editor/script_error.h"     // B6: Fehlerzeile aus Prüfung und Backtrace
 #include "editor/map_dialog_layout.h" // B5: Inhaltsflächen F2 / Neue Karte
 #include "editor/event_rules.h"
 #include "editor/listbox_win.h"
@@ -674,6 +675,81 @@ bool editor_prompt_int(HWND owner, const wchar_t* title, const wchar_t* label, i
     IntPromptState st{ initial, false };
     const INT_PTR res = DialogBoxIndirectParamW(GetModuleHandleW(nullptr),
         reinterpret_cast<const DLGTEMPLATE*>(t.data()), owner, int_prompt_proc,
+        reinterpret_cast<LPARAM>(&st));
+    if (res == IDOK && st.ok) { out = st.value; return true; }
+    return false;
+}
+
+// B6: kleiner modaler Text-Dialog für mehrzeilige Eingabe — gedacht zum
+// Einfügen der Meldung aus „Rune3D - Script-Fehler“ (Strg+G im Script-Editor).
+// Gleicher Aufbau wie editor_prompt_int, nur mit ES_MULTILINE und mehr Höhe.
+struct TextPromptState { std::wstring value; bool ok = false; };
+
+static INT_PTR CALLBACK text_prompt_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
+    TextPromptState* st = reinterpret_cast<TextPromptState*>(GetWindowLongPtrW(h, GWLP_USERDATA));
+    if (msg == WM_INITDIALOG) {
+        st = reinterpret_cast<TextPromptState*>(lp);
+        SetWindowLongPtrW(h, GWLP_USERDATA, lp);
+        SetDlgItemTextW(h, 1001, st->value.c_str());
+        SendDlgItemMessageW(h, 1001, EM_SETLIMITTEXT, 65536, 0);
+        SendDlgItemMessageW(h, 1001, EM_SETSEL, 0, -1);
+        SetFocus(GetDlgItem(h, 1001));
+        return FALSE;
+    }
+    if (!st) return FALSE;
+    if (msg == WM_COMMAND) {
+        const int id = LOWORD(wp);
+        if (id == IDOK) {
+            const int length = static_cast<int>(SendDlgItemMessageW(h, 1001, WM_GETTEXTLENGTH, 0, 0));
+            if (length < 0) { st->ok = false; EndDialog(h, IDCANCEL); return TRUE; }
+            std::wstring text(static_cast<size_t>(length) + 1, L'\0');
+            const int copied = GetDlgItemTextW(h, 1001, text.data(), length + 1);
+            text.resize(static_cast<size_t>(std::max(0, copied)));
+            st->value = std::move(text);
+            st->ok = true;
+            EndDialog(h, IDOK);
+            return TRUE;
+        }
+        if (id == IDCANCEL) { st->ok = false; EndDialog(h, IDCANCEL); return TRUE; }
+    }
+    if (msg == WM_CLOSE) { st->ok = false; EndDialog(h, IDCANCEL); return TRUE; }
+    return FALSE;
+}
+
+bool editor_prompt_text(HWND owner, const wchar_t* title, const wchar_t* label,
+                        const std::wstring& initial, std::wstring& out) {
+    std::vector<BYTE> t;
+    auto put16 = [&](WORD w) { t.insert(t.end(), reinterpret_cast<BYTE*>(&w), reinterpret_cast<BYTE*>(&w) + 2); };
+    auto put32 = [&](DWORD d) { while (t.size() % 4) t.push_back(0); t.insert(t.end(), reinterpret_cast<BYTE*>(&d), reinterpret_cast<BYTE*>(&d) + 4); };
+    auto putsz = [&](const wchar_t* s) { do { put16(static_cast<WORD>(*s)); } while (*s++); };
+    auto item = [&](DWORD style, int x, int y, int cx, int cy, WORD id, WORD cls, const wchar_t* text) {
+        while (t.size() % 4) t.push_back(0);
+        put32(style); put32(0);
+        put16(static_cast<WORD>(x)); put16(static_cast<WORD>(y));
+        put16(static_cast<WORD>(cx)); put16(static_cast<WORD>(cy));
+        put16(id);
+        put16(0xFFFF); put16(cls);
+        if (text) putsz(text); else put16(0x0000);
+        put16(0);
+    };
+    put32(DS_SETFONT | DS_MODALFRAME | DS_CENTER | WS_POPUP | WS_CAPTION | WS_SYSMENU);
+    put32(0);
+    put16(4);
+    put16(0); put16(0); put16(280); put16(122);
+    put16(0); put16(0);
+    putsz(title);
+    put16(8); putsz(L"MS Shell Dlg");
+    item(SS_LEFT | WS_GROUP, 8, 8, 264, 18, 1002, 0x0082, label);
+    // Bewusst ohne ES_WANTRETURN: Enter soll „OK“ auslösen. Eingefügter
+    // mehrzeiliger Text behält seine Zeilenumbrüche trotzdem.
+    item(ES_MULTILINE | ES_AUTOVSCROLL | WS_VSCROLL | WS_BORDER | WS_TABSTOP,
+         8, 30, 264, 62, 1001, 0x0081, nullptr);
+    item(BS_DEFPUSHBUTTON | WS_TABSTOP, 160, 100, 50, 14, IDOK, 0x0080, L"OK");
+    item(BS_PUSHBUTTON | WS_TABSTOP, 218, 100, 54, 14, IDCANCEL, 0x0080, L"Abbrechen");
+
+    TextPromptState st{ initial, false };
+    const INT_PTR res = DialogBoxIndirectParamW(GetModuleHandleW(nullptr),
+        reinterpret_cast<const DLGTEMPLATE*>(t.data()), owner, text_prompt_proc,
         reinterpret_cast<LPARAM>(&st));
     if (res == IDOK && st.ok) { out = st.value; return true; }
     return false;
