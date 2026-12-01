@@ -213,5 +213,84 @@ check('parameter_kurve ohne Angaben ist nil') do
   Party.parameter_kurve(Party.find('ohne')).nil?
 end
 
+# --- XP-Lernliste der Klasse (Game_Actor#setup/level_up) --------------------
+# Database-Attrappe: class_def/skill_def lesen Database.database. Die Lernliste
+# steht in classes[].learnings ({level, skill_id}); skill_id darf ID oder Name.
+module Database
+  @db = {}
+  class << self
+    attr_accessor :db
+    def database = @db
+  end
+end
+LERN_DB = {
+  'actors' => [
+    { 'id' => 'magier', 'name' => 'Magier', 'class_id' => 'mage', 'level' => 1,
+      'hp' => 80, 'mp' => 40, 'atk' => 6, 'def' => 5, 'spi' => 12, 'agi' => 7,
+      'skills' => ['funke'] },
+    { 'id' => 'kurvenmagier', 'name' => 'Kurvenmagier', 'class_id' => 'mage', 'level' => 1,
+      'hp' => 80, 'mp' => 40, 'atk' => 6, 'def' => 5, 'spi' => 12, 'agi' => 7,
+      'parameters' => { 'max_hp' => [80, 90, 100, 110, 120], 'max_mp' => [40, 45, 50, 55, 60],
+                        'str' => [6, 7, 8, 9, 10], 'dex' => [5, 6, 7, 8, 9],
+                        'int' => [12, 14, 16, 18, 20], 'agi' => [7, 8, 9, 10, 11] } },
+    { 'id' => 'ohneklasse', 'name' => 'Ohne', 'level' => 1, 'hp' => 50, 'mp' => 0 },
+  ],
+  'classes' => [
+    { 'id' => 'mage', 'name' => 'Mage', 'learnings' => [
+      { 'level' => 1, 'skill_id' => 'funke' },
+      { 'level' => 2, 'skill_id' => 'feuerball' },
+      { 'level' => 3, 'skill_id' => 'Eislanze' },   # Name statt ID
+      { 'level' => 5, 'skill_id' => 'meteor' },
+    ] },
+  ],
+  'skills' => [
+    { 'id' => 'funke', 'name' => 'Funke' },
+    { 'id' => 'feuerball', 'name' => 'Feuerball' },
+    { 'id' => 'eislanze', 'name' => 'Eislanze' },
+    { 'id' => 'meteor', 'name' => 'Meteor' },
+  ],
+}
+Database.db = LERN_DB
+Party.setup(LERN_DB)
+puts '== XP-Lernliste der Klasse =='
+check('Setup lernt Klassen-Fertigkeiten bis zur Startstufe (Stufe 1)') do
+  Party.skills('magier') == ['funke']
+end
+check('Aufstieg auf Stufe 2 lernt Feuerball') do
+  Party.level_up!(Party.find('magier'))
+  Party.skills('magier').include?('feuerball')
+end
+check('Aufstieg auf Stufe 3 lernt Eislanze (Name wird zur ID aufgelöst)') do
+  Party.level_up!(Party.find('magier'))
+  Party.skills('magier').include?('eislanze')
+end
+check('Stufe 4 hat keine Lernung - keine neue Fertigkeit') do
+  vorher = Party.skills('magier').dup
+  Party.level_up!(Party.find('magier'))
+  Party.skills('magier') == vorher
+end
+check('Stufe 5 lernt Meteor') do
+  Party.level_up!(Party.find('magier'))
+  Party.skills('magier').include?('meteor')
+end
+check('Kurven-Aufstieg lernt ebenfalls (level_up_aus_kurve)') do
+  Party.level_up!(Party.find('kurvenmagier'))
+  Party.skills('kurvenmagier').include?('feuerball')
+end
+check('Held ohne Klasse lernt nichts') do
+  Party.level_up!(Party.find('ohneklasse'))
+  Party.skills('ohneklasse').empty?
+end
+check('Setup mit Startstufe 3 lernt alle Lernungen bis dahin') do
+  tief = Marshal.load(Marshal.dump(LERN_DB))
+  tief['actors'][0]['level'] = 3
+  Database.db = tief
+  Party.setup(tief)
+  Party.skills('magier') == %w[funke feuerball eislanze]
+end
+check('keine doppelten Fertigkeiten (Startliste + Lernung)') do
+  Party.skills('magier').uniq.size == Party.skills('magier').size
+end
+
 puts($fail.zero? ? '== LEVEL-UP-TEST: ALLES GRÜN ==' : "== #{$fail} FEHLER ==")
 exit($fail.zero? ? 0 : 1)

@@ -204,6 +204,7 @@ class Party
     hp_plus = [(actor.max_hp.to_i * 0.08).round, 1].max
     mp_plus = actor.max_mp.to_i.positive? ? [(actor.max_mp.to_i * 0.08).round, 1].max : 0
     actor.level = neue_stufe
+    lernen_bei_stufe(actor, neue_stufe)   # XP: Klassen-Fertigkeiten dieser Stufe
     actor.max_hp = actor.max_hp.to_i + hp_plus
     actor.max_mp = actor.max_mp.to_i + mp_plus
     %i[atk def spi agi].each do |wert|
@@ -221,6 +222,7 @@ class Party
 
   def self.level_up_aus_kurve(actor, stufe, kurve)
     actor.level = stufe
+    lernen_bei_stufe(actor, stufe)        # XP: Klassen-Fertigkeiten dieser Stufe
     hp = kurven_wert(kurve, 'max_hp', stufe)
     mp = kurven_wert(kurve, 'max_mp', stufe)
     actor.max_hp = [hp.to_i, 1].max if hp
@@ -301,6 +303,8 @@ class Party
       next if id.empty?
       @skills[id] = Array(h['skills']).map(&:to_s).reject(&:empty?).uniq
     end
+    # XP Game_Actor#setup: dazu die Klassen-Fertigkeiten BIS zur Startstufe.
+    @katalog.each { |a| lernen_bei_stufe(a, a.level, bis: true) }
     @gold = (db['gold'] || 0).to_i
     @steps = 0   # F3: XP Game_Party#steps - zählt die Schritte des Helden
     # B5: Startparty aus dem System-Register (F9 `party`, XP `party_members`).
@@ -412,6 +416,31 @@ class Party
     skill = skill_id.to_s
     return false if id.nil? || id.empty? || skill.empty?
     skills(actor).delete(skill) ? true : false
+  end
+
+  # XP Game_Actor: Fertigkeiten der Klasse lernen. Die Lernliste steht in
+  # database.json (classes[].learnings: [{level, skill_id}]); skill_id darf
+  # eine Skill-ID oder ein Name sein. `bis: true` (Setup) lernt alle Lernungen
+  # BIS zur Startstufe, sonst (Aufstieg) genau die der erreichten Stufe.
+  # Ohne Klasse/Lernliste passiert nichts - Altdaten wirken unverändert.
+  def self.lernen_bei_stufe(actor, stufe, bis: false)
+    key = actor.respond_to?(:class_id) ? actor.class_id.to_s : ''
+    key = actor.klass.to_s if key.empty? && actor.respond_to?(:klass)
+    klasse = class_def(key)
+    return unless klasse.is_a?(Hash)
+
+    Array(klasse['learnings']).each do |lernung|
+      next unless lernung.is_a?(Hash)
+
+      lern_stufe = lernung['level'].to_i
+      next unless bis ? lern_stufe <= stufe.to_i : lern_stufe == stufe.to_i
+
+      skill = lernung['skill_id'] || lernung['skill']
+      next if skill.nil? || skill.to_s.empty?
+
+      defi = skill_def(skill)
+      learn_skill(actor, defi ? defi['id'] : skill)
+    end
   end
 
   # Definition aus database.json auflösen; Events dürfen ID oder Namen nennen.

@@ -1770,6 +1770,17 @@ gegen `database.json` auf; `Party.learn_skill`/`forget_skill` und die Actor-/
 RGSS-/Script-Helfer halten die Skill-IDs im bestehenden Spielstand-Snapshot.
 MapCheck validiert Skill, Ziel und Modus. Tests: `tools/actor_skill_test.rb`.
 
+**XP-Lernliste der Klasse (A9-Nachzug):** Wie `Game_Actor#setup`/`#level_up`
+lernt ein Held die Fertigkeiten seiner Klasse. Die Lernliste steht in
+`database.json` unter `classes[].learnings` (`[{level, skill_id}]`,
+`skill_id` als ID oder Name). `Party.lernen_bei_stufe(actor, stufe, bis:)`
+lernt beim Setup alle Lernungen **bis** zur Startstufe (`bis: true`) und
+beim Aufstieg (`level_up!` wie `level_up_aus_kurve`) genau die der erreichten
+Stufe; doppelte Einträge ignoriert `learn_skill`. Ohne Klasse/Lernliste
+passiert nichts (Altdaten unverändert). Offen: ein F9-Feld, das die
+Lernliste pflegt. Tests: `tools/level_up_test.rb` (Block „XP-Lernliste der
+Klasse").
+
 Im Kampf wählt `Fertigkeit` (zweiter Befehl, XP-Reihenfolge) aus den
 gelernten Skills; das Fenster zeigt Name und MP-Kosten, zu teure Skills
 erscheinen gedimmt und werden mit Log-Zeile verweigert. `self`-Skills

@@ -180,9 +180,10 @@ Bereiche: `Engine`, `Editor`, `Ruby`, `Tests`, `Werkzeuge`, `Doku`.
 - erledigt (B5): `tilesets` ist eine benannte Boden-Vorlage (`terrain.tileset`,
   sonst die erste Vorlage); `texture`/`tile` füllen die Lücken der Karte
   (`game/engine/tilesets.rb`).
-- Restlücken: Textur-Partikel für `animations.sheet`, ein Vorlagen-Wähler in F7
-  (bisher wird `terrain.tileset` in der Karte gepflegt) und die XP-Lernliste der
-  Klasse beim Stufenaufstieg (`Party.level_up!`) — F9 hat dafür noch kein Feld.
+- Restlücken: Textur-Partikel für `animations.sheet` und ein Vorlagen-Wähler in
+  F7 (bisher wird `terrain.tileset` in der Karte gepflegt). Die XP-Lernliste der
+  Klasse beim Stufenaufstieg ist seit A9-Nachzug in der Engine umgesetzt
+  (`Party.lernen_bei_stufe`); offen bleibt nur das F9-Feld, das sie pflegt.
   Die typisierte Schicht aus Etappe 40 (`game/engine/rpg/`) zeigt das Zielmodell,
   ist aber nicht angeschlossen.
 - Betroffene Stellen: `src/editor/database_catalog.h` (Register-Status),
@@ -534,6 +535,17 @@ Bereiche: `Engine`, `Editor`, `Ruby`, `Tests`, `Werkzeuge`, `Doku`.
 - Gefunden in: Runde 12 (Y4-Nachgang).
 
 ## Erledigt
+### [Engine] XP-Lernliste der Klasse wirkte nicht beim Stufenaufstieg — erledigt (A9-Nachzug)
+- Symptom: `classes[].learnings` war im Datenmodell vorhanden (RPG::Class,
+  Loader), aber `Party.level_up!`/`setup` lernte darüber keine Fertigkeiten —
+  ein Held bekam seine Klassen-Fertigkeiten nie automatisch.
+- Fix: `Party.lernen_bei_stufe(actor, stufe, bis:)` lernt beim Setup alle
+  Lernungen bis zur Startstufe und beim Aufstieg (beide Pfade: prozentual und
+  Parameterkurve) genau die der neuen Stufe; `skill_id` darf ID oder Name sein
+  (Auflösung über `skill_def`). Abwärtskompatibel: ohne Klasse/Lernliste nichts.
+- Offen (Folgeschritt): ein F9-Feld, das die Lernliste pflegt.
+- Betroffene Stellen: `game/engine/party.rb`, `tools/level_up_test.rb`.
+
 ### [Editor/Engine] F10-Problemliste ohne Severity-Filter — erledigt (B8, Teil)
 - Symptom: Der Probleme-Dialog (F10) listete alle Meldungen ungefiltert; keine
   Unterscheidung Fehler/Warnung, keine Ort-Information für einen Sprung zum

@@ -749,9 +749,13 @@ die gewählte Form steht in `editor_settings.json`. Tests: `tools/json_test.cpp`
     Scripte; die gemalten Flächen bleiben in `terrain.splats` der Karte.
     Kopflos geprüft in `tools/tilesets_test.rb` und im Bodenaufbau von
     `tools/menu_test.rb`.
-  - Offen im Umfeld: die XP-Lernliste der Klasse (F9 hat dafür noch kein Feld),
-    Textur-Partikel für `animations.sheet` und ein Vorlagen-Wähler in F7
-    (bisher wird `terrain.tileset` in der Karte gepflegt).
+  - ✅ **XP-Lernliste der Klasse** in der Engine: `Party.lernen_bei_stufe`
+    lernt beim Setup alle Klassen-Fertigkeiten bis zur Startstufe und beim
+    Aufstieg (`level_up!`/`level_up_aus_kurve`) genau die der neuen Stufe
+    (`classes[].learnings`, `skill_id` als ID oder Name; kopflos geprüft in
+    `tools/level_up_test.rb`). Offen: ein F9-Feld, das die Lernliste pflegt.
+  - Offen im Umfeld: Textur-Partikel für `animations.sheet` und ein
+    Vorlagen-Wähler in F7 (bisher wird `terrain.tileset` in der Karte gepflegt).
   - ✅ **Doppelklick** auf einen Eintrag stellt den Fokus ins erste bearbeitbare
     Formularfeld; **Rechtsklick** öffnet ein Kontextmenü Neu/Kopieren/Löschen
     (Kopieren dupliziert mit neuer freier ID, portabel `database_duplicate_entry`,
