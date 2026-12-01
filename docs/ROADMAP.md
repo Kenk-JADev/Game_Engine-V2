@@ -591,9 +591,10 @@ die gewählte Form steht in `editor_settings.json`. Tests: `tools/json_test.cpp`
 
 - **Heute:** Neu/Umbenennen/Löschen, Doppelklick = Eigenschaften, Rechtsklick
   wählt; Ein-/Ausrücken per Tab/Kontextmenü; ✅ **Drag&Drop-Umhängen**;
-  ✅ **Als Startkarte festlegen**; ✅ **Neue Karte als Unterkarte**.
+  ✅ **Als Startkarte festlegen**; ✅ **Neue Karte als Unterkarte**;
+  ✅ **Kopieren/Einfügen**.
 - **Ausbau (XP-Verhalten):**
-  - Rechtsklick: ✅ Neue Karte als Unterkarte, **Kopieren/Einfügen**, Löschen,
+  - Rechtsklick: ✅ Neue Karte als Unterkarte, ✅ Kopieren/Einfügen, Löschen,
     Eigenschaften, ✅ Startkarte festlegen.
   - ✅ **Karten per Drag&Drop umhängen** (Elternkarte wechseln): Ziehen eines
     Knotens hängt den ganzen Teilbaum als Kind der Zielkarte ein (direkt hinter
@@ -615,6 +616,11 @@ die gewählte Form steht in `editor_settings.json`. Tests: `tools/json_test.cpp`
     hinter die Elternkarte gehängt (Tiefe = Eltern+1, dieselbe Zielrechnung wie
     Drag&Drop, `maptree_move` speichert Tiefen + Reihenfolge). Nur aktiv, wenn
     die Elternkarte noch Platz in der Tiefe hat.
+  - ✅ **Kopieren/Einfügen** (Rechtsklick): „Karte kopieren" merkt die Quelle in
+    der Ablage; „Karte einfügen" legt eine neue Kartendatei mit frischer ID an
+    (Inhalt der Quelle, Name + „ (Kopie)") und hängt sie als Geschwister auf
+    gleicher Tiefe hinter den Quellen-Teilbaum (`maptree_move`, speichert Tiefen
+    + Reihenfolge). Mehrfaches Einfügen möglich; die Kopie wird aktuell.
   - Karten-Gruppen/Ordner, Startkarte fett (✅), Icon je Karte.
   - Mehrfachauswahl für Löschen/Verschieben.
 

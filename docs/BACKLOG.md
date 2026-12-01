@@ -562,7 +562,14 @@ Bereiche: `Engine`, `Editor`, `Ruby`, `Tests`, `Werkzeuge`, `Doku`.
   die Elternkarte vor; nach dem Anlegen hängt `apply_new_from_dlg` die neue Karte
   mit derselben Zielrechnung wie Drag&Drop hinter die Elternkarte (Tiefe =
   Eltern+1, `maptree_move` speichert Tiefen + Reihenfolge). Stub-geprüft.
-- Offen (Folgeschritte): Kopieren/Einfügen, Mehrfachauswahl.
+- **Kopieren/Einfügen:** „Karte kopieren" legt die Quelldatei in `g.map_clipboard`;
+  `maptree_paste` liest die Quelle (nach `prepare_map_departure`), erzeugt eine
+  frische `weltNN`-ID, setzt Name + „ (Kopie)", schreibt eine neue Karte (darf
+  keine bestehende ersetzen) und hängt sie als Geschwister gleicher Tiefe hinter
+  den Quellen-Teilbaum (`maptree_move`). Mehrfaches Einfügen möglich. Stub-geprüft
+  (Geschwister von Wurzel/Blatt, großer Teilbaum) + Compile-Stub mit echten
+  Signaturen.
+- Offen (Folgeschritte): Mehrfachauswahl.
 - Betroffene Stellen: `src/editor/map_tree.h`, `src/editor/editor_main.cpp`,
   `tools/editor_workflow_test.cpp`.
 

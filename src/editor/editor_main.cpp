@@ -221,6 +221,8 @@ enum {
     IDM_TREE_OUTDENT  = 3115,
     IDM_TREE_SETSTART = 3116,   // B3: Karte als Projekt-Startkarte festlegen
     IDM_TREE_NEWCHILD = 3117,   // B3: Neue Karte als Unterkarte der markierten Karte
+    IDM_TREE_COPY     = 3118,   // B3: Karte kopieren
+    IDM_TREE_PASTE    = 3119,   // B3: kopierte Karte einfügen
 };
 
 // ------------------------------------------------------------ Prefabs
@@ -398,6 +400,7 @@ struct Editor {
     std::vector<std::string> map_names;   // Anzeigenamen
     std::vector<int> map_depth;           // Z8: Einrücktiefe im Kartenbaum
     std::string map_new_parent;           // B3: Eltern-Datei für "Neue Unterkarte" (leer = oberste Ebene)
+    std::string map_clipboard;            // B3: kopierte Karten-Datei für Einfügen (leer = nichts kopiert)
     int cur_map = -1;
     std::uint64_t map_epoch = 0, project_epoch = 0; // auch A → B → A erkennen
     rune::editor::EditorLayer layer = rune::editor::EditorLayer::Objects; // Etappe 30
@@ -809,6 +812,7 @@ bool maptree_indent(int delta);
 bool maptree_move(int von, int nach, int neue_tiefe);   // B3: Drag&Drop-Umhängen
 void maptree_drag_drop(int von);                        // B3: modale Zieh-Schleife
 void maptree_set_start(int index);                      // B3: Karte als Startkarte
+void maptree_paste();                                   // B3: kopierte Karte als Geschwister einfügen
 bool map_tree_save();
 int maptree_selected();
 void maptree_update_buttons();
@@ -3868,6 +3872,101 @@ void maptree_set_start(int index) {
     maptree_select_index(index);
     status_mode((L"Startkarte festgelegt: " + utf8_to_wide(g.map_names[static_cast<size_t>(index)])).c_str());
     core::log_info("Startkarte festgelegt: " + map_id);
+}
+
+// B3: Kopierte Karte als Geschwister hinter dem Teilbaum der Quelle einfügen.
+// Legt eine neue Kartendatei mit frischer ID an (Inhalt der Quelle, Name +
+// " (Kopie)"), lädt sie und hängt sie auf gleicher Tiefe hinter die Quelle.
+// maptree_move speichert Tiefen + Reihenfolge; die neue Karte bleibt aktuell.
+void maptree_paste() {
+    if (g.props_dlg || g.map_clipboard.empty()) return;
+    const std::string source = g.map_clipboard;
+    const auto sit = std::find(g.map_files.begin(), g.map_files.end(), source);
+    if (sit == g.map_files.end()) {
+        g.map_clipboard.clear();
+        status_mode(L"Einfügen nicht möglich: die kopierte Karte existiert nicht mehr");
+        return;
+    }
+    const int source_index = static_cast<int>(sit - g.map_files.begin());
+    const int source_depth = source_index < static_cast<int>(g.map_depth.size())
+                                 ? g.map_depth[static_cast<size_t>(source_index)] : 0;
+    // Aktuelle Karte zuerst sichern (wie beim Anlegen); danach die Quelle lesen,
+    // damit ungespeicherte Änderungen der Quelle in der Kopie landen.
+    if (g.cur_map >= 0 && !prepare_map_departure()) return;
+    const std::string previous = g.cur_map >= 0 && g.cur_map < static_cast<int>(g.map_files.size())
+                                     ? g.map_files[static_cast<size_t>(g.cur_map)] : std::string();
+    DocumentStore rstore;
+    DocumentSnapshot rsnap;
+    if (rstore.open(g.root, g.project_name, true, source) != assets::Result::Ok ||
+        rstore.observe(rsnap) != assets::Result::Ok || !rsnap.present) {
+        status_mode(L"Einfügen nicht möglich: die kopierte Karte ist nicht lesbar");
+        return;
+    }
+    JsonValue map;
+    if (!project_start_parse(rsnap.bytes, map) || !map.is_obj()) {
+        data_prompt(g.main, L"Die kopierte Karte ist kein gültiges Kartenobjekt.",
+                    L"Karte einfügen", MB_OK | MB_ICONERROR);
+        return;
+    }
+    // Nächste freie ID: welt01, welt02, ... (wie "Neue Karte").
+    int n = 1;
+    std::string id;
+    char buf[32];
+    do {
+        std::snprintf(buf, sizeof(buf), "welt%02d", n++);
+        id = buf;
+    } while (std::find(g.map_files.begin(), g.map_files.end(), id + ".json") != g.map_files.end() ||
+             file_path_exists(g.project_dir + "\\maps\\" + id + ".json"));
+    const JsonValue* name = map.find("name");
+    const std::string base = name && name->is_str() ? name->str : map_file_id(source);
+    map.set("name", JsonValue::make_str(base + " (Kopie)"));
+    if (!editor_json_utf8(map) || !editor_json_serializable(map)) {
+        data_prompt(g.main, L"Die Kopie enthält ungültiges Unicode oder eine nicht darstellbare Zahl.",
+                    L"Karte einfügen", MB_OK | MB_ICONERROR);
+        return;
+    }
+    const std::string directory = g.project_dir + "\\maps";
+    DocumentStore store;
+    DocumentSnapshot missing;   // Keine bestehende Karte darf ersetzt werden.
+    DocumentRecovery recovery;
+    assets::Result result = store.open(g.root, g.project_name, true, id + ".json");
+    if (result == assets::Result::Ok) result = store.save(missing, json_write(map), recovery);
+    if (result != assets::Result::Ok) {
+        document_result_notice(g.main, L"Karte nicht eingefügt", result, recovery, directory);
+        return;
+    }
+    core::log_info("Karte eingefügt (Kopie von " + source + "): " + id);
+    scan_maps();
+    const auto old = std::find(g.map_files.begin(), g.map_files.end(), previous);
+    g.cur_map = old == g.map_files.end() ? -1 : static_cast<int>(old - g.map_files.begin());
+    rebuild_map_menu();
+    const auto created = std::find(g.map_files.begin(), g.map_files.end(), id + ".json");
+    if (created == g.map_files.end() ||
+        !load_map(static_cast<int>(created - g.map_files.begin()), true)) {
+        MessageBoxW(g.main, L"Die Kopie wurde angelegt, konnte aber nicht geladen werden.",
+                    L"Karte einfügen", MB_OK | MB_ICONERROR);
+        maptree_select_current();
+        return;
+    }
+    // Als Geschwister hinter den Teilbaum der Quelle hängen (gleiche Tiefe).
+    // Die neue Karte liegt am Ende (c >= Ende des Quellen-Teilbaums); Einfügeindex
+    // in der Restliste ist genau das Teilbaum-Ende.
+    const auto src2 = std::find(g.map_files.begin(), g.map_files.end(), source);
+    const auto neu2 = std::find(g.map_files.begin(), g.map_files.end(), id + ".json");
+    const int nn = static_cast<int>(g.map_depth.size());
+    if (src2 != g.map_files.end() && neu2 != g.map_files.end()) {
+        const int s = static_cast<int>(src2 - g.map_files.begin());
+        const int c = static_cast<int>(neu2 - g.map_files.begin());
+        if (s < nn && c < nn) {
+            const int ende = s + map_tree_block_size(g.map_depth, s);
+            const int nach = (c >= ende) ? ende : ende - 1;
+            maptree_move(c, nach, source_depth);
+        }
+    }
+    sync_object_list();
+    sync_property_fields();
+    update_title();
+    status_mode(L"Karte eingefügt");
 }
 
 // Karten-Index des markierten Baum-Eintrags (-1 = Wurzel/nichts markiert).
@@ -7928,6 +8027,13 @@ LRESULT CALLBACK main_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
                                          g.map_depth[static_cast<size_t>(idx)] < MAP_TREE_MAX_DEPTH;
             AppendMenuW(popup, MF_STRING | (kann_unterkarte ? MF_ENABLED : MF_GRAYED),
                         IDM_TREE_NEWCHILD, L"Neue Karte als Unterkarte...");
+            // B3: Kopieren/Einfügen (Einfügen nur mit gefüllter Ablage).
+            AppendMenuW(popup, MF_SEPARATOR, 0, nullptr);
+            AppendMenuW(popup, MF_STRING | (idx >= 0 ? MF_ENABLED : MF_GRAYED),
+                        IDM_TREE_COPY, L"Karte kopieren");
+            AppendMenuW(popup, MF_STRING | (!g.map_clipboard.empty() ? MF_ENABLED : MF_GRAYED),
+                        IDM_TREE_PASTE, L"Karte einfügen");
+            AppendMenuW(popup, MF_SEPARATOR, 0, nullptr);
             AppendMenuW(popup, MF_STRING | (idx >= 0 ? MF_ENABLED : MF_GRAYED),
                         IDM_TREE_DELETE, L"Löschen");
             const int cmd = TrackPopupMenu(popup, TPM_RIGHTBUTTON | TPM_RETURNCMD,
@@ -7952,6 +8058,13 @@ LRESULT CALLBACK main_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
                     if (idx >= 0 && idx < static_cast<int>(g.map_files.size()))
                         open_map_new(g.map_files[static_cast<size_t>(idx)]);
                     break;
+                case IDM_TREE_COPY:
+                    if (idx >= 0 && idx < static_cast<int>(g.map_files.size())) {
+                        g.map_clipboard = g.map_files[static_cast<size_t>(idx)];
+                        status_mode((L"Karte kopiert: " + utf8_to_wide(g.map_names[static_cast<size_t>(idx)])).c_str());
+                    }
+                    break;
+                case IDM_TREE_PASTE: maptree_paste(); break;
                 case IDM_TREE_DELETE: if (idx >= 0) delete_current_map(); break;
                 default: break;
             }
