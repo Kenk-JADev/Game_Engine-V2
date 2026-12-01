@@ -242,6 +242,16 @@ module Rpg
 
         def route_active? = @route_active == true
         attr_accessor :route_active
+
+        # A7: character_value ist ein LESER - die Attrappe zeichnet die Frage
+        # auf und antwortet mit dem gesetzten Wert (sonst wäre jede Bedingung
+        # über eine Figur in Tests falsch).
+        attr_accessor :character_wert
+
+        def character_value(**argumente)
+          record(:character_value, argumente)
+          @character_wert
+        end
       end
 
       class IAnimationPort

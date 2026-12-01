@@ -88,9 +88,10 @@ int main() {
     }
     check("XP-Codes je Tab im Bereich", codes_ok);
     check("Typen eindeutig und auffindbar", types_ok);
-    // A7: 239 Felder - ConditionalBranch und ControlVariables bekamen
-    // je eine Figur-Angabe und einen Wertnamen dazu.
-    check("239 Felder gesamt", field_sum == 239);
+    // A7: 240 Felder - ConditionalBranch und ControlVariables bekamen je eine
+    // Figur-Angabe und einen Wertnamen, Event positionieren (202) zusätzlich
+    // die Blickrichtung (Editor und MapCheck kannten sie schon).
+    check("240 Felder gesamt", field_sum == 240);
     (void)fields_total;
 
     // Jeder zugeordnete Event-String existiert im bestehenden Register.

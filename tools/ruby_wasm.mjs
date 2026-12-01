@@ -22,6 +22,7 @@
 //    RUNE_WASM   Ort der drei Pakete (Standard /tmp/rune-wasm)
 //    RUNE_ROOT   Repo-Root (Standard: aktuelles Verzeichnis)
 //    RUNE_VERBOSE=1  vollständige Ausgabe statt nur FAIL/Zusammenfassung
+//    --raw           nur die Skript-Ausgabe (für Generatoren in einer Pipe)
 //
 //  Grenzen der WASI-Laufzeit (kein Fehler im Code, sondern in der Umgebung):
 //    - IO.popen/Prozesse fehlen  -> prepare_material_live_test.rb
@@ -76,6 +77,9 @@ inhalt.set('tmp', new Directory(new Map()));   // Dir.mktmpdir, save_data, ...
 inhalt.set('dev', new Directory(new Map([['null', new File([])]])));
 
 let args = process.argv.slice(2);
+// --raw: nur die Ausgabe des Skripts (für Generatoren, die in eine Pipe laufen).
+const RAW = args.includes('--raw');
+args = args.filter((a) => a !== '--raw');
 if (args.includes('--all')) {
   args = fs.readdirSync(path.join(ROOT, 'tools'))
     .filter((n) => n.endsWith('_test.rb')).sort().map((n) => `tools/${n}`);
@@ -89,7 +93,7 @@ const modul = await WebAssembly.compile(fs.readFileSync(wasmDatei));
 let fehler = 0;
 for (const skript of args) {
   const puffer = [];
-  const sammle = (zeile) => { puffer.push(zeile); if (VERBOSE) console.log(zeile); };
+  const sammle = (zeile) => { puffer.push(zeile); if (VERBOSE || RAW) console.log(zeile); };
   const fds = [
     new OpenFile(new File([])),
     ConsoleStdout.lineBuffered(sammle),
@@ -118,11 +122,13 @@ end`);
     code = 99;
     puffer.push('JS-FEHLER: ' + (e && e.message ? e.message : e));
   }
-  const wichtig = puffer.filter((z) => /FAIL|AUSNAHME|JS-FEHLER|Error|error/.test(z));
-  const schluss = puffer.slice(-1);
-  const zeilen = wichtig.length ? wichtig.concat(schluss) : schluss;
-  console.log(`${code === 0 ? 'ok  ' : 'FAIL'} ${skript.padEnd(46)} ${zeilen.join(' | ').slice(0, 300)}`);
+  if (!RAW) {
+    const wichtig = puffer.filter((z) => /FAIL|AUSNAHME|JS-FEHLER|Error|error/.test(z));
+    const schluss = puffer.slice(-1);
+    const zeilen = wichtig.length ? wichtig.concat(schluss) : schluss;
+    console.log(`${code === 0 ? 'ok  ' : 'FAIL'} ${skript.padEnd(46)} ${zeilen.join(' | ').slice(0, 300)}`);
+  }
   if (code !== 0) fehler++;
 }
-console.log(`\n${args.length - fehler} OK, ${fehler} fehlgeschlagen (ruby.wasm, ${args.length} Dateien)`);
+if (!RAW) console.log(`\n${args.length - fehler} OK, ${fehler} fehlgeschlagen (ruby.wasm, ${args.length} Dateien)`);
 process.exit(fehler ? 1 : 0);

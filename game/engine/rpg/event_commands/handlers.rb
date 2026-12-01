@@ -113,10 +113,13 @@ module Rpg
       module Values
         module_function
 
-        def quellenwert(command, interpreter)
+        def quellenwert(command, interpreter, bisher = nil)
           parameter = command.params
           ports = interpreter.ports
           case parameter['source']
+          # A7: 'self' ist der bisherige Wert der Zielvariable - der Handler
+          # reicht ihn pro Variable herein (ein Bereich kann mehrere haben).
+          when 'self' then bisher.nil? ? ports.variables.get(parameter['from_id']).to_f : bisher.to_f
           when 'variable' then ports.variables.get(parameter['source_variable_id'])
           when 'random'
             minimum = parameter.fetch('random_min', 0).to_i
@@ -343,10 +346,13 @@ module Rpg
             'control_variables' => handler('control_variables') do |command, interpreter|
               von = command.params.fetch('from_id').to_i
               bis = command.params.fetch('to_id').to_i
-              quelle = Values.quellenwert(command, interpreter)
+              selbst = command.params['source'].to_s == 'self'
+              quelle = selbst ? nil : Values.quellenwert(command, interpreter)
               (von..bis).each do |id|
                 alter_wert = interpreter.ports.variables.get(id)
-                wert = Values.anwenden(alter_wert, command.params['operation'], quelle)
+                # A7: 'self' nimmt den bisherigen Wert DIESER Variable.
+                wert = Values.anwenden(alter_wert, command.params['operation'],
+                                       selbst ? alter_wert : quelle)
                 interpreter.ports.variables.set(id, wert)
               end
               interpreter.emit('variable.changed', from_id: von, to_id: bis,

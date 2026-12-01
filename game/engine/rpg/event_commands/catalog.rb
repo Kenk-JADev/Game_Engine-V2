@@ -141,8 +141,11 @@ module Rpg
                     to_id: f('to_id', :ref, ref: 'variables'),
                     operation: f('operation', :enum,
                                  values: %w[set add subtract multiply divide modulo]),
+                    # A7: neun Quellen wie im Editor (EVENT_SOURCES) und in
+                    # MapCheck. 'self' = bisheriger Wert der Zielvariable;
+                    # 'constant' ist der Katalog-Name für MapChecks 'const'.
                     source: f('source', :enum,
-                              values: %w[constant variable random item actor enemy character other]),
+                              values: %w[constant variable random item self actor enemy character other]),
                     value: f('value', :number, required: false),
                     random_min: f('random_min', :integer, required: false, min: 0),
                     random_max: f('random_max', :integer, required: false, min: 0),
@@ -241,7 +244,9 @@ module Rpg
 
           command('set_event_location', 202, 2, :map, :event_location,
                   fields: character_target_fields.merge(
-                    x: f('x', :integer, min: 0), y: f('y', :integer, min: 0)
+                    x: f('x', :integer, min: 0), y: f('y', :integer, min: 0),
+                    # A7 (XP 202): Blickrichtung 2/4/6/8, leer = behalten.
+                    direction: f('direction', :enum, required: false, values: %w[2 4 6 8])
                   ),
                   summary: 'Setzt die Position eines Events oder des Spielers.')
 

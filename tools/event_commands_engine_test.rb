@@ -746,6 +746,40 @@ check('typisierte Character-Bedingung liest über den Karten-Port') do
   ports.map.character_value(target: 'event', event_id: 'waechter', param: 'x') == 9.0
 end
 
+puts '== A7-Nachzug: typisierte Schicht kann Spieler, Richtung und self =='
+Rune::Player.pos = [0.0, 0.0, 0.0]
+einzeln('set_event_location', { 'target' => 'player', 'x' => 4, 'y' => 6, 'direction' => 6 })
+check('XP 202 über die typisierte Schicht versetzt den Spieler') do
+  Rune::Player.position[0] == 4.0 && Rune::Player.position[2] == 6.0
+end
+wache.x = 1.0
+wache.z = 1.0
+einzeln('set_event_location', { 'target' => 'event', 'event_id' => 7, 'x' => 8, 'y' => 9 })
+check('XP 202 über die typisierte Schicht versetzt ein benanntes Event') do
+  wache.x == 8.0 && wache.z == 9.0
+end
+check('Katalog kennt die Blickrichtung von 202') do
+  KATALOG.definition('set_event_location').fields.key?('direction')
+end
+check('Katalog-Quellen = Editor-Quellen (neun, mit self)') do
+  KATALOG.definition('control_variables').fields['source'].values.size == 9 &&
+    KATALOG.definition('control_variables').fields['source'].values.include?('self')
+end
+GameState.set_variable('910', 5.0)
+GameState.set_variable('911', 9.0)
+einzeln('control_variables', { 'from_id' => 910, 'to_id' => 911, 'operation' => 'add',
+                               'source' => 'self', 'value' => 0 })
+check("Quelle 'self' verdoppelt jede Zielvariable (typisiert)") do
+  GameState.variable('910') == 10.0 && GameState.variable('911') == 18.0
+end
+aufzeichnung = Rpg::EventCommands::Ports::RecordingMapController.new
+aufzeichnung.character_wert = 6.0
+gefragt = aufzeichnung.character_value(target: 'event', event_id: 'waechter', param: 'direction')
+check('RecordingMapController beantwortet die Figur-Frage und zeichnet sie auf') do
+  gefragt == 6.0 && aufzeichnung.calls.last[:name] == 'character_value' &&
+    aufzeichnung.calls.last[:param] == 'direction'
+end
+
 puts '== A7-Fix: der Interpreter reicht JEDEN Registry-Typ weiter =='
 # Der Fall: in Ruby teilt ein leerer when-Zweig den Rumpf des nächsten nicht.
 # Die 30 Etappe-48-Typen standen als leere Kette im Interpreter - nur der

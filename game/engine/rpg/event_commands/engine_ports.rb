@@ -329,9 +329,25 @@ module Rpg
           temp.player_transferring = true
         end
 
-        def set_event_location(target:, event_id: nil, x: nil, y: nil, **_rest)
-          kennung = target.to_s == 'event' ? @ressourcen.engine_id('events', event_id) : event_id
-          ereignis = ereignis_fuer(target, kennung)
+        # A7 (XP 202): Ziel ist der Spieler, dieses Event oder ein benanntes
+        # Event. Characters.versetze kennt alle drei (Teleport mit Bodenhöhe
+        # beim Spieler, x/z + Node beim Event) - dieselbe Adresse wie im
+        # Legacy-Interpreter, damit beide Wege gleich wirken.
+        def set_event_location(target:, event_id: nil, x: nil, y: nil,
+                               direction: nil, relative: false, **_rest)
+          art = target.to_s.strip.downcase
+          art = 'player' if art.empty?
+          if defined?(::Characters)
+            figur = ::Characters.adresse({ 'target' => art, 'event_id' => event_id }, nil)
+            unless figur.nil?
+              basis = ::Characters.position(figur)
+              nx = x.nil? ? nil : (relative && basis ? basis[0].to_f + x.to_f : x.to_f)
+              nz = y.nil? ? nil : (relative && basis ? basis[2].to_f + y.to_f : y.to_f)
+              return ::Characters.versetze(figur, nx, nz, richtung: direction)
+            end
+          end
+          kennung = art == 'event' ? @ressourcen.engine_id('events', event_id) : event_id
+          ereignis = ereignis_fuer(art, kennung)
           return EnginePorts.fehlt('set_event_location', "Event '#{event_id}' nicht gefunden") unless ereignis
 
           ereignis.x = x.to_f if x
