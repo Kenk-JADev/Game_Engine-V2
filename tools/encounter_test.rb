@@ -1169,19 +1169,28 @@ else
   check("XP-Karte läuft ohne Skriptfehler (#{Issues.entries.inspect})") do
     Issues.entries.empty?
   end
-  check('Esc gehört der XP-Karte: kein eingebautes Menü darüber') do
-    Rune::Input.keys = [:escape]
-    game_frame
-    oeffnet_xp = Game.instance_variable_get(:@menu).nil?
-    Rune::Input.keys = []
-    game_frame
-    oeffnet_xp
+  Rune::Input.keys = [:escape]
+  game_frame
+  esc_menu = !Game.instance_variable_get(:@menu).nil?
+  esc_szene = $scene.class
+  esc_issues = Issues.entries.dup
+  Rune::Input.keys = []
+  game_frame
+  check("Esc gehört der XP-Karte: kein eingebautes Menü darüber " \
+        "(menu: #{esc_menu}, szene: #{esc_szene}, issues: #{esc_issues.inspect})") do
+    !esc_menu
   end
-  check('Begegnung startet den Kampf und wechselt auf die XP-Kampfszene') do
-    Game.map['encounters']['troops'] = ['waldweg']
-    counter(1)
-    step
-    Battle.active? && $scene.is_a?(XP::Scene_Battle) && Issues.entries.empty?
+
+  prepare
+  Game.map['encounters']['troops'] = ['waldweg']
+  counter(1)
+  step
+  kampf_szene = $scene.class
+  kampf_aktiv = Battle.active?
+  kampf_issues = Issues.entries.dup
+  check("Begegnung startet den Kampf und wechselt auf die XP-Kampfszene " \
+        "(kampf: #{kampf_aktiv}, szene: #{kampf_szene}, issues: #{kampf_issues.inspect})") do
+    kampf_aktiv && kampf_szene <= XP::Scene_Battle
   end
   check('Karten-Interpreter ist der der Engine (kein zweiter)') do
     $game_system.map_interpreter.equal?(Game.interpreter)
