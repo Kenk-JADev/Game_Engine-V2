@@ -1729,6 +1729,42 @@ der XP-Szenen-Name. Die Engine-Schleife wird dabei NICHT ersetzt (bewusste
 Abweichung). Szenen-Fehler werden geloggt/gemeldet und werfen die Szene ab,
 damit das Spiel weiterläuft.
 
+### UI-Deferral an die XP-Defaultscripts (B-XP)
+
+Ziel ist das XP-System: Die Spiellogik UND die UI (Text/Menü/Titelmenü) kommen
+aus den Default-Scripts im Script-Editor (F11), nicht fest verdrahtet aus
+`main.rb`. Die Engine stellt nur die RGSS-Primitive (Graphics/Bitmap/Sprite/
+Window/Input) und die 3D-Welt. Damit die XP-Szenen die UI besitzen, sobald sie
+laufen, gibt `main.rb` drei Helfer:
+
+- `Game.xp_ui_active?` — der Main-Fiber (`089 - Main`) treibt die XP-Default-
+  scripts und `XPBoot.scenes_loaded?` ist wahr. Dann gehören Menü/Titel/Text den
+  XP-Szenen (`XP::Scene_*`), die Fenster/Sprites zeichnet `Graphics.draw`.
+- `Game.xp_menu_scene?` — eine XP-UI-Szene steht (`XP::Scene_Menu/Item/Title/
+  File/...`, alles außer `XP::Scene_Map`). `menu_szene?` erkennt sie jetzt und
+  hält die Welt an, gibt ihr den Frame — wie die Engine-`Scene_Selectable`.
+- `Game.xp_map_scene?` — `XP::Scene_Map` treibt die Karte. NUR dann öffnet das
+  eingebaute Esc-Menü nicht darüber (die XP-`Scene_Map` öffnet das Menü selbst:
+  `Input::B` → `$game_temp.menu_calling` → `call_menu` → `XP::Scene_Menu`).
+
+Der Titel zeichnet eine XP-Titelszene über `Graphics.draw` (XP-Szenen haben
+keine `draw`-Methode — ihre Fenster zeichnet das RGSS-Register). Projekt-Skripte
+können `$scene = XP::Scene_Title.new` setzen; ohne eigene Szene bleibt die
+Engine-`Scene_Title` der frame-basierte Fallback.
+
+**Fallback bleibt garantiert:** Treibt die Engine-`Scene_Map` (oder kein Main-
+Fiber), bleibt das eingebaute Esc-Menü und die Engine-Szenen unverändert. Stirbt
+der XP-Fiber, fällt `Scripts.main_active?` auf false und damit `xp_ui_active?` —
+die Engine-UI übernimmt wieder. Kopflos geprüft: `tools/xp_ui_test.rb`.
+
+**Bewusst offen (Stufe S7):** Der Default-Projektstart nutzt noch die Engine-
+`Scene_Map` (`ensure_main_scene!`). Ein direkter Wechsel auf `XP::Scene_Map`
+lässt derzeit die XP-eigene Ereignis-/Begegnungsverarbeitung (`Scene_Map#update`)
+mit der der Engine (`Game.update`) kollidieren — Doppelverarbeitung von
+Begegnungen. Diese Verzahnung zu entflechten (eine Seite verarbeitet, die andere
+liest nur) ist die nächste Stufe, bevor der Default-Projektstart vollständig auf
+den XP-Szenen läuft. Die UI-Deferral-Mechanik oben ist dafür bereits vorbereitet.
+
 **$game_temp:** `message_text/message_proc/common_event_id/player_passable/
 transition_processing/...` - flüchtig pro `RGSS.reset!`, das jetzt
 `Game.enter_map` ruft (Kartenwechsel/F5/Playtest: Sprites, Fenster und

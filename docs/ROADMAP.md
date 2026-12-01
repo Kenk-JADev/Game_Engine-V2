@@ -93,6 +93,19 @@ wieder aus, und `Pick.closest` trifft verschachtelte Nodes in Weltmaß. Kopflos
 geprüft (`tools/vec3_test.rb`, `tools/node3d_test.rb`, `tools/menu_test.rb`);
 Details und Beispiel in `docs/architecture.md` („3D aus dem Script-Editor").
 
+**✅ B-XP — UI-Deferral an die XP-Defaultscripts (Mechanik):** Damit das XP-System
+greift (UI aus dem Script-Editor statt fest in `main.rb`), erkennt die Engine
+jetzt XP-Szenen als UI-Besitzer: `Game.xp_ui_active?`/`xp_menu_scene?`/
+`xp_map_scene?`. `menu_szene?` hält die Welt an, wenn eine XP-UI-Szene steht;
+das eingebaute Esc-Menü öffnet nur noch ohne treibende `XP::Scene_Map` (die
+XP-Scene_Map öffnet das Menü selbst). Der Titel zeichnet XP-Fenster über
+`Graphics.draw`. Fallback (Engine-Szenen/Esc-Menü) bleibt garantiert, auch wenn
+der XP-Fiber stirbt. Kopflos geprüft (`tools/xp_ui_test.rb`, 14 Checks).
+**Offen (S7):** Default-Projektstart noch Engine-`Scene_Map`; der direkte Wechsel
+auf `XP::Scene_Map` kollidiert aktuell in der Begegnungsverarbeitung (Doppel-
+verarbeitung) und muss erst entflochten werden. Details: `docs/architecture.md`
+(„UI-Deferral an die XP-Defaultscripts").
+
 ## A1. Datenmodell `$data_*` und `RPG::*` — Priorität: Hoch — ✅ umgesetzt
 
 **Stand:** Das kanonische RGSS1-Datenmodell ist vorhanden

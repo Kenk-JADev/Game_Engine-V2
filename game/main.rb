@@ -503,6 +503,10 @@ end
     Database.reset!
     Scripts.load_project
     Scripts.run_startup
+    # B-XP: Projekt-Skripte duerfen den Titel selbst setzen (auch XP::Scene_Title
+    # aus dem Script-Editor). Ohne eigene Szene bleibt die Engine-Scene_Title
+    # der frame-basierte Fallback; eine XP-Titelszene wird via Graphics.draw
+    # gezeichnet (siehe Game.draw) und vom Main-Fiber getrieben.
     $scene ||= Scene_Title.new(projekt: $project_name)
     # Titel-BGM optional aus system.json (title_bgm), sonst der Spielton.
     bgm = Database.system['title_bgm'].to_s
@@ -633,7 +637,38 @@ end
   # A5: Steht eine eigenständige Menü-Szene über der Welt? Sie hält die
   # Simulation an und zeichnet über das eingefrorene Bild.
   def self.menu_szene?
-    defined?(Scene_Selectable) && $scene.is_a?(Scene_Selectable)
+    xp_menu_scene? || (defined?(Scene_Selectable) && $scene.is_a?(Scene_Selectable))
+  end
+
+  # B-XP: Treibt der Main-Fiber (089 - Main) die XP-Defaultscripts aus dem
+  # Script-Editor und sind die XP-Szenen geladen, gehoert die UI (Menue/Titel/
+  # Text) den XP-Szenen - wie in RPG Maker XP. Das eingebaute Esc-Menue und die
+  # Engine-Szenen bleiben nur der Fallback ohne Main-Fiber (nacktes game/).
+  def self.xp_ui_active?
+    defined?(XPBoot) && XPBoot.scenes_loaded? &&
+      Scripts.respond_to?(:main_active?) && Scripts.main_active?
+  end
+
+  # B-XP: Eine XP-UI-Szene steht (Menue/Titel/Datei/Laden/... - alles ausser
+  # Scene_Map). Sie bekommt den Frame und haelt die Welt an, genau wie die
+  # Engine-Scene_Selectable. Scene_Map treibt die Karte, kein UI-Overlay.
+  def self.xp_menu_scene?
+    return false unless xp_ui_active? && $scene
+
+    name = $scene.class.name.to_s
+    name.start_with?('XP::') && name != 'XP::Scene_Map'
+  rescue StandardError
+    false
+  end
+
+  # B-XP: Die XP::Scene_Map aus dem Script-Editor treibt die Karte. Dann
+  # oeffnet sie das Menue selbst (Input::B -> $game_temp.menu_calling ->
+  # Scene_Menu). Nur in DIESEM Fall darf das eingebaute Esc-Menue nicht
+  # darueberliegen - treibt die Engine-Scene_Map, bleibt es der Fallback.
+  def self.xp_map_scene?
+    xp_ui_active? && $scene && $scene.class.name.to_s == 'XP::Scene_Map'
+  rescue StandardError
+    false
   end
 
   # A5: Die alten modalen Fenster (UI.shop/UI.name_input) bleiben der Fallback.
@@ -1349,7 +1384,10 @@ end
         # 20b: Ein Unterfenster behandelt Esc selbst (eine Ebene zurück) -
         # hier nur das Hauptmenü schließen, sonst ginge Esc zwei Ebenen weit.
         close_menu if @menu_screen.nil?
-      elsif !eingabe_offen? && (!$game_system || !$game_system.menu_disabled)
+      elsif !xp_map_scene? && !eingabe_offen? && (!$game_system || !$game_system.menu_disabled)
+        # B-XP: Treibt die XP::Scene_Map (Defaultscript) die Karte, oeffnet sie
+        # das Menue selbst ($game_temp.menu_calling -> Scene_Menu). Nur dann
+        # kein eingebautes Esc-Menue darueberlegen. Engine-Scene_Map = Fallback.
         open_menu
       end
     end
@@ -1698,6 +1736,11 @@ end
       Rune::Gfx.clear_color = 0x131A24
       if $scene && $scene.respond_to?(:draw)
         $scene.draw
+      elsif xp_ui_active?
+        # B-XP: Der XP-Titel (Scene_Title aus dem Script-Editor) hat keine
+        # draw-Methode - seine Fenster/Sprites zeichnet Graphics.draw wie im
+        # Spiel. Der Main-Fiber treibt $scene.main (Titelmenue-New/Continue/Ende).
+        Graphics.draw
       else
         UI.text(40, 40, 'Titelbildschirm nicht verfügbar', UI::DANGER, 18)
         UI.text(40, 72, '[Esc] Beenden', UI::TEXT_DIM, 14)

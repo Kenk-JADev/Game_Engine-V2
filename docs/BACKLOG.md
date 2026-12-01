@@ -730,6 +730,28 @@ Bereiche: `Engine`, `Editor`, `Ruby`, `Tests`, `Werkzeuge`, `Doku`.
 - Betroffene Stellen: `game/main.rb` (`Game.scene`), `game/engine/node.rb`
   (`remove`), `game/engine/pick.rb` (`closest`).
 
+### [Engine] UI (Menü/Titel/Text) gehört den XP-Defaultscripts, nicht main.rb — vorbereitet (B-XP)
+- Symptom: Menü, Titelmenü und Text waren fest in `main.rb` verdrahtet (Esc-Menü,
+  `draw_menu`, `enter_title!`). Auch wenn die XP-Defaultscripts geladen sind und
+  der Main-Fiber sie treibt, legte die Engine ihr eingebautes Esc-Menü über die
+  XP-Szenen — die UI kam nicht aus dem Script-Editor wie in RPG Maker XP.
+- Fix (Mechanik): `Game.xp_ui_active?`/`xp_menu_scene?`/`xp_map_scene?`.
+  `menu_szene?` erkennt XP-UI-Szenen (hält die Welt an, gibt ihnen den Frame);
+  das eingebaute Esc-Menü öffnet nur noch, wenn NICHT `XP::Scene_Map` die Karte
+  treibt (die XP-Scene_Map öffnet das Menü selbst via `$game_temp.menu_calling`).
+  Der Titel zeichnet eine XP-Titelszene über `Graphics.draw`. Fallback bleibt:
+  Engine-Scene_Map/kein Fiber → eingebautes Menü unverändert; stirbt der XP-Fiber,
+  übernimmt die Engine-UI wieder (`main_active?` → false).
+- Tests: `tools/xp_ui_test.rb` (14 Checks, lädt echtes main.rb ohne Kaltstart).
+  WASI --all 73 OK/7 bekannte Grenzen, keine Regression (encounter_test grün).
+- Bewusst offen (Stufe S7): Der Default-Projektstart nutzt noch die Engine-
+  `Scene_Map`. Ein direkter Wechsel auf `XP::Scene_Map` lässt aktuell XP- und
+  Engine-Begegnungsverarbeitung kollidieren (Doppelverarbeitung, per Test
+  bestätigt und zurückgenommen). Diese Verzahnung zu entflechten ist die nächste
+  Stufe; die UI-Deferral-Mechanik ist dafür vorbereitet.
+- Betroffene Stellen: `game/main.rb` (`menu_szene?`, Esc-Block, Titel-Draw),
+  `docs/architecture.md` („UI-Deferral an die XP-Defaultscripts").
+
 ### [Engine] Spielstand ohne RGSS-Zustand, Slot-Vorschau ohne Gesichter, touch nicht atomar — erledigt (A9)
 - Symptom: Gespeichert wurden nur Karte/Position/Schalter/Variablen/Party;
   `$game_system`-Musik/Optionen, Bildschirmton, Wetter und Bilder (231-235)
