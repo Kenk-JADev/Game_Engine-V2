@@ -331,6 +331,20 @@ check('S8: XP-Grafik setzen und Ausrüstung platzieren') do
     held.weapon_id == 'schwert' && held.armor1_id == 'panzer' &&
     held.equip(0, 0) && held.weapon_id.zero?
 end
+check('S8: XP-Vertrag - alle actor.-Namen der Defaultscripts sind vorhanden') do
+  # Die XP-Menü-/Status-/Kampfszenen lesen $game_party.actors. Dieser Vertrag
+  # verhindert, dass ein neuer XP-Aufruf wieder in NoMethodError läuft.
+  held = xp_test_held
+  namen = {}
+  Dir[File.join(Rune::ROOT, 'XP-Defaultscript', '*.rb')].each do |f|
+    File.read(f, encoding: 'utf-8').scan(/\b(?:actor|@actor)\.([a-z_][a-z_0-9]*[?=]?)/) do |treffer|
+      namen[treffer[0]] ||= File.basename(f)
+    end
+  end
+  fehlend = namen.keys.reject { |n| held.respond_to?(n) }.sort
+  puts "       fehlend: #{fehlend.map { |n| "#{n} (#{namen[n]})" }.join(', ')}" unless fehlend.empty?
+  !namen.empty? && fehlend.empty?
+end
 check('S8: eigene Felder von Party::Actor gewinnen (include, nicht prepend)') do
   held = xp_test_held
   held.hp = 7

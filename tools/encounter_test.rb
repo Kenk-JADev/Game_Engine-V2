@@ -1181,6 +1181,11 @@ else
     !esc_menu
   end
 
+  # Der Esc-Check hat das eingebaute Menü geöffnet (Fallback nach Skriptfehler)
+  # bzw. die XP-Menüszene gesetzt. Für die Begegnung braucht es eine freie
+  # Karte: Menü zurücksetzen und den Fiber neu starten.
+  Game.menu_reset! if Game.respond_to?(:menu_reset!)
+  Scripts.stop_main
   prepare
   Game.map['encounters']['troops'] = ['waldweg']
   counter(1)

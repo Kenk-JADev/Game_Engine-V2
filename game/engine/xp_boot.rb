@@ -201,9 +201,53 @@ module XPBoot
     end
 
     def exp_s = exp.to_i.to_s
+    def next_exp_s = next_exp.to_i.to_s
 
     def next_rest_exp_s
       [next_exp.to_i - exp.to_i, 0].max.to_s
+    end
+
+    # EXP-Kurve/Levels aus der Datenbank, mit den XP-Vorgaben wenn sie fehlt.
+    def exp_basis = xp_helden_feld('exp_basis', 30)
+    def exp_inflation = xp_helden_feld('exp_inflation', 30)
+    def initial_level = xp_helden_feld('initial_level', 1)
+    def final_level = xp_helden_feld('final_level', 99)
+
+    def xp_helden_feld(feld, vorgabe)
+      return vorgabe unless defined?(::Party) && ::Party.respond_to?(:actor_def)
+
+      defi = ::Party.actor_def(id)
+      wert = defi.is_a?(Hash) ? defi[feld] : nil
+      wert.nil? ? vorgabe : wert.to_i
+    end
+
+    # XP Game_Party/Game_Battler fragen diese Zustände ab.
+    def exist? = true
+    def hp0? = hp.to_i <= 0
+    def inputable? = hp.to_i.positive? && !xp_zustand_blockiert?
+    def cant_get_exp? = hp0?
+    def current_action = nil
+    def equip_fix? = xp_helden_feld('equip_fix', 0) != 0
+
+    def slip_damage?
+      states.any? { |s| xp_zustand_feld(s[:id], 'slip_damage') }
+    end
+
+    def remove_states_battle
+      states.reject! { |s| xp_zustand_feld(s[:id], 'battle_only') }
+      true
+    end
+
+    def xp_zustand_feld(zustand, feld)
+      return nil unless defined?(::Party) && ::Party.respond_to?(:state_def)
+
+      defi = ::Party.state_def(zustand)
+      defi.is_a?(Hash) ? defi[feld] : nil
+    end
+
+    # XP: ein Zustand mit "restriction" >= 1 nimmt die Eingabe (Handlung).
+    def xp_zustand_blockiert?
+      states.any? { |s| xp_zustand_feld(s[:id], 'restriction').to_i.positive? }
     end
 
     # XP-Kampfwerte über dieselbe Rechnung wie im Kampf.
