@@ -919,9 +919,18 @@ genau die Knöpfe, die man erreichen will. Tests: `tools/json_test.cpp`
     (`tools/issues_test.rb`). Offen: „alle beheben"-Hinweise; MapCheck-Regeln
     sichtbar.
   - **Backtrace-Fenster** für RGSS-Fehler mit Skript/Zeile und Sprung in F11.
-  - Konsolen-/Log-Ansicht im Editor (letzten Meldungen, Filter).
+  - ✅ **Log-Ansicht im Editor** (Ansicht-Menü „Log anzeigen..."): modusloser
+    Dialog mit den letzten Logzeilen aus einem begrenzten Ringpuffer
+    (`core/log_buffer.h`, 500 Zeilen, thread-sicher) und Schwere-Filter
+    (Combo „Alle Zeilen / Warnungen + Fehler / Nur Fehler", Auswahl bleibt
+    erhalten). „Aktualisieren" liest den Puffer neu, die neueste Zeile wird
+    sichtbar gehalten, Kopfzeile zeigt „X von Y". `core/log.cpp` speist den
+    Puffer bei jeder Zeile (`log_recent`/`log_buffer_size`/`log_clear_buffer`).
+    Kopflos geprüft (`tools/log_buffer_test.cpp`: Kapazitätsgrenze, Filter,
+    Reihenfolge, Schwere-Klemmen, clear).
 
-**Dateien:** `editor_main.cpp` (`start_playtest`, `playtest_proc`, Issues),
+**Dateien:** `editor_main.cpp` (`start_playtest`, `playtest_proc`, Issues,
+`open_log_dialog`), `core/log.cpp` + `core/log_buffer.h`,
 `game/engine/issues.rb`, `game/engine/mapcheck.rb`.
 
 ## B9. Übergreifende UX — Priorität: Hoch

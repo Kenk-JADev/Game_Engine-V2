@@ -410,6 +410,17 @@ if ($Test) {
     & $SettingsTestExe
     if ($LASTEXITCODE -ne 0) { throw 'Editor-Einstellungstest fehlgeschlagen' }
 
+    Write-Step 'Log-Ringpuffer portabel prüfen (B8) ...'
+    $LogBufferTestExe = Join-Path $BuildDir 'log_buffer_test.exe'
+    $LogBufferTestFlags = @(
+        '-std=c++20', '-O1', '-Wall', '-Wextra', '-Werror', '-Wno-unused-parameter',
+        "-I$ProjectRoot\src", "$ProjectRoot\tools\log_buffer_test.cpp", '-o', $LogBufferTestExe
+    )
+    & $Gcc @LogBufferTestFlags
+    if ($LASTEXITCODE -ne 0) { throw 'log_buffer_test.exe konnte nicht gebaut werden' }
+    & $LogBufferTestExe
+    if ($LASTEXITCODE -ne 0) { throw 'Log-Ringpuffer-Test fehlgeschlagen' }
+
     Write-Step 'Echtes Terrain kopflos bauen und prüfen ...'
     $TerrainTestExe = Join-Path $BuildDir 'terrain_test.exe'
     $TerrainTestFlags = @(

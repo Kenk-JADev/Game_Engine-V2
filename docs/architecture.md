@@ -628,6 +628,23 @@ Oberbefehl (`open_event_at` + refs-Suche). Vorher werden offene Eingaben
 aufgelöst, damit nichts verloren geht. Die sichtbaren Zeilen bildet
 `g_pb.shown` auf `g_issues` ab (der Filter blendet Zeilen aus).
 
+**Editor — Log-Ansicht (Ansicht-Menü „Log anzeigen...", ID 136, B8):**
+`core::log_info/warn/error` schreiben nicht mehr nur nach stdout/Datei,
+sondern auch in einen begrenzten Ringpuffer `core/log_buffer.h`
+(`LogBuffer`, 500 Zeilen, thread-sicher über einen eigenen Mutex; die
+ältesten Zeilen fallen bei Überschreitung heraus). `core/log.cpp` legt jede
+formatierte Zeile (`[hh:mm:ss][INFO/WARN/ERROR] …`) dort ab und stellt
+`log_recent(min_level)` (0 = alle, 1 = Warnungen+Fehler, 2 = nur Fehler),
+`log_buffer_size()` und `log_clear_buffer()` bereit. Der moduslose Dialog
+`RuneEditorLogDlg` (IDs 5311–5315, `open_log_dialog`/`log_proc`/`log_refresh`)
+zeigt die Zeilen in einer ListBox, hat eine Filter-Combo („Alle Zeilen /
+Warnungen + Fehler / Nur Fehler", Auswahl bleibt erhalten), „Aktualisieren"
+und „Schließen"; die neueste Zeile wird per `LB_SETTOPINDEX` sichtbar
+gehalten, die Kopfzeile zeigt „X von Y Logzeile(n)". Die reine Puffer-Logik
+ist kopflos geprüft (`tools/log_buffer_test.cpp`: Kapazitätsgrenze, Filter,
+Eingangsreihenfolge, Schwere-Klemmen 0..2, clear, Kapazität 0 -> 1), in CI
+und `build.ps1 -Test` registriert.
+
 **Spiel — `Issues`-Modul (`game/engine/issues.rb`):** Laufzeitfehler
 werden gemeldet und landen **zusätzlich** zum Log in
 `log/issues.json` (wird nach jeder Meldung neu geschrieben, löscht sich

@@ -151,6 +151,12 @@ jobs:
             -Isrc tools/playtest_guard_test.cpp -o playtest_guard_test
           ./playtest_guard_test
 
+      - name: Log-Ringpuffer portabel prüfen (B8)
+        run: |
+          g++ -std=c++20 -O2 -Wall -Wextra -Werror \
+            -Isrc tools/log_buffer_test.cpp -o log_buffer_test
+          ./log_buffer_test
+
       - uses: ruby/setup-ruby@v1
         with:
           ruby-version: '3.4'

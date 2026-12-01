@@ -617,6 +617,22 @@ Bereiche: `Engine`, `Editor`, `Ruby`, `Tests`, `Werkzeuge`, `Doku`.
 - Betroffene Stellen: `src/editor/editor_main.cpp` (Probleme-Dialog/Scan),
   `game/engine/issues.rb`, `tools/issues_test.rb`.
 
+### [Editor] Keine Log-Ansicht im Editor — erledigt (B8)
+- Symptom: `core::log_info/warn/error` schrieben nur nach stdout, OutputDebugString
+  und die Logdatei. Im Editor gab es keinen Weg, die letzten Meldungen zu sehen,
+  ohne die Datei extern zu öffnen; Warnungen/Fehler beim Laden, Import oder
+  Playtest blieben unsichtbar.
+- Fix: begrenzter, thread-sicherer Ringpuffer `core/log_buffer.h` (500 Zeilen,
+  älteste fallen heraus); `core/log.cpp` speist ihn bei jeder Zeile und bietet
+  `log_recent(min_level)`/`log_buffer_size()`/`log_clear_buffer()`. Modusloser
+  Dialog „Log" (Ansicht-Menü „Log anzeigen...", `open_log_dialog`/`log_proc`)
+  mit Schwere-Filter (Combo „Alle Zeilen / Warnungen + Fehler / Nur Fehler"),
+  „Aktualisieren" und sichtbarer neuester Zeile; Kopfzeile „X von Y Logzeile(n)".
+- Tests: `tools/log_buffer_test.cpp` (Kapazitätsgrenze, Filter, Reihenfolge,
+  Schwere-Klemmen 0..2, clear, Kapazität 0 -> 1) — in CI und build.ps1 registriert.
+- Betroffene Stellen: `src/core/log_buffer.h`, `src/core/log.cpp`/`.h`,
+  `src/editor/editor_main.cpp` (Log-Dialog, Ansicht-Menü, F1-Hilfe).
+
 ### [Engine] Spielstand ohne RGSS-Zustand, Slot-Vorschau ohne Gesichter, touch nicht atomar — erledigt (A9)
 - Symptom: Gespeichert wurden nur Karte/Position/Schalter/Variablen/Party;
   `$game_system`-Musik/Optionen, Bildschirmton, Wetter und Bilder (231-235)

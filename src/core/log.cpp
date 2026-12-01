@@ -1,4 +1,5 @@
 #include "core/log.h"
+#include "core/log_buffer.h"
 
 #include <cstdio>
 #include <ctime>
@@ -13,6 +14,7 @@ namespace {
 
 std::mutex g_mutex;
 std::FILE* g_file = nullptr;
+LogBuffer g_buffer;   // B8: letzte Logzeilen für die Editor-Logansicht
 
 const char* level_tag(int lvl) {
     switch (lvl) {
@@ -33,6 +35,9 @@ void write_line(int lvl, const std::string& msg) {
     std::snprintf(stamp, sizeof(stamp), "%02d:%02d:%02d", tmv.tm_hour, tmv.tm_min, tmv.tm_sec);
 
     std::string line = std::string("[") + stamp + "][" + level_tag(lvl) + "] " + msg;
+
+    // B8: jede Zeile auch in den Ringpuffer der Editor-Logansicht legen.
+    g_buffer.push(lvl, line);
 
     std::fprintf(stdout, "%s\n", line.c_str());
     std::fflush(stdout);
@@ -80,5 +85,10 @@ void log_close() {
 void log_info(const std::string& msg) { write_line(0, msg); }
 void log_warn(const std::string& msg) { write_line(1, msg); }
 void log_error(const std::string& msg) { write_line(2, msg); }
+
+// B8: Editor-Logansicht liest den Ringpuffer (thread-sicher, eigene Sperre).
+std::vector<std::string> log_recent(int min_level) { return g_buffer.zeilen(min_level); }
+std::size_t log_buffer_size() { return g_buffer.size(); }
+void log_clear_buffer() { g_buffer.clear(); }
 
 } // namespace rune::core

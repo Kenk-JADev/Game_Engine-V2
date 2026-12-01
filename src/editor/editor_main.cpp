@@ -152,6 +152,7 @@ enum {
     ID_MENU_EDIT_COPY     = 133,
     ID_MENU_EDIT_PASTE    = 134,
     ID_MENU_EDIT_DELETE   = 135,
+    ID_MENU_LOG       = 136,   // B8: Log-Ansicht (letzte Logzeilen, Schwere-Filter)
     ID_MENU_MAP_BASE  = 200,   // dynamische Karten-Einträge danach
 
     IDC_PREFAB_LIST   = 3001,
@@ -2110,6 +2111,113 @@ void open_problems_dialog() {
     pb_refresh();
     ShowWindow(g_pb.win, SW_SHOW);
     SetForegroundWindow(g_pb.win);
+}
+
+// ---- Log-Ansicht (moduslos, Ansicht-Menü) — B8 ----------------------------
+// Zeigt die letzten Logzeilen (core::log_recent) mit Schwere-Filter. Der
+// Ringpuffer liegt in core/log_buffer.h und wird kopflos getestet
+// (tools/log_buffer_test.cpp); hier nur die Win32-Hülle.
+enum { IDLOG_LIST = 5311, IDLOG_REFRESH = 5312, IDLOG_CLOSE = 5313,
+       IDLOG_L_COUNT = 5314, IDLOG_FILTER = 5315 };
+struct LogDlgState {
+    HWND win = nullptr;
+    HWND list = nullptr;
+    HWND lbl = nullptr;
+    HWND filter = nullptr;
+    int level_filter = 0;   // 0 = alle, 1 = Warnungen+Fehler, 2 = nur Fehler
+};
+static LogDlgState g_log;
+
+static void log_refresh() {
+    if (!g_log.list) return;
+    SendMessageW(g_log.list, LB_RESETCONTENT, 0, 0);
+    const std::vector<std::string> zeilen = core::log_recent(g_log.level_filter);
+    for (const std::string& z : zeilen) {
+        const std::wstring w = utf8_to_wide(z);
+        SendMessageW(g_log.list, LB_ADDSTRING, 0, reinterpret_cast<LPARAM>(w.c_str()));
+    }
+    // Neueste Zeile sichtbar halten.
+    if (!zeilen.empty())
+        SendMessageW(g_log.list, LB_SETTOPINDEX,
+                     static_cast<WPARAM>(zeilen.size() - 1), 0);
+    if (g_log.lbl) {
+        std::wstring c = std::to_wstring(zeilen.size()) +
+                         L" von " + std::to_wstring(core::log_buffer_size()) +
+                         L" Logzeile(n) — 'Aktualisieren' liest den Puffer neu";
+        SetWindowTextW(g_log.lbl, c.c_str());
+    }
+}
+
+static HWND log_control(const wchar_t* cls, const wchar_t* text, DWORD style,
+                        int x, int y, int w, int h, int id) {
+    HWND c = CreateWindowExW(0, cls, text, WS_CHILD | WS_VISIBLE | style,
+                             ui_px(x), ui_px(y), ui_px(w), ui_px(h), g_log.win,
+                             reinterpret_cast<HMENU>(static_cast<INT_PTR>(id)),
+                             GetModuleHandleW(nullptr), nullptr);
+    SendMessageW(c, WM_SETFONT, reinterpret_cast<WPARAM>(ui_dialog_font()), TRUE);
+    return c;
+}
+
+LRESULT CALLBACK log_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
+    switch (msg) {
+        case WM_COMMAND: {
+            const int id = LOWORD(wp);
+            if (id == IDLOG_REFRESH) { log_refresh(); return 0; }
+            if (id == IDLOG_CLOSE)   { DestroyWindow(h); return 0; }
+            if (id == IDLOG_FILTER && HIWORD(wp) == CBN_SELCHANGE) {
+                const LRESULT sel = SendMessageW(g_log.filter, CB_GETCURSEL, 0, 0);
+                g_log.level_filter = sel == CB_ERR ? 0 : static_cast<int>(sel);
+                log_refresh();
+                return 0;
+            }
+            return 0;
+        }
+        case WM_CLOSE:
+            DestroyWindow(h);
+            return 0;
+        case WM_DESTROY:
+            if (g_log.win == h) { g_log.win = nullptr; g_log.filter = nullptr; }
+            return 0;
+    }
+    return DefWindowProcW(h, msg, wp, lp);
+}
+
+void open_log_dialog() {
+    if (g_log.win) {
+        log_refresh();
+        SetForegroundWindow(g_log.win);
+        return;
+    }
+    WNDCLASSW wc{};
+    wc.lpfnWndProc = log_proc;
+    wc.hInstance = GetModuleHandleW(nullptr);
+    wc.lpszClassName = L"RuneEditorLogDlg";
+    wc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
+    wc.hbrBackground = GetSysColorBrush(COLOR_BTNFACE);
+    RegisterClassW(&wc);
+
+    RECT mr;
+    GetWindowRect(g.main, &mr);
+    g_log.win = CreateWindowExW(WS_EX_DLGMODALFRAME, L"RuneEditorLogDlg",
+                                L"Log",
+                                WS_POPUP | WS_CAPTION | WS_SYSMENU,
+                                mr.left + ui_px(220), mr.top + ui_px(160), ui_px(780), ui_px(430),
+                                g.main, nullptr, GetModuleHandleW(nullptr), nullptr);
+    g_log.lbl = log_control(L"Static", L"", 0, 12, 8, 520, 20, IDLOG_L_COUNT);
+    g_log.filter = log_control(L"ComboBox", nullptr,
+                               CBS_DROPDOWNLIST | WS_VSCROLL, 556, 6, 200, 200, IDLOG_FILTER);
+    SendMessageW(g_log.filter, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"Alle Zeilen"));
+    SendMessageW(g_log.filter, CB_ADDSTRING, 1, reinterpret_cast<LPARAM>(L"Warnungen + Fehler"));
+    SendMessageW(g_log.filter, CB_ADDSTRING, 2, reinterpret_cast<LPARAM>(L"Nur Fehler"));
+    SendMessageW(g_log.filter, CB_SETCURSEL, static_cast<WPARAM>(g_log.level_filter), 0);
+    g_log.list = log_control(L"ListBox", nullptr,
+                             WS_VSCROLL | WS_BORDER | LBS_NOTIFY | LBS_HASSTRINGS,
+                             12, 32, 744, 320, IDLOG_LIST);
+    log_control(L"Button", L"Aktualisieren", BS_PUSHBUTTON, 12, 360, 140, 28, IDLOG_REFRESH);
+    log_control(L"Button", L"Schließen", BS_PUSHBUTTON, 616, 360, 140, 28, IDLOG_CLOSE);
+    log_refresh();
+    ShowWindow(g_log.win, SW_SHOW);
+    SetForegroundWindow(g_log.win);
 }
 
 bool load_map(int index, bool departure_checked = false) {
@@ -7604,6 +7712,9 @@ LRESULT CALLBACK main_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
                 case ID_MENU_PROBLEMS:
                     open_problems_dialog();
                     return 0;
+                case ID_MENU_LOG:
+                    open_log_dialog();
+                    return 0;
                 case ID_MENU_HELP:
                     MessageBoxW(h,
                                 L"Maus (rechts halten): Umsehen\n"
@@ -7631,6 +7742,7 @@ LRESULT CALLBACK main_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
                                 L"  F5 NPCs, Schilder und Objekte platzieren\n"
                                 L"  F6 Event-Editor    F7 Tileset    F8 Sound-Test\n"
                                 L"  F9 Datenbank (13 Register wie RPG Maker XP)\n"
+                                L"  F10 Probleme (Fehler/Warnungen, Doppelklick = Sprung)\n"
                                 L"  F11 Script-Editor\n\n"
                                 L"Modus (wie XP-Ebenen): Gelände, Objekte, Events.\n"
                                 L"Maßstab (wie XP-Zoom): 1/1 nah, 1/2 mittel, 1/4 weit.\n\n"
@@ -7647,11 +7759,13 @@ LRESULT CALLBACK main_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
                                 L"Events/NPCs: im Modus Events oder mit Verschieben ziehen.\n\n"
                                 L"Links wie RPG Maker XP: Palette oben, Kartenbaum unten.\n"
                                 L"Ansicht: Bereiche vergrößern, Seitenleisten breiter/schmaler,\n"
-                                L"Inspektor ausblenden oder Aufteilung zurücksetzen.\n"
+                                L"Inspektor ausblenden, Aufteilung zurücksetzen oder Log anzeigen.\n"
                                 L"Aufteilung, Fensterplatz, Werkzeug und das letzte Projekt\n"
                                 L"werden gemerkt (editor_settings.json neben dem Editor).\n"
-                                L"Karten: Rechtsklick im Kartenbaum (Neu, Eigenschaften …),\n"
-                                L"Doppelklick = Eigenschaften (F2).\n"
+                                L"Karten: Rechtsklick im Kartenbaum (Neu, Eigenschaften,\n"
+                                L"Startkarte, Unterkarte, Kopieren/Einfügen, Löschen).\n"
+                                L"Doppelklick = Eigenschaften (F2). Ziehen = umhängen/umsortieren\n"
+                                L"(Reihenfolge und Tiefe werden gespeichert).\n"
                                 L"Rückgängig/Wiederholen: Toolbar-Pfeile oder Strg+Z / Strg+Y.\n"
                                 L"Bei wenig Platz lassen sich die Seitenleisten scrollen.\n"
                                 L"Playtest: speichert die gewählte Karte und startet\n"
@@ -14049,6 +14163,8 @@ int main(int argc, char** argv) {
     AppendMenuW(view_menu, MF_STRING, ID_MENU_INSPECTOR, L"Inspektor anzeigen");
     CheckMenuItem(view_menu, ID_MENU_INSPECTOR,
                   g.settings.inspector_visible ? MF_CHECKED : MF_UNCHECKED);
+    AppendMenuW(view_menu, MF_SEPARATOR, 0, nullptr);
+    AppendMenuW(view_menu, MF_STRING, ID_MENU_LOG, L"Log anzeigen...");   // B8
     // Etappe 30: Bedienhinweise stehen in Hilfe > Bedienung (F1), nicht als
     // ausgegraute Pseudo-Menüeinträge.
     // Etappe 30: „Modus“ und „Maßstab“ wie im RPG Maker XP (Ebenen 1-3 +
