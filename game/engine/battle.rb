@@ -351,6 +351,18 @@ module Battle
     kaempfer.to_h.each_with_object({}) { |(k, v), h| h[k.to_s] = v }
   end
 
+  # B5: Kampfposition aus der Klasse des Kämpfers (F9 -> Klassen). Gegner ohne
+  # Klasse und Altdaten ohne Klassenregister bleiben bei 100 %.
+  def self.positions_schutz_von(kaempfer)
+    return 100 unless defined?(::Party) && ::Party.respond_to?(:class_def)
+
+    h = defi_hash_von(kaempfer)
+    key = h['class_id'].to_s
+    key = (h['klass'] || h['class']).to_s if key.empty?
+    klasse = ::Party.class_def(key)
+    Combat.positions_schutz(klasse.is_a?(Hash) ? klasse['position'] : nil)
+  end
+
   # A6: Element-Set eines Angriffs (Waffe) bzw. einer Fertigkeit.
   def self.elemente_von(battler)
     Combat.waffen_elemente(defi_hash_von(battler)) { |art, id| equipment_def(art, id) }
@@ -663,7 +675,7 @@ module Battle
     end
     h = defi_hash_von(quelle)
     waffe = Combat.ausruestung(h) { |art, id| equipment_def(art, id) }
-                  .find { |t| t.is_a?(Hash) && t['kind'].to_s == 'weapon' }
+                  .find { |t| Combat.waffe?(t) }
     if waffe && (waffe['animation1_id'] || waffe['animation2_id'])
       return [waffe['animation1_id'].to_i, waffe['animation2_id'].to_i]
     end
@@ -1204,6 +1216,8 @@ module Battle
     end
     schaden = (schaden * satz / 100.0).round
     schaden = (schaden * 0.5).round if ziel.guarding?   # A6: Wache halbiert
+    # B5: hintere Kampfpositionen federn körperliche Treffer ab.
+    schaden = (schaden * positions_schutz_von(ziel) / 100.0).round
     schaden = 1 if schaden < 1
 
     ziel.damage(schaden)
@@ -1352,6 +1366,8 @@ module Battle
       else
         schaden = (schaden * satz / 100.0).round
         schaden = (schaden * 0.5).round if ziel.guarding?   # A6: Wache halbiert
+        # B5: nur körperliche Fertigkeiten werden von der Position gedämpft.
+        schaden = (schaden * positions_schutz_von(ziel) / 100.0).round if koerperlich
         schaden = [schaden, 1].max
         ziel.damage(schaden)
         log("#{quelle.name} wirkt #{name} auf #{ziel.name}: #{schaden} Schaden")

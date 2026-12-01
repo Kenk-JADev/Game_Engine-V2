@@ -1345,6 +1345,41 @@ void database_catalog_tests(const std::string& wurzel) {
     check("Common-Event-Auslöser wie CommonEvents::TRIGGER",
           database_common_triggers() == std::vector<std::string>{"none", "autorun", "parallel"});
 
+    // B5: Klassen/Waffen/Rüstungen wirken im Spiel. Der Katalog muss genau die
+    // Felder anbieten, die Combat.parameter/Party.change_equipment lesen.
+    {
+        auto hat_feld = [](int bereich, const char* schluessel) {
+            for (const DatabaseFieldSpec& spec : database_area_fields(bereich))
+                if (std::string(spec.key) == schluessel) return true;
+            return false;
+        };
+        check("B5: Klassen, Waffen und Rüstungen sind verdrahtet",
+              database_area(1).engine == DatabaseEngineState::Wired &&
+              database_area(4).engine == DatabaseEngineState::Wired &&
+              database_area(5).engine == DatabaseEngineState::Wired);
+        check("B5: Klassenfelder der Engine (position/weapons/armors)",
+              hat_feld(1, "position") && hat_feld(1, "weapons") && hat_feld(1, "armors"));
+        check("B5: Waffenfelder der Engine (atk/def/spi/agi/element_set)",
+              hat_feld(4, "atk") && hat_feld(4, "def") && hat_feld(4, "spi") &&
+              hat_feld(4, "agi") && hat_feld(4, "element_set"));
+        check("B5: Rüstungsfelder der Engine (slot/def/spi/agi/eva)",
+              hat_feld(5, "slot") && hat_feld(5, "def") && hat_feld(5, "spi") &&
+              hat_feld(5, "agi") && hat_feld(5, "eva"));
+        check("B5: Kampfpositionen und Rüstungsplätze wie in der Engine",
+              database_positions() == std::vector<std::string>{"front", "middle", "back"} &&
+              database_armor_slots() ==
+                  std::vector<std::string>{"shield", "head", "body", "accessory"});
+        bool hinweise_ok = true;
+        for (int i = 0; i < DATABASE_AREA_COUNT; ++i) {
+            const DatabaseArea& area = database_area(i);
+            if (area.engine != DatabaseEngineState::Wired) continue;
+            const std::string hinweis = area.hint;
+            if (hinweis.find("noch nicht") != std::string::npos ||
+                hinweis.find("noch ohne Wirkung") != std::string::npos) hinweise_ok = false;
+        }
+        check("B5: verdrahtete Register versprechen keine fehlende Wirkung mehr", hinweise_ok);
+    }
+
     // Echte Demo-Datenbank: alle nicht optionalen Felder kommen wirklich vor.
     std::string data;
     if (datei_lesen(wurzel + "/game/data/database.json", data)) {

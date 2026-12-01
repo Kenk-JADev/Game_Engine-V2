@@ -45,16 +45,16 @@ inline const DatabaseArea& database_area(int index) {
     static const DatabaseArea areas[DATABASE_AREA_COUNT] = {
         { "actors", "Helden", DatabaseAreaKind::List, DatabaseEngineState::Wired, "held", false,
           "Startwerte eines Helden. 'class' ist ein Klassenname, 'skills' die Startfertigkeiten." },
-        { "classes", "Klassen", DatabaseAreaKind::List, DatabaseEngineState::Prepared, "klasse", false,
-          "Klassen mit Kampfposition und erlaubter Ausrüstung. Die Engine wertet sie noch nicht aus." },
+        { "classes", "Klassen", DatabaseAreaKind::List, DatabaseEngineState::Wired, "klasse", false,
+          "position dämpft körperliche Treffer (front/middle/back = 100/85/70 %). 'weapons'/'armors' begrenzen das Anlegen; leere Listen erlauben alles." },
         { "skills", "Fertigkeiten", DatabaseAreaKind::List, DatabaseEngineState::Wired, "skill", false,
           "kind: damage/heal/buff, scope: enemy/ally/self. 'state' nennt einen Zustand." },
         { "items", "Items", DatabaseAreaKind::List, DatabaseEngineState::Wired, "item", false,
           "kind: heal/mana wirken, quest/money sind Vorräte. 'start' ist die Startmenge." },
-        { "weapons", "Waffen", DatabaseAreaKind::List, DatabaseEngineState::Prepared, "waffe", false,
-          "Waffenwerte für eine spätere Ausrüstung. Die Engine wertet sie noch nicht aus." },
-        { "armors", "Rüstungen", DatabaseAreaKind::List, DatabaseEngineState::Prepared, "ruestung", false,
-          "slot: shield/head/body/accessory. Die Engine wertet sie noch nicht aus." },
+        { "weapons", "Waffen", DatabaseAreaKind::List, DatabaseEngineState::Wired, "waffe", false,
+          "atk/def/spi/agi wirken angelegt im Kampf, 'element_set' gibt das Angriffselement. 'kind' ist die Waffenart (nur Beschreibung)." },
+        { "armors", "Rüstungen", DatabaseAreaKind::List, DatabaseEngineState::Wired, "ruestung", false,
+          "slot: shield/head/body belegen den Rüstungsplatz, accessory den Schmuckplatz. def/spi/agi/eva wirken angelegt im Kampf." },
         { "enemies", "Gegner", DatabaseAreaKind::List, DatabaseEngineState::Wired, "gegner", false,
           "'color' ist eine RGB-Zahl (0..16777215), 'drop' eine Item-ID." },
         { "troops", "Truppen", DatabaseAreaKind::List, DatabaseEngineState::Wired, "trupp", false,
@@ -279,6 +279,8 @@ inline const std::vector<DatabaseFieldSpec>& database_area_fields(int index) {
             database_int("agi", "AGI"),
             database_int("price", "Preis"),
             database_text("desc", "Beschreibung"),
+            // B5: was die Engine zusätzlich liest (Combat.waffen_elemente).
+            database_optional(database_ids("element_set", "Angriffselemente (IDs)")),
         },
         // 5 Rüstungen
         {
@@ -291,6 +293,8 @@ inline const std::vector<DatabaseFieldSpec>& database_area_fields(int index) {
             database_int("agi", "AGI"),
             database_int("price", "Preis"),
             database_text("desc", "Beschreibung"),
+            // B5: Ausweichen kommt aus der Rüstung (Combat.parameter).
+            database_optional(database_int("eva", "Ausweichen (eva)")),
         },
         // 6 Gegner
         {

@@ -84,9 +84,13 @@
       "key": "weapon/rune_blade",
       "kind": "weapon",
       "atk": 12,
+      "def": 0,
+      "spi": 0,
+      "agi": 0,
       "price": 180,
       "start": 0,
-      "desc": "Ausgewogene Klinge mit Runensiegel."
+      "desc": "Ausgewogene Klinge mit Runensiegel.",
+      "element_set": []
     }
   ],
   "armors": [
@@ -95,7 +99,12 @@
       "name": "Warded Cloak",
       "key": "armor/warded_cloak",
       "kind": "armor",
+      "slot": "body",
+      "atk": 0,
       "def": 8,
+      "spi": 0,
+      "agi": 0,
+      "eva": 0,
       "price": 140,
       "start": 0,
       "desc": "Schutzumhang mit Terra-Siegel."
@@ -106,6 +115,9 @@
       "id": "vanguard",
       "name": "Vanguard",
       "key": "class/vanguard",
+      "position": "front",
+      "weapons": ["rune_blade"],
+      "armors": ["warded_cloak"],
       "desc": "Frontkämpfer mit ausgewogenen Werten."
     }
   ],

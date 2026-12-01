@@ -173,16 +173,22 @@ Bereiche: `Engine`, `Editor`, `Ruby`, `Tests`, `Werkzeuge`, `Doku`.
 - Betroffene Stellen: `src/main.cpp`, `src/core/window.cpp`, `game/main.rb`,
   `tools/encounter_test.rb`, `docs/WINDOWS_BATTLE_LIVE_TEST.md`.
 
-### [Engine] Sechs F9-Register haben noch keine Spielwirkung — offen (Feature-Fehlend)
-- Symptom: F9 pflegt seit Etappe 41 alle 13 XP-Register. `classes`, `weapons`,
-  `armors`, `animations`, `tilesets` und `system` werden vollständig
-  gespeichert, das Spiel liest sie aber nicht. Die Hinweiszeile im Dialog
-  sagt das ausdrücklich ("noch ohne Wirkung").
-- Vermutung/Analyse: Es fehlt die Engine-Seite: Klassen-Lernlisten beim
-  Stufenaufstieg (`Party.level_up!`), Ausrüstung samt Equip-Szene, Animations-
-  Darstellung (20g), benannte Boden-Vorlagen für F7 und Systemwerte
-  (Startparty, Titel-/Kampfmusik, SE). Die typisierte Schicht aus Etappe 40
-  (`game/engine/rpg/`) zeigt das Zielmodell, ist aber nicht angeschlossen.
+### [Engine] Drei F9-Register haben noch keine Spielwirkung — offen (Feature-Fehlend)
+- Symptom: F9 pflegt seit Etappe 41 alle 13 XP-Register. `animations`,
+  `tilesets` und `system` werden vollständig gespeichert, das Spiel liest sie
+  aber nicht. Die Hinweiszeile im Dialog sagt das ausdrücklich
+  ("noch ohne Wirkung").
+- erledigt (B5): `weapons`, `armors` und `classes` wirken. Eine Waffe zählt am
+  Waffenplatz (nicht mehr am Datenfeld `kind`, das F9 als Waffenart pflegt),
+  Rüstungen beachten ihren Platz (`shield/head/body` -> Rüstung, `accessory`
+  -> Schmuck), die Klasse begrenzt die erlaubte Ausrüstung und ihre
+  Kampfposition dämpft körperliche Treffer (100/85/70 %).
+- Vermutung/Analyse: Es fehlt die Engine-Seite: Animations-Darstellung (20g),
+  benannte Boden-Vorlagen für F7 und Systemwerte (Startparty, Titel-/Kampf-
+  musik, SE). Offen bleibt außerdem die XP-Lernliste der Klasse beim
+  Stufenaufstieg (`Party.level_up!`) — F9 hat dafür noch kein Feld. Die
+  typisierte Schicht aus Etappe 40 (`game/engine/rpg/`) zeigt das Zielmodell,
+  ist aber nicht angeschlossen.
 - Betroffene Stellen: `src/editor/database_catalog.h` (Register-Status),
   `game/engine/party.rb`, `game/engine/battle.rb`, `game/main.rb` (Menü),
   `game/engine/rpg/*` (Etappe 40), `game/engine/textures.rb`.

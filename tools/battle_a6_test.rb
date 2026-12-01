@@ -79,6 +79,9 @@ module Database
         'hit' => 0 }
     ],
     'troops' => [{ 'id' => 'eins', 'name' => 'Eins', 'enemies' => %w[neutral] }],
+    # B5: leer = keine Einschränkung. Die B5-Prüfungen füllen die Liste und
+    # leeren sie wieder (die äußere Datenbank ist eingefroren, die Liste nicht).
+    'classes' => [],
     'animations' => [{ 'id' => 2, 'name' => 'Feuer', 'color' => 0xFF7A2A }],
     'skills' => [
       { 'id' => 'feuer', 'name' => 'Feuer', 'kind' => 'damage', 'scope' => 'enemy',
@@ -409,6 +412,109 @@ check('Gegner stehen vor dem Spieler') do
   gegner_pos = Battle.kaempfer_position(Battle.enemies[0])
   held_pos = Battle.kaempfer_position(Battle.actors[0])
   gegner_pos[2] > held_pos[2]
+end
+
+puts '== B5: Editor-Ausrüstung, Klassen und Kampfposition =='
+# F9 legt Waffen mit kind = sword/axe/… an und Rüstungen mit slot. Die Engine
+# darf daran nicht mehr scheitern.
+Database.database['weapons'] << { 'id' => 'schwert', 'name' => 'Schwert', 'kind' => 'sword',
+                                  'atk' => 20, 'spi' => 4, 'agi' => 2,
+                                  'element_set' => ['feuer'] }
+Database.database['armors'] << { 'id' => 'platte', 'name' => 'Platte', 'slot' => 'body',
+                                 'def' => 9, 'spi' => 2 }
+Database.database['armors'] << { 'id' => 'reif', 'name' => 'Reif', 'slot' => 'accessory',
+                                 'agi' => 3 }
+check('Editor-Waffe (kind sword) erhöht atk und bringt ihr Element') do
+  reset
+  Party.change_equipment('a', 'weapon', 'schwert') == :ok &&
+    Battle.actors[0].atk > 10 && Battle.elemente_von(Battle.actors[0]) == ['feuer']
+end
+check('Editor-Rüstung (slot body) erhöht def und spi') do
+  reset
+  ohne_def = Battle.actors[0].def
+  ohne_spi = Battle.actors[0].spi
+  Party.change_equipment('a', 'armor', 'platte') == :ok &&
+    Battle.actors[0].def > ohne_def && Battle.actors[0].spi > ohne_spi
+end
+check('Editor-Rüstung mit slot accessory passt nur auf accessory') do
+  reset
+  Party.change_equipment('a', 'armor', 'reif') == :slot_passt_nicht &&
+    Party.change_equipment('a', 'accessory', 'reif') == :ok
+end
+check('Klasse verbietet eine nicht gelistete Waffe auch im Kampf') do
+  reset
+  Database.database['classes'].clear
+  Database.database['classes'] << { 'id' => 'krieger', 'name' => 'Krieger',
+                                    'weapons' => ['klinge'], 'armors' => [] }
+  Party.held('a').class_id = 'krieger'
+  ergebnis = Party.change_equipment('a', 'weapon', 'schwert')
+  Database.database['classes'].clear
+  ergebnis == :klasse_verboten && Party.held('a').equipment['weapon'].nil?
+end
+check('Klasse erlaubt die gelistete Waffe') do
+  reset
+  Database.database['classes'].clear
+  Database.database['classes'] << { 'id' => 'krieger', 'name' => 'Krieger',
+                                    'weapons' => ['schwert'] }
+  Party.held('a').class_id = 'krieger'
+  ergebnis = Party.change_equipment('a', 'weapon', 'schwert')
+  Database.database['classes'].clear
+  ergebnis == :ok
+end
+
+# Ein Gegner mit genug atk, damit die Dämpfung sichtbar wird (atk 1 der
+# Attrappen-Gegner würde ohnehin auf den Mindestschaden 1 geklemmt).
+def stark
+  Battle::Battler.new(id: 'stark', name: 'Stark', hp: 500, atk: 100, def_: 0, agi: 1,
+                      actor: false, defi: { 'id' => 'stark', 'atk' => 100 })
+end
+check('Kampfposition back federt körperliche Treffer ab') do
+  reset
+  Database.database['classes'].clear
+  Database.database['classes'] << { 'id' => 'schuetze', 'name' => 'Schütze',
+                                    'position' => 'back' }
+  held = Battle.actors[0]
+  mit_wurf(0.5) { Battle.angriff(stark, held, gegner: true) }
+  vorn = 200 - held.hp
+  held.hp = 200
+  held.clear_guard!
+  Party.held('a').class_id = 'schuetze'
+  mit_wurf(0.5) { Battle.angriff(stark, held, gegner: true) }
+  hinten = 200 - held.hp
+  Database.database['classes'].clear
+  vorn.positive? && hinten == (vorn * 70 / 100.0).round && hinten < vorn
+end
+check('Kampfposition dämpft nur körperliche Fertigkeiten') do
+  reset
+  Database.database['classes'].clear
+  Database.database['classes'] << { 'id' => 'schuetze', 'name' => 'Schütze',
+                                    'position' => 'back' }
+  held = Battle.actors[0]
+  angreifer = stark
+  # Hieb ist körperlich, Feuer nicht - gleicher Wurf, gleiches Ziel.
+  mit_wurf(0.5) { Battle.wende_skill_an(angreifer, Battle.skill_def('hieb'), held) }
+  hieb_vorn = 200 - held.hp
+  held.hp = 200
+  mit_wurf(0.5) { Battle.wende_skill_an(angreifer, Battle.skill_def('feuer'), held) }
+  feuer_vorn = 200 - held.hp
+  held.hp = 200
+  Party.held('a').class_id = 'schuetze'
+  mit_wurf(0.5) { Battle.wende_skill_an(angreifer, Battle.skill_def('hieb'), held) }
+  hieb_hinten = 200 - held.hp
+  held.hp = 200
+  mit_wurf(0.5) { Battle.wende_skill_an(angreifer, Battle.skill_def('feuer'), held) }
+  feuer_hinten = 200 - held.hp
+  Database.database['classes'].clear
+  hieb_vorn.positive? && feuer_vorn.positive? &&
+    hieb_hinten == (hieb_vorn * 70 / 100.0).round && hieb_hinten < hieb_vorn &&
+    feuer_hinten == feuer_vorn
+end
+check('ohne Klassenregister bleibt der Schaden unverändert') do
+  reset
+  Database.database['classes'].clear
+  held = Battle.actors[0]
+  mit_wurf(0.5) { Battle.angriff(stark, held, gegner: true) }
+  (200 - held.hp) == (100 - held.def / 2.0).round
 end
 
 Battle.abort! if Battle.active?

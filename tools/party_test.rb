@@ -195,5 +195,86 @@ check('status_lines enthält Helden und Gold') do
   lines[0].include?('Arik') && lines.any? { |l| l.include?('Gold') }
 end
 
+# --- 9) B5: Klassen und Rüstungsplätze ---------------------------------------
+puts '== B5: Klassenbeschränkung und Rüstungsplatz =='
+alte_klassen = Database.database['classes']
+alte_waffen = Database.database['weapons']
+alte_ruestungen = Database.database['armors']
+Database.database['classes'] = [
+  { 'id' => 'vanguard', 'name' => 'Vanguard', 'position' => 'front',
+    'weapons' => ['rune_blade'], 'armors' => ['warded_cloak'] },
+  { 'id' => 'magier', 'name' => 'Magier', 'weapons' => [], 'armors' => [] }
+]
+Database.database['weapons'] = alte_waffen +
+                               [{ 'id' => 'axt', 'name' => 'Axt', 'kind' => 'axe', 'atk' => 18 }]
+Database.database['armors'] = alte_ruestungen + [
+  { 'id' => 'helm', 'name' => 'Helm', 'slot' => 'head', 'def' => 4 },
+  { 'id' => 'ring', 'name' => 'Ring', 'slot' => 'accessory', 'agi' => 2 }
+]
+Party.setup(Database.database)
+
+check('class_def findet die Klasse über ID und Name') do
+  Party.class_def('vanguard')['name'] == 'Vanguard' &&
+    Party.class_def('VANGUARD')['id'] == 'vanguard' &&
+    Party.class_def('unbekannt').nil? && Party.class_def('').nil?
+end
+check('Rüstungsplatz: Schild/Kopf/Körper teilen sich armor') do
+  Party.armor_slot({ 'slot' => 'head' }) == 'armor' &&
+    Party.armor_slot({ 'slot' => 'body' }) == 'armor' &&
+    Party.armor_slot({ 'slot' => 'shield' }) == 'armor' &&
+    Party.armor_slot({ 'slot' => 'accessory' }) == 'accessory'
+end
+check('ohne gepflegten Platz gibt es keine Einschränkung') do
+  Party.armor_slot({ 'def' => 3 }).nil? && Party.armor_slot({ 'slot' => '' }).nil? &&
+    Party.armor_slot(nil).nil?
+end
+check('Klasse verbietet eine nicht gelistete Waffe') do
+  Party.setup(Database.database)
+  Party.find('arik').class_id = 'vanguard'
+  Party.change_equipment('arik', 'weapon', 'axt') == :klasse_verboten &&
+    Party.find('arik').equipment['weapon'].nil?
+end
+check('Klasse erlaubt die gelistete Waffe') do
+  Party.change_equipment('arik', 'weapon', 'rune_blade') == :ok &&
+    Party.find('arik').equipment['weapon'] == 'rune_blade'
+end
+check('leere Klassenliste schränkt nicht ein') do
+  Party.find('arik').class_id = 'magier'
+  Party.change_equipment('arik', 'weapon', 'axt') == :ok
+end
+check('unbekannte Klasse schränkt nicht ein') do
+  Party.find('arik').class_id = 'gibtsnicht'
+  Party.change_equipment('arik', 'armor', 'helm') == :ok
+end
+check('Rüstung mit Platz head gehört nicht auf accessory') do
+  Party.setup(Database.database)
+  Party.change_equipment('arik', 'accessory', 'helm') == :slot_passt_nicht &&
+    Party.find('arik').equipment['accessory'].nil?
+end
+check('Rüstung mit Platz accessory gehört auf accessory') do
+  Party.change_equipment('arik', 'accessory', 'ring') == :ok &&
+    Party.find('arik').equipment['accessory'] == 'ring'
+end
+check('Rüstung ohne Platz darf auf jeden Rüstungsplatz') do
+  Party.change_equipment('arik', 'armor', 'warded_cloak') == :ok &&
+    Party.change_equipment('arik', 'accessory', 'warded_cloak') == :ok
+end
+check('Ablegen bleibt auch bei verbotener Klasse möglich') do
+  Party.find('arik').class_id = 'vanguard'
+  Party.change_equipment('arik', 'weapon', '') == :ok &&
+    Party.find('arik').equipment['weapon'].nil?
+end
+check('equipment_allowed? prüft ohne Anlegen') do
+  held = Party.find('arik')
+  axt = Party.equipment_def('weapons', 'axt')
+  !Party.equipment_allowed?(held, 'weapons', axt) &&
+    Party.equipment_allowed?(held, 'weapons', Party.equipment_def('weapons', 'rune_blade'))
+end
+
+Database.database['classes'] = alte_klassen
+Database.database['weapons'] = alte_waffen
+Database.database['armors'] = alte_ruestungen
+Party.setup(Database.database)
+
 puts($fail.zero? ? 'PARTY-TEST OK (0 Fehler)' : "PARTY-TEST FEHLGESCHLAGEN (#{$fail} Fehler)")
 exit($fail.zero? ? 0 : 1)

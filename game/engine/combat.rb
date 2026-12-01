@@ -133,6 +133,15 @@ module Combat
     wert.nil? ? default : wert.to_i
   end
 
+  # B5: Kampfposition der Klasse (F9 -> Klassen -> position). Sie dämpft
+  # eingehenden KÖRPERLICHEN Schaden: vorn voll, hinten deutlich weniger.
+  # Ohne gepflegte Position gilt 100 %, alte Datenbanken bleiben unverändert.
+  POSITIONS_SCHUTZ = { 'front' => 100, 'middle' => 85, 'back' => 70 }.freeze
+
+  def self.positions_schutz(position)
+    POSITIONS_SCHUTZ[position.to_s.strip.downcase] || 100
+  end
+
   # Ausrüstungsteile als Definitions-Hashes; `nachschlagen` ist ein
   # Callable(kind, id) -> Hash (z. B. Party.equipment_def).
   def self.ausruestung(defi, &nachschlagen)
@@ -141,12 +150,31 @@ module Combat
     return [] unless belegung.is_a?(Hash)
     belegung.filter_map do |art, id|
       next if id.nil? || id.to_s.empty?
-      nachschlagen.call(art.to_s, id.to_s)
+      teil = nachschlagen.call(art.to_s, id.to_s)
+      next unless teil.is_a?(Hash)
+      # Der Platz wird unter einem eigenen Schlüssel mitgegeben: er ist
+      # zuverlässig, das Datenfeld `kind` nicht (F9 pflegt dort die Waffenart
+      # sword/axe/…). Das Datenfeld `slot` der Rüstung bleibt unangetastet.
+      teil.merge('equip_slot' => art.to_s)
     end
   end
 
-  def self.ausruestung_summe(teile, feld)
-    teile.sum { |teil| teil.is_a?(Hash) ? teil[feld.to_s].to_i : 0 }
+  # B5: Eine Waffe erkennt man am PLATZ. Altdaten mit kind = "weapon" bleiben
+  # gültig; eine im Editor angelegte Waffe hat kind = "sword" und wirkt trotzdem.
+  def self.waffe?(teil)
+    return false unless teil.is_a?(Hash)
+    teil['equip_slot'].to_s == 'weapon' || teil['kind'].to_s == 'weapon'
+  end
+
+  # Summe eines Ausrüstungsfelds. `alternativen` greifen nur, wenn das Feld
+  # fehlt: F9 pflegt spi/agi, XP-Daten int_plus/agi_plus — beide wirken.
+  def self.ausruestung_summe(teile, feld, *alternativen)
+    teile.sum do |teil|
+      next 0 unless teil.is_a?(Hash)
+      wert = teil[feld.to_s]
+      alternativen.each { |alt| wert = teil[alt.to_s] if wert.nil? }
+      wert.to_i
+    end
   end
 
   # Abgeleitete Kampfwerte eines Helden/Gegners als Hash.
@@ -156,12 +184,12 @@ module Combat
     dex = grundwert(defi, 'dex', grundwert(defi, 'agi', 8) * 2)
     agi = grundwert(defi, 'agi', 8)
     int = grundwert(defi, 'int', grundwert(defi, 'spi', 5) * 2)
-    str += ausruestung_summe(teile, 'str_plus')
-    dex += ausruestung_summe(teile, 'dex_plus')
-    agi += ausruestung_summe(teile, 'agi_plus')
-    int += ausruestung_summe(teile, 'int_plus')
+    str += ausruestung_summe(teile, 'str_plus', 'str')
+    dex += ausruestung_summe(teile, 'dex_plus', 'dex')
+    agi += ausruestung_summe(teile, 'agi_plus', 'agi')
+    int += ausruestung_summe(teile, 'int_plus', 'spi')
 
-    waffe = teile.find { |t| t.is_a?(Hash) && t['kind'].to_s == 'weapon' }
+    waffe = teile.find { |t| waffe?(t) }
     atk_basis = waffe ? waffe['atk'].to_i : grundwert(defi, 'atk', 0)
     {
       'str' => str, 'dex' => dex, 'agi' => agi, 'int' => int,
@@ -179,10 +207,10 @@ module Combat
   def self.ausruestung_boni(defi, &nachschlagen)
     teile = ausruestung(defi, &nachschlagen)
     {
-      'atk' => ausruestung_summe(teile, 'atk') + (ausruestung_summe(teile, 'str_plus') / 2),
+      'atk' => ausruestung_summe(teile, 'atk') + (ausruestung_summe(teile, 'str_plus', 'str') / 2),
       'def' => ausruestung_summe(teile, 'pdef') + ausruestung_summe(teile, 'def'),
-      'spi' => ausruestung_summe(teile, 'mdef') + (ausruestung_summe(teile, 'int_plus') / 2),
-      'agi' => ausruestung_summe(teile, 'agi_plus'),
+      'spi' => ausruestung_summe(teile, 'mdef') + (ausruestung_summe(teile, 'int_plus', 'spi') / 2),
+      'agi' => ausruestung_summe(teile, 'agi_plus', 'agi'),
       'eva' => ausruestung_summe(teile, 'eva'),
       'hit' => 0
     }
@@ -191,7 +219,7 @@ module Combat
   # Element-Set einer Waffe/des Angriffs (XP: weapon.element_set).
   def self.waffen_elemente(defi, &nachschlagen)
     ausruestung(defi, &nachschlagen).flat_map do |teil|
-      next [] unless teil.is_a?(Hash) && teil['kind'].to_s == 'weapon'
+      next [] unless waffe?(teil)
       Array(teil['element_set']).compact.map(&:to_s)
     end
   end

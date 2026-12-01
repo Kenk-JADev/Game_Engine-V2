@@ -620,7 +620,8 @@ die gewählte Form steht in `editor_settings.json`. Tests: `tools/json_test.cpp`
 - **Heute:** 13 Register in XP-Reihenfolge, Liste links/ Formular rechts.
   F9 ist jetzt **scrollbar und am Rand veränderbar** (Rand-Resize, Rad/Shift-Rad,
   DPI-Wechsel, Fokus-Nachführung, Tabulator) — untere Knöpfe bleiben auf kleinen
-  Schirmen und bei 150–200 % DPI erreichbar. Sechs Register ohne Spielwirkung.
+  Schirmen und bei 150–200 % DPI erreichbar. Drei Register ohne Spielwirkung
+  (animations/tilesets/system).
 - **Ausbau:**
   - ✅ **Scrollbarer, resizable F9-Dialog** über dasselbe Framework wie F6
     (`event_view_win.h`). ✅ **F7 (Tileset) ebenso**: der alte feste Rahmen von
@@ -655,9 +656,24 @@ die gewählte Form steht in `editor_settings.json`. Tests: `tools/json_test.cpp`
     setzt die Liste auf eine feste Zahl (0–9999); Wachsen legt Vorgaben-Einträge
     mit freien IDs an, Schrumpfen entfernt die letzten nach Rückfrage. Portabel
     `database_resize_list` (`database_catalog.h`), kopflos geprüft.
-  - Spielwirkung der sechs Register (classes/weapons/armors/animations/tilesets/
-    system) — eng mit Teil A verzahnt; Hinweiszeile „noch ohne Wirkung" entfällt
-    dann je Register.
+  - ✅ **Spielwirkung für Waffen, Rüstungen und Klassen.** Der Feldvertrag zwischen
+    F9 und Engine war gebrochen: F9 pflegt bei Waffen `kind` als Waffenart
+    (sword/axe/…), die Engine erkannte eine Waffe aber nur an `kind == "weapon"` —
+    eine im Editor angelegte Waffe blieb wirkungslos. Jetzt zählt der **Platz**
+    (`Combat.waffe?`, `equip_slot`), Altdaten mit `kind: "weapon"` gelten weiter.
+    F9-Werte `spi`/`agi` wirken wie `int_plus`/`agi_plus` (XP-Feldnamen haben
+    Vorrang), Waffen können `element_set` tragen, Rüstungen `eva`. Der
+    Rüstungsplatz `slot` wird eingehalten (`shield/head/body` → Rüstung,
+    `accessory` → Schmuck), die Klasse begrenzt die erlaubte Ausrüstung
+    (`Party.equipment_allowed?`; leere Liste = alles erlaubt) und ihre
+    Kampfposition dämpft **körperliche** Treffer (`Combat.positions_schutz`:
+    front/middle/back = 100/85/70 %). `Scene_Equip` bietet nur noch erlaubte
+    Stücke an und meldet Ablehnungen. Kopflos geprüft in `tools/combat_test.rb`,
+    `tools/party_test.rb`, `tools/battle_a6_test.rb`.
+  - Spielwirkung der restlichen drei Register (animations/tilesets/system) — eng
+    mit Teil A verzahnt; Hinweiszeile „noch ohne Wirkung" entfällt dann je
+    Register. Offen bleibt außerdem die XP-Lernliste der Klasse (F9 hat dafür
+    noch kein Feld).
   - ✅ **Doppelklick** auf einen Eintrag stellt den Fokus ins erste bearbeitbare
     Formularfeld; **Rechtsklick** öffnet ein Kontextmenü Neu/Kopieren/Löschen
     (Kopieren dupliziert mit neuer freier ID, portabel `database_duplicate_entry`,

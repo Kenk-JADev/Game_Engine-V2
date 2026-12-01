@@ -140,6 +140,68 @@ check('Ausrüstung erhöht die XP-Grundwerte (str_plus)') do
   Combat.parameter(held, &NACH)['str'] == 24
 end
 
+puts '== B5: Editor-Ausrüstung und Kampfposition =='
+# F9 pflegt andere Feldnamen als die XP-Daten: kind = Waffenart (sword/axe/…),
+# spi/agi statt int_plus/agi_plus, dazu slot bei Rüstungen. Beides muss wirken.
+EDITOR_TEILE = {
+  'weapon' => { 'schwert' => { 'kind' => 'sword', 'atk' => 9, 'spi' => 4, 'agi' => 3,
+                               'element_set' => ['feuer'] } },
+  'armor' => { 'helm' => { 'slot' => 'head', 'def' => 5, 'spi' => 2, 'agi' => 1 } },
+  'accessory' => { 'ring' => { 'slot' => 'accessory', 'agi' => 4 } }
+}.freeze
+NACH_EDITOR = lambda do |art, id|
+  (EDITOR_TEILE[art] || {})[id]
+end
+check('Waffe am Waffenplatz erkannt, auch mit kind = sword') do
+  Combat.waffe?({ 'equip_slot' => 'weapon', 'kind' => 'sword' }) &&
+    Combat.waffe?({ 'kind' => 'weapon' }) &&
+    !Combat.waffe?({ 'equip_slot' => 'armor', 'kind' => 'armor' }) &&
+    !Combat.waffe?(nil)
+end
+check('ausruestung merkt den Platz, ohne das Datenfeld slot zu überschreiben') do
+  teil = Combat.ausruestung({ 'equipment' => { 'armor' => 'helm' } }, &NACH_EDITOR).first
+  teil['equip_slot'] == 'armor' && teil['slot'] == 'head'
+end
+check('Editor-Waffe bringt atk und ihr Element') do
+  held = { 'equipment' => { 'weapon' => 'schwert' } }
+  Combat.ausruestung_boni(held, &NACH_EDITOR)['atk'] == 9 &&
+    Combat.waffen_elemente(held, &NACH_EDITOR) == ['feuer']
+end
+check('Editor-spi zählt wie int_plus auf spi') do
+  held = { 'equipment' => { 'weapon' => 'schwert', 'armor' => 'helm' } }
+  Combat.ausruestung_boni(held, &NACH_EDITOR)['spi'] == 3   # (4 + 2) / 2
+end
+check('Editor-agi zählt wie agi_plus') do
+  held = { 'equipment' => { 'weapon' => 'schwert', 'accessory' => 'ring' } }
+  Combat.parameter(held, &NACH_EDITOR)['agi'] == 8 + 3 + 4
+end
+check('XP-Feldnamen haben Vorrang vor den Editor-Feldern') do
+  teile = [{ 'str_plus' => 4, 'str' => 99, 'int_plus' => 2, 'spi' => 99,
+             'agi_plus' => 1, 'agi' => 99 }]
+  Combat.ausruestung_summe(teile, 'str_plus', 'str') == 4 &&
+    Combat.ausruestung_summe(teile, 'int_plus', 'spi') == 2 &&
+    Combat.ausruestung_summe(teile, 'agi_plus', 'agi') == 1
+end
+check('fehlende Felder bleiben 0, auch mit Alternative') do
+  Combat.ausruestung_summe([{ 'atk' => 3 }], 'str_plus', 'str').zero?
+end
+check('Editor-Waffe ersetzt den atk-Grundwert in parameter') do
+  held = { 'atk' => 2, 'int' => 10, 'equipment' => { 'weapon' => 'schwert' } }
+  werte = Combat.parameter(held, &NACH_EDITOR)
+  werte['int'] == 14 && werte['atk'] >= 9 + 10
+end
+check('Kampfposition: vorn voll, hinten gedämpft') do
+  Combat.positions_schutz('front') == 100 &&
+    Combat.positions_schutz('middle') == 85 &&
+    Combat.positions_schutz('back') == 70
+end
+check('Kampfposition ist tolerant gegen Schreibweise und Leerfelder') do
+  Combat.positions_schutz(' BACK ') == 70 &&
+    Combat.positions_schutz(nil) == 100 &&
+    Combat.positions_schutz('') == 100 &&
+    Combat.positions_schutz('daneben') == 100
+end
+
 puts '== Zustandsraten und Folgewirkungen =='
 check('ohne Zustände bleibt der Wert') { Combat.mit_zustandsraten(50, [], 'atk') == 50 }
 check('atk_rate 150 erhöht um die Hälfte') do

@@ -150,11 +150,11 @@ Details: `docs/ETAPPE_41_F9_DATENBANK.md`.
 | XP (`$data_*`) | Rune3D (F9, `database.json`) | Engine | Status |
 |---|---|---|---|
 | Actors | Helden (12 Felder, neu: Stufe/Exp/Fertigkeiten) | liest | ✅ |
-| Classes | Klassen (6 Felder, Kampfposition, erlaubte Ausrüstung) | vorbereitet | ⚠️ |
+| Classes | Klassen (6 Felder, Kampfposition, erlaubte Ausrüstung) | liest | ✅ |
 | Skills | Fertigkeiten (10 Felder, Art/Ziel als Auswahl) | liest | ✅ |
 | Items | Items (7 Felder, Art als Auswahl) | liest | ✅ |
-| Weapons | Waffen (9 Felder) | vorbereitet | ⚠️ |
-| Armors | Rüstungen (9 Felder, Platz: shield/head/body/accessory) | vorbereitet | ⚠️ |
+| Weapons | Waffen (10 Felder inkl. Angriffselemente) | liest | ✅ |
+| Armors | Rüstungen (10 Felder, Platz: shield/head/body/accessory, eva) | liest | ✅ |
 | Enemies | Gegner (14 Felder, neu: Farbe/Beschreibung) | liest | ✅ |
 | Troops | Truppen (4 Felder) | liest | ✅ |
 | States | Zustände (6 Felder, 10 Arten) | liest | ✅ |

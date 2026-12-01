@@ -787,6 +787,43 @@ class Party
       liste.find { |h| h.is_a?(Hash) && h['name'].to_s.casecmp?(key) }
   end
 
+  # B5: Klassendefinition aus database.json. Wie bei equipment_def zählen ID
+  # und Name, weil F9 die ID frei vergibt.
+  def self.class_def(class_id)
+    key = class_id.to_s.strip
+    return nil if key.empty?
+    liste = (defined?(::Database) && ::Database.respond_to?(:database) &&
+             ::Database.database.is_a?(Hash) ? ::Database.database['classes'] : nil) || []
+    liste.find { |h| h.is_a?(Hash) && h['id'].to_s.casecmp?(key) } ||
+      liste.find { |h| h.is_a?(Hash) && h['name'].to_s.casecmp?(key) }
+  end
+
+  # B5: Erlaubte Ausrüstung der Klasse. Eine fehlende oder LEERE Liste schränkt
+  # nicht ein — Altdaten ohne Klassen wirken unverändert weiter.
+  def self.equipment_allowed?(held, kind, defi)
+    return true unless defi.is_a?(Hash)
+    key = held.respond_to?(:class_id) ? held.class_id.to_s : ''
+    key = held.klass.to_s if key.empty? && held.respond_to?(:klass)
+    klasse = class_def(key)
+    return true unless klasse.is_a?(Hash)
+    liste = klasse[kind.to_s == 'weapons' ? 'weapons' : 'armors']
+    return true unless liste.is_a?(Array) && !liste.empty?
+    id = defi['id'].to_s
+    name = defi['name'].to_s
+    liste.any? { |e| e.to_s.casecmp?(id) || (!name.empty? && e.to_s.casecmp?(name)) }
+  end
+
+  # B5: Rüstungsplatz aus dem Datenfeld slot (F9: shield/head/body/accessory).
+  # Die Engine hat drei Plätze; Schild/Kopf/Körper teilen sich "armor".
+  # nil = kein Platz gepflegt, also keine Einschränkung.
+  def self.armor_slot(defi)
+    return nil unless defi.is_a?(Hash)
+    case defi['slot'].to_s.strip.downcase
+    when 'accessory' then 'accessory'
+    when 'shield', 'head', 'body' then 'armor'
+    end
+  end
+
   def self.equipment_count(kind, id, include_equipment: false)
     store = kind.to_s == 'weapons' ? @weapons : @armors
     n = store[id.to_s].to_i
@@ -831,6 +868,12 @@ class Party
     kind = schluessel == 'weapon' ? 'weapons' : 'armors'
     defi = equipment_def(kind, item_id)
     return :unbekannt unless defi
+    # B5: Klasse und gepflegter Rüstungsplatz werden jetzt eingehalten.
+    return :klasse_verboten unless equipment_allowed?(held, kind, defi)
+    if kind == 'armors'
+      erwartet = armor_slot(defi)
+      return :slot_passt_nicht if erwartet && erwartet != schluessel
+    end
     held.equipment[schluessel] = defi['id'].to_s
     Rune::Log.info("Party: #{held.name} trägt #{defi['name'] || defi['id']} (#{schluessel})")
     :ok

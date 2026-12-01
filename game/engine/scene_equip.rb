@@ -48,6 +48,13 @@ class Scene_Equip < Scene_Selectable
       id = h['id'].to_s
       next if id.empty?
       next unless Party.equipment_count(sammlung, id, include_equipment: true).positive?
+      # B5: nur anbieten, was Klasse und gepflegter Rüstungsplatz erlauben —
+      # sonst zeigt die Liste Stücke an, die change_equipment ablehnt.
+      next unless Party.equipment_allowed?(held, sammlung, h)
+      if sammlung == 'armors'
+        erwartet = Party.armor_slot(h)
+        next if erwartet && erwartet != slot
+      end
 
       h
     end
@@ -124,8 +131,13 @@ class Scene_Equip < Scene_Selectable
       Party.change_equipment(held.id, slot, '')
       @meldung = "#{SLOT_LABELS[slot]} abgelegt"
     else
-      Party.change_equipment(held.id, slot, id)
-      @meldung = "#{defi['name'] || id} angelegt"
+      ergebnis = Party.change_equipment(held.id, slot, id)
+      @meldung = case ergebnis
+                 when :ok then "#{defi['name'] || id} angelegt"
+                 when :klasse_verboten then "#{defi['name'] || id}: die Klasse erlaubt das nicht"
+                 when :slot_passt_nicht then "#{defi['name'] || id} passt nicht auf #{SLOT_LABELS[slot]}"
+                 else "#{defi['name'] || id} konnte nicht angelegt werden"
+                 end
     end
     klick(0.7)
     @ebene = :slot
