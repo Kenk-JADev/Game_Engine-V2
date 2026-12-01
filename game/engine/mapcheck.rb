@@ -1680,18 +1680,14 @@ module MapCheck
     # A7 (XP 202): Ziel einer Figur-Adresse. Ohne target gilt der Spieler.
     def pruefe_figur_ziel(c, w)
       ziel = c['target'].to_s.strip.downcase
-      return if ziel.empty?
-
-      unless FIGUR_ZIELE.include?(ziel)
+      if !ziel.empty? && !FIGUR_ZIELE.include?(ziel)
         melde(FEHLER, w, "unbekanntes Ziel '#{ziel}' (#{FIGUR_ZIELE.join('/')})")
-        return
-      end
-      if ziel == 'event' && !text?(c['event_id']) && !zahl?(c['event_id'])
+      elsif ziel == 'event' && !text?(c['event_id']) && !zahl?(c['event_id'])
         melde(FEHLER, w, "'event_id' fehlt (Name oder Nummer des Events)")
       end
+      # Die Blickrichtung gilt auch ohne Zielangabe (Default ist der Spieler).
       return unless c.key?('direction')
-
-      return if RICHTUNGEN.include?(c['direction'].to_i) && zahl?(c['direction'])
+      return if zahl?(c['direction']) && RICHTUNGEN.include?(c['direction'].to_i)
 
       melde(FEHLER, w, "'direction' muss 2/4/6/8 sein")
     end

@@ -701,8 +701,8 @@ class Interpreter
   # Kartenebene und damit Welt-z; `z` bleibt als Rune3D-Name gültig.
   # `relative` versetzt um die Angabe statt sie absolut zu setzen.
   def figur_versetzen(cmd)
-    schluessel = cmd['target'] || cmd['character'] || cmd['event_id'] || 'player'
-    figur = Characters.find(schluessel, @owner)
+    figur = Characters.adresse(cmd, @owner)
+    schluessel = cmd['event_id'] || cmd['character'] || cmd['target'] || 'player'
     if figur.nil?
       Rune::Log.warn("Interpreter: #{cmd['cmd']} - Figur '#{schluessel}' nicht gefunden")
       Issues.report('Interpreter', "#{cmd['cmd']}: Figur '#{schluessel}' nicht gefunden")

@@ -42,6 +42,22 @@ module Characters
       liste.find { |e| e.respond_to?(:id) && e.id.to_s == key }
   end
 
+  # XP-Adresse aus den Befehlsfeldern: `target` nennt die ART (player/
+  # this_event/event), `event_id`/`character`/`src` die Figur selbst. Ohne
+  # target gilt der Spieler, "event" ohne Angabe ist keine Adresse.
+  def adresse(cmd, owner = nil)
+    ziel = cmd['target'].to_s.strip.downcase
+    kennung = cmd['character'] || cmd['event_id'] || cmd['src']
+    leer = kennung.nil? || kennung.to_s.strip.empty?
+    case ziel
+    when 'player', 'spieler' then :spieler
+    when 'this_event', 'self', 'selbst' then owner
+    when 'event' then leer ? nil : find(kennung, owner)
+    when '' then find(leer ? 'player' : kennung, owner)
+    else find(leer ? ziel : kennung, owner)
+    end
+  end
+
   # Weltposition [x, y, z]; nil ohne Figur.
   def position(figur)
     return Rune::Player.position if figur == :spieler && defined?(Rune::Player)

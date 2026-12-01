@@ -73,8 +73,7 @@ module EventRuntime
     when 'character'
       # A7 (XP 111, 13. Art): eine Figur auf der Karte - Blickrichtung oder
       # Position. Ohne Treffer ist die Bedingung falsch (kein Fehlerwurf).
-      figur = Characters.find(cmd['character'] || cmd['src'] || cmd['event_id'] || cmd['target'],
-                              interp.respond_to?(:owner) ? interp.owner : nil)
+      figur = Characters.adresse(cmd, interp.respond_to?(:owner) ? interp.owner : nil)
       wert = Operands.figur_wert(figur, cmd['param'] || cmd['parameter'] || 'direction')
       return false if wert.nil?
 

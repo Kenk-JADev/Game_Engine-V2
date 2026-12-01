@@ -115,6 +115,17 @@ check('Nummer trifft die Event-ID') do
 end
 check('unbekannte Figur ergibt nil') { Characters.find('niemand').nil? }
 
+check('XP-Adresse: target nennt die Art, event_id die Figur') do
+  Characters.adresse({ 'target' => 'event', 'event_id' => 'wache' }).equal?(WACHE) &&
+    Characters.adresse({ 'target' => 'event', 'event_id' => 7 }).equal?(OHNE_BOX) &&
+    Characters.adresse({ 'target' => 'player', 'event_id' => 'wache' }) == :spieler &&
+    Characters.adresse({ 'target' => 'this_event' }, WACHE).equal?(WACHE) &&
+    Characters.adresse({}) == :spieler &&
+    Characters.adresse({ 'target' => 'event' }).nil? &&
+    Characters.adresse({ 'character' => 'wache' }).equal?(WACHE) &&
+    Characters.adresse({ 'src' => 'Bote' }).equal?(OHNE_BOX)
+end
+
 puts '== Position und Richtung =='
 check('Spielerposition kommt aus der Engine') { Characters.position(:spieler) == [10.0, 0.2, 20.0] }
 check('Event nutzt seine Box-Mitte') { Characters.position(WACHE) == [14.0, 1.5, 20.0] }

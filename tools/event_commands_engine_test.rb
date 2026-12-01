@@ -723,9 +723,9 @@ end
 check('Spielzähler als Operand (Gold)') do
   variable_lesen({ 'source' => 'other', 'param' => 'gold' }) == Party.gold.to_f
 end
-check('Gegnerquelle ohne Kampf lässt die Variable stehen') do
+check('Gegnerquelle ohne Gegner lässt die Variable stehen') do
   GameState.set_variable('900', 77.0)
-  variable_lesen({ 'source' => 'enemy', 'src' => '0', 'param' => 'hp' }) == 77.0
+  variable_lesen({ 'source' => 'enemy', 'enemy_slot' => 99, 'param' => 'hp' }) == 77.0
 end
 check('der Katalog-Name constant wirkt wie const') do
   variable_lesen({ 'source' => 'constant', 'value' => 12 }) == 12.0
@@ -735,8 +735,9 @@ check('unbekannter Heldenwert lässt die Variable stehen') do
   variable_lesen({ 'source' => 'actor', 'src' => 'arik', 'param' => 'quatsch' }) == 55.0
 end
 check('typisierte Schicht liest denselben Heldenwert') do
+  motor = Struct.new(:ports).new(ports_fuer)
   wert = Rpg::EventCommands::Handlers::Values.quellenwert(
-    Struct.new(:params).new({ 'source' => 'actor', 'actor_id' => 'arik', 'param' => 'level' }), nil
+    Struct.new(:params).new({ 'source' => 'actor', 'actor_id' => 'arik', 'param' => 'level' }), motor
   )
   wert == Party.held('arik').level.to_f
 end
