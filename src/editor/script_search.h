@@ -21,6 +21,7 @@
 #include <algorithm>
 #include <cstddef>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace rune::editor {
@@ -226,6 +227,130 @@ inline bool script_search_relocate(const std::string& code, ScriptSearchHit& hit
         if (fresh.hits[i].offset >= hit.offset) { chosen = i; break; }
     hit = fresh.hits[chosen];
     return true;
+}
+
+// ---------------------------------------------------------------------------
+//  B6: Ersetzen über alle Scripts.
+//
+//  Zweistufig, damit die Rückfrage die Wahrheit sagt: erst ein Plan (ändert
+//  nichts), dann das Anwenden desselben Plans. Geschützte oder mehrdeutige
+//  code-Felder bleiben unangetastet — dieselbe Regel wie beim einzelnen Script.
+//
+//  Wichtig: es wird NUR der Treffer ersetzt. Zeilenenden und alles andere
+//  bleiben bytegleich; insbesondere wird nicht das ganze Script auf LF
+//  umgeschrieben. Eingefügter Ersatz wird nicht erneut durchsucht.
+// ---------------------------------------------------------------------------
+
+struct ScriptReplaceEntry {
+    std::size_t script = 0;
+    std::string name;
+    std::size_t count = 0;
+};
+
+struct ScriptReplacePlan {
+    std::vector<ScriptReplaceEntry> affected;
+    std::size_t replacements = 0;
+    std::size_t protected_scripts = 0, protected_hits = 0;   // geschützt/mehrdeutig
+    std::size_t oversized_scripts = 0, oversized_hits = 0;   // würde das Limit sprengen
+};
+
+// Ersetzt alle nicht überlappenden Treffer. `count` erhält die Zahl der
+// Ersetzungen; ohne Treffer wird der Text unverändert zurückgegeben.
+inline std::string script_replace_text(const std::string& code, const std::string& needle,
+                                       const std::string& replacement, std::size_t& count,
+                                       bool match_case = false) {
+    count = 0;
+    if (needle.empty() || needle.size() > code.size()) return code;
+    std::string folded = needle;
+    if (!match_case) for (char& c : folded) c = script_search_fold(c);
+    std::string out;
+    out.reserve(code.size());
+    const std::size_t last = code.size() - needle.size();
+    std::size_t i = 0;
+    while (i <= last) {
+        bool match = true;
+        for (std::size_t k = 0; k < needle.size(); ++k) {
+            const char c = match_case ? code[i + k] : script_search_fold(code[i + k]);
+            if (c != folded[k]) { match = false; break; }
+        }
+        if (!match) { out.push_back(code[i]); ++i; continue; }
+        out += replacement;      // wird nie wieder durchsucht
+        i += needle.size();
+        ++count;
+    }
+    while (i < code.size()) { out.push_back(code[i]); ++i; }
+    return out;
+}
+
+inline ScriptReplacePlan script_replace_plan(const JsonValue& root, const std::string& needle,
+                                             const std::string& replacement,
+                                             std::size_t max_code_size = 0,
+                                             bool match_case = false) {
+    ScriptReplacePlan plan;
+    if (needle.empty()) return plan;
+    const JsonValue* list = script_document_list(root);
+    if (!list) return plan;
+    for (std::size_t i = 0; i < list->arr.size(); ++i) {
+        const ScriptForm form = script_form_read(list->arr[i]);
+        std::size_t count = 0;
+        const std::string replaced = script_replace_text(form.code, needle, replacement, count, match_case);
+        if (count == 0 || replaced == form.code) continue;   // auch Suchtext == Ersatz
+        if (!form.code_editable) {
+            ++plan.protected_scripts; plan.protected_hits += count; continue;
+        }
+        if (max_code_size && replaced.size() > max_code_size) {
+            ++plan.oversized_scripts; plan.oversized_hits += count; continue;
+        }
+        ScriptReplaceEntry entry;
+        entry.script = i; entry.name = form.name; entry.count = count;
+        plan.replacements += count;
+        plan.affected.push_back(std::move(entry));
+    }
+    return plan;
+}
+
+struct ScriptReplaceOutcome {
+    bool ok = false;
+    std::size_t scripts = 0, replacements = 0;
+    std::string error;
+};
+
+// Wendet den Plan an. Schreibt erst, wenn ALLE Ersatztexte geprüft sind — ein
+// Fehler lässt das Dokument vollständig unverändert statt halb ersetzt.
+inline ScriptReplaceOutcome script_replace_apply(JsonValue& root, const std::string& needle,
+                                                 const std::string& replacement,
+                                                 std::size_t max_code_size = 0,
+                                                 bool match_case = false) {
+    ScriptReplaceOutcome out;
+    if (needle.empty()) { out.error = "Kein Suchbegriff."; return out; }
+    if (replacement.find('\0') != std::string::npos) {
+        out.error = "Der Ersatz enthält ein NUL-Zeichen."; return out;
+    }
+    JsonValue* list = script_document_list(root);
+    if (!list) { out.error = "Das Dokument hat keine Scriptliste."; return out; }
+
+    const ScriptReplacePlan plan = script_replace_plan(root, needle, replacement, max_code_size, match_case);
+    std::vector<std::pair<std::size_t, std::string>> pending;
+    for (const ScriptReplaceEntry& entry : plan.affected) {
+        const ScriptForm form = script_form_read(list->arr[entry.script]);
+        std::size_t count = 0;
+        const std::string replaced = script_replace_text(form.code, needle, replacement, count, match_case);
+        if (count != entry.count || replaced == form.code) {
+            out.error = "Die Scriptliste hat sich seit der Vorschau geändert."; return out;
+        }
+        if (replaced.find('\0') != std::string::npos || !editor_valid_utf8(replaced)) {
+            out.error = "Der Ersatz würde ungültiges Unicode erzeugen."; return out;
+        }
+        pending.emplace_back(entry.script, replaced);
+    }
+    for (const auto& change : pending) {
+        // Nur das code-Feld; name/autoload und die Zeilenenden bleiben wie sie sind.
+        list->arr[change.first].set("code", JsonValue::make_str(change.second));
+        ++out.scripts;
+    }
+    out.replacements = plan.replacements;
+    out.ok = true;
+    return out;
 }
 
 // Beschriftung einer Trefferzeile: „003 Scene_Map · Zeile 42 · def update“.

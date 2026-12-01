@@ -108,7 +108,7 @@ constexpr int SCRIPT_SEARCH_MIN_WIDTH = 560;
 constexpr int SCRIPT_SEARCH_MIN_HEIGHT = 320;
 
 struct ScriptSearchLayout {
-    ScriptRect summary, list, jump, close;
+    ScriptRect summary, match_case, list, jump, replace, close;
 };
 
 inline ScriptSearchLayout script_search_layout_compute(int client_width, int client_height, unsigned dpi) {
@@ -118,13 +118,20 @@ inline ScriptSearchLayout script_search_layout_compute(int client_width, int cli
     const int height = std::max(1, client_height);
     const int margin = s(12);
     const int inner = std::max(1, width - 2 * margin);
-    L.summary = script_rect(margin, s(10), inner, s(21));
+    // Schalter „Groß/klein beachten“ rechts in der Kopfzeile. Er gilt für Suche
+    // UND Ersetzen, damit Trefferliste und Ersetzungsplan nie auseinanderlaufen.
+    const int case_w = std::min(s(190), inner);
+    L.summary = script_rect(margin, s(10), std::max(1, inner - case_w - s(8)), s(21));
+    L.match_case = script_rect(margin + inner - case_w, s(8), case_w, s(25));
     L.list = script_rect(margin, s(36), inner, std::max(s(40), height - s(90)));
     const int button_y = height - s(44);
-    // Bei sehr schmaler Fläche dürfen sich die Knöpfe nicht überlagern.
+    // „Springen“ links, „Alle ersetzen…“ und „Schließen“ rechts. Bei sehr
+    // schmaler Fläche werden die Breiten geklemmt statt negativ.
     const int close_w = std::min(s(110), inner);
-    const int jump_w = std::max(1, std::min(s(160), inner - close_w - s(8)));
+    const int replace_w = std::min(s(150), std::max(1, inner - close_w - s(8)));
+    const int jump_w = std::max(1, std::min(s(160), inner - close_w - replace_w - s(16)));
     L.jump = script_rect(margin, button_y, jump_w, s(32));
+    L.replace = script_rect(margin + inner - close_w - s(8) - replace_w, button_y, replace_w, s(32));
     L.close = script_rect(margin + inner - close_w, button_y, close_w, s(32));
     return L;
 }

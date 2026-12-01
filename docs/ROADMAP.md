@@ -699,14 +699,33 @@ genau die Knöpfe, die man erreichen will. Tests: `tools/json_test.cpp`
   - **Suche über alle Skripte** (✅): Knopf „Alle Scripts“ neben „Weiter“ öffnet
     eine Trefferliste (`script_search.h` + `script_search_win.h`). Doppelklick
     oder „Springen“ wählt das Script und markiert die Fundstelle; Esc schließt.
-    Groß-/Kleinschreibung wird wie bei F3 ignoriert (ASCII — Umlaute werden
-    bewusst nicht gefaltet, damit F3 und die globale Suche dieselben Treffer
-    liefern). Die Byte-Position wird in die CRLF-Anzeige des Edit-Felds
+    Der Schalter **„Groß/klein beachten“** gilt für Suche *und* Ersetzen, damit
+    Trefferliste und Ersetzungsplan nie auseinanderlaufen; Vorgabe ist **exakte
+    Schreibweise**. Abgeschaltet wird wie bei F3 ASCII-ignoriert (Umlaute werden
+    nicht gefaltet). Die Byte-Position wird in die CRLF-Anzeige des Edit-Felds
     umgesetzt, Zeile/Spalte zählen UTF-16-Einheiten wie die Cursor-Anzeige.
     Vor dem Sprung werden offene Änderungen übernommen und die Fundstelle neu
     bestimmt, falls der Code inzwischen verschoben wurde. Geschützte Scripts
     werden mit durchsucht, aber nicht angesprungen. Mehr als 2000 Treffer werden
-    nur gezählt. Offen: **Ersetzen** über alle Skripte.
+    nur gezählt.
+  - **Ersetzen über alle Skripte** (✅): „Alle ersetzen…“ im Trefferfenster.
+    Zweistufig — erst ein Plan (`script_replace_plan`), dann eine Rückfrage, die
+    die Zahl der Ersetzungen, die betroffenen Scripts mit Namen, übersprungene
+    Treffer und den Ersetzungstext nennt; Standardantwort ist **Nein**. Erst
+    Speichern schreibt `scripts.json`, „Neu laden“ verwirft alles.
+    Es wird **nur der Treffer** ersetzt: Zeilenenden, Namen, `autoload` und
+    `xp_default` bleiben bytegleich, insbesondere wird nicht das ganze Script
+    auf LF umgeschrieben. Geschützte/mehrdeutige `code`-Felder bleiben
+    unangetastet; Ergebnisse über der Editor-Grenze werden übersprungen statt
+    abgeschnitten. Geschrieben wird erst, wenn alle Ersatztexte geprüft sind —
+    ein Fehler lässt das Dokument ganz unverändert. Eingefügter Ersatz wird
+    nicht erneut durchsucht. Nach dem Ersetzen werden Anzeige und Vergleichsstand
+    neu aus dem Dokument gelesen, damit ein späteres „Übernehmen“ den alten Text
+    nicht zurückschreibt.
+    **Warum exakte Schreibweise Vorgabe ist:** groß/klein-ignoriertes Ersetzen
+    überschreibt die Original-Schreibweise (`DEFAULT` → `defAULT`) und ist damit
+    nicht rückholbar. Kopflos an den echten 90 XP-Defaultscripts geprüft: Hin-
+    und Rück-Ersetzen ist bytegleich, Metadaten und Zeilenenden bleiben gleich.
   - Sprung zur Fehlerzeile aus dem Backtrace-Fenster.
   - Skript-Reihenfolge per Drag, Neu/Löschen/Kopieren/Einfügen, Autoload-Flag.
   - Optional: einfache Autovervollständigung der RGSS-API (`$game_*`, Klassen).

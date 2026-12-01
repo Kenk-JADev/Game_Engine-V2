@@ -26,6 +26,8 @@
 #include "editor/map_dialog_layout.h"
 #include "editor/script_syntax.h"
 #include "editor/script_search.h"
+#include "editor/xp_default_scripts.h"
+#include <filesystem>
 #include "editor/database_layout.h"
 #include "editor/encounter_check.h"
 #include "editor/encounter_form.h"
@@ -1899,6 +1901,179 @@ void script_search_tests() {
     check("leerer Suchbegriff springt nicht", !script_search_relocate(code, earlier, ""));
 }
 
+void script_replace_tests() {
+    using namespace rune::editor;
+    std::printf("== Editor: F11 Ersetzen über alle Scripts ==\n");
+
+    // Kern: nicht überlappend, Ersatz wird nicht erneut durchsucht.
+    std::size_t n = 0;
+    check("einfacher Ersatz", script_replace_text("a.b.c", ".", "_", n) == "a_b_c" && n == 2);
+    check("Ersatz enthält den Suchtext", script_replace_text("x", "x", "xx", n) == "xx" && n == 1);
+    check("leerer Ersatz löscht", script_replace_text("a-b-c", "-", "", n) == "abc" && n == 2);
+    check("Überlappung wie bei der Suche", script_replace_text("aaaaa", "aaa", "z", n) == "zaa" && n == 1);
+    check("Groß/klein wie F3 ignoriert", script_replace_text("Def DEF", "def", "x", n) == "x x" && n == 2);
+    check("case-sensitiv auf Wunsch", script_replace_text("Def DEF", "def", "x", n, true) == "Def DEF" && n == 0);
+    check("ohne Treffer unverändert", script_replace_text("abc", "z", "y", n) == "abc" && n == 0);
+    check("leerer Suchbegriff ersetzt nichts", script_replace_text("abc", "", "y", n) == "abc" && n == 0);
+    check("Umlaute bleiben heil", editor_valid_utf8(script_replace_text("ä ö ü", "ö", "oe", n)) && n == 1);
+
+    // Zeilenenden dürfen sich NICHT ändern — nur der Treffer wird ersetzt.
+    const std::string crlf_code = "def a\r\n  puts 1\r\nend\r\n";
+    const std::string crlf_done = script_replace_text(crlf_code, "puts", "print", n);
+    check("CRLF bleibt bytegleich erhalten", crlf_done == "def a\r\n  print 1\r\nend\r\n" && n == 1);
+    const std::string lf_code = "def a\n  puts 1\nend\n";
+    check("LF bleibt LF", script_replace_text(lf_code, "puts", "print", n) == "def a\n  print 1\nend\n");
+
+    // Plan und Anwendung über das Dokument.
+    const std::string doc_text = R"({"scripts":[
+        {"name":"Alpha","code":"puts 1\nputs 2"},
+        {"name":"Beta","code":"# puts"},
+        {"name":"Gamma","code":"nichts"},
+        {"name":"Locked","code":"puts 9","code":"puts 10"}
+    ]})";
+    const JsonValue doc = json_parse(doc_text);
+    const ScriptReplacePlan plan = script_replace_plan(doc, "puts", "print");
+    check("Plan zählt alle Ersetzungen", plan.replacements == 3);
+    check("Plan nennt betroffene Scripts", plan.affected.size() == 2);
+    check("Plan mit Namen und Zahl", plan.affected[0].name == "Alpha" && plan.affected[0].count == 2 &&
+          plan.affected[1].name == "Beta" && plan.affected[1].count == 1);
+    // Bei doppeltem code-Feld ist nur das erste lesbare Feld zählbar — gezählt
+    // wird, was das Formular liest, nicht die unsichtbare zweite Kopie.
+    check("mehrdeutiges code-Feld bleibt geschützt", plan.protected_scripts == 1 && plan.protected_hits == 1);
+    check("Plan verändert nichts", doc.find("scripts")->arr[0].find("code")->str == "puts 1\nputs 2");
+
+    JsonValue mut = json_parse(doc_text);
+    const ScriptReplaceOutcome done = script_replace_apply(mut, "puts", "print");
+    check("Anwenden erfolgreich", done.ok && done.error.empty());
+    check("Anwenden trifft dieselben Scripts", done.scripts == 2 && done.replacements == 3);
+    check("Code ersetzt", mut.find("scripts")->arr[0].find("code")->str == "print 1\nprint 2");
+    check("Kommentar mitersetzt", mut.find("scripts")->arr[1].find("code")->str == "# print");
+    check("Script ohne Treffer unangetastet", mut.find("scripts")->arr[2].find("code")->str == "nichts");
+    const JsonValue* locked = &mut.find("scripts")->arr[3];
+    bool locked_untouched = true;
+    for (const auto& pair : locked->obj)
+        if (pair.first == "code" && pair.second.str != "puts 9" && pair.second.str != "puts 10")
+            locked_untouched = false;
+    check("geschütztes Script nicht geschrieben", locked_untouched);
+    check("name bleibt unverändert", mut.find("scripts")->arr[0].find("name")->str == "Alpha");
+
+    // Suchtext == Ersatz: keine Änderung, kein schmutziges Dokument.
+    JsonValue same = json_parse(doc_text);
+    const ScriptReplacePlan noop = script_replace_plan(same, "puts", "puts");
+    check("gleicher Ersatz ist kein Treffer", noop.replacements == 0 && noop.affected.empty());
+    const ScriptReplaceOutcome noop_done = script_replace_apply(same, "puts", "puts");
+    check("gleicher Ersatz schreibt nichts", noop_done.ok && noop_done.scripts == 0);
+
+    // Größenlimit: zu große Ergebnisse werden übersprungen, nicht abgeschnitten.
+    JsonValue grow = json_parse(R"([{"name":"A","code":"x"}])");
+    const ScriptReplacePlan big = script_replace_plan(grow, "x", std::string(50, 'y'), 10);
+    check("zu großes Ergebnis übersprungen", big.affected.empty() && big.oversized_scripts == 1 &&
+          big.oversized_hits == 1);
+    const ScriptReplaceOutcome big_done = script_replace_apply(grow, "x", std::string(50, 'y'), 10);
+    check("zu groß: nichts geschrieben", big_done.ok && big_done.scripts == 0 &&
+          grow.arr[0].find("code")->str == "x");
+    check("Limit großzügig genug", script_replace_plan(grow, "x", std::string(50, 'y'), 100).affected.size() == 1);
+
+    // Fehlerfälle lassen das Dokument ganz unverändert.
+    JsonValue bad = json_parse(doc_text);
+    const std::string nul_replacement(1, '\0');
+    const ScriptReplaceOutcome nul = script_replace_apply(bad, "puts", nul_replacement);
+    check("NUL im Ersatz abgelehnt", !nul.ok && !nul.error.empty());
+    check("NUL schreibt nichts", bad.find("scripts")->arr[0].find("code")->str == "puts 1\nputs 2");
+    check("leerer Suchbegriff lehnt ab", !script_replace_apply(bad, "", "x").ok);
+    JsonValue nolist = JsonValue::make_obj();
+    check("fehlende Scriptliste lehnt ab", !script_replace_apply(nolist, "a", "b").ok);
+    check("Vorschau ohne Scriptliste ist leer", script_replace_plan(nolist, "a", "b").affected.empty());
+
+    // Roundtrip: nach dem Ersetzen findet die Suche den alten Begriff nicht mehr.
+    // Der alte Begriff bleibt genau dort, wo nicht ersetzt werden durfte.
+    const ScriptSearchResult rest = script_search_all(mut, "puts");
+    check("alter Begriff nur noch im geschützten Script", rest.total == 1 && rest.hits[0].script == 3);
+    check("neuer Begriff ist da", script_search_all(mut, "print").total == 3);
+}
+
+// Härtetest an der echten Nutzlast: den 90 XP-Defaultscripts, die das Spiel
+// tragen. Ein Ersetzen muss rückholbar sein und darf nichts außer dem Treffer
+// anfassen — insbesondere nicht Namen, Autoload oder Zeilenenden.
+void script_replace_default_tests(const std::string& wurzel) {
+    using namespace rune::editor;
+    std::printf("== Editor: F11 Ersetzen an den 90 XP-Defaultscripts ==\n");
+    const std::filesystem::path ordner = std::filesystem::path(wurzel) / "XP-Defaultscript";
+    std::error_code ec;
+    if (!std::filesystem::is_directory(ordner, ec)) {
+        std::printf("  --   XP-Defaultscript fehlt, Prüfung übersprungen\n");
+        return;
+    }
+    std::vector<std::string> dateien;
+    for (const auto& eintrag : std::filesystem::directory_iterator(ordner, ec)) {
+        if (!eintrag.is_regular_file()) continue;
+        const std::string name = eintrag.path().filename().string();
+        if (xp_default_number(name) >= 0) dateien.push_back(name);
+    }
+    std::sort(dateien.begin(), dateien.end());
+    JsonValue doc = JsonValue::make_obj();
+    JsonValue& list = doc.set("scripts", JsonValue::make_arr());
+    for (const std::string& name : dateien) {
+        std::string code;
+        if (!datei_lesen((ordner / name).string(), code)) continue;
+        list.arr.push_back(xp_default_entry(name, std::move(code)));
+    }
+    check("alle 90 Defaultscripts geladen", list.arr.size() == 90);
+    const std::string original = json_write(doc);
+
+    // Suchtext == Ersatz darf nichts anfassen — bei exakter Schreibweise.
+    JsonValue noop = doc;
+    const ScriptReplacePlan same = script_replace_plan(noop, "def", "def", 0, true);
+    check("gleicher Ersatz: kein betroffenes Script", same.affected.empty() && same.replacements == 0);
+    script_replace_apply(noop, "def", "def", 0, true);
+    check("gleicher Ersatz: Dokument bytegleich", json_write(noop) == original);
+
+    // Warum exakte Schreibweise die Vorgabe ist: groß/klein-ignoriertes
+    // Ersetzen überschreibt die Original-Schreibweise (DEFAULT -> defAULT).
+    JsonValue folding = doc;
+    script_replace_apply(folding, "def", "def", 0, false);
+    check("groß/klein-ignoriertes Ersetzen ändert die Schreibweise", json_write(folding) != original);
+
+    // Hin und zurück muss bytegleich sein. "zzq" kommt im Original nicht vor,
+    // sonst wäre die Rückrichtung nicht eindeutig.
+    check("Rück-Ersatz ist eindeutig", script_search_all(doc, "zzq").total == 0);
+    JsonValue mut = doc;
+    const ScriptReplaceOutcome hin = script_replace_apply(mut, "def", "zzq", 0, true);
+    check("Hin-Ersetzen trifft die Defaultscripts", hin.ok && hin.scripts > 0 && hin.replacements > 0);
+    check("geschützte Defaultscripts gibt es nicht", hin.scripts == 90);
+    const ScriptReplaceOutcome zurueck = script_replace_apply(mut, "zzq", "def", 0, true);
+    check("Rück-Ersetzen erfolgreich", zurueck.ok);
+    check("Hin und Zurück ist bytegleich", json_write(mut) == original);
+    check("gleiche Zahl hin und zurück", hin.replacements == zurueck.replacements);
+
+    // Nur das code-Feld ändert sich; Namen, Autoload und Zeilenenden bleiben.
+    JsonValue once = doc;
+    script_replace_apply(once, "def", "zzq", 0, true);
+    const JsonValue* before_list = doc.find("scripts");
+    const JsonValue* after_list = once.find("scripts");
+    bool meta_ok = true, eol_ok = true, name_ok = true;
+    for (std::size_t i = 0; i < before_list->arr.size(); ++i) {
+        const ScriptForm a = script_form_read(before_list->arr[i]);
+        const ScriptForm b = script_form_read(after_list->arr[i]);
+        if (a.name != b.name || a.autoload != b.autoload) name_ok = false;
+        const JsonValue* xp_a = before_list->arr[i].find("xp_default");
+        const JsonValue* xp_b = after_list->arr[i].find("xp_default");
+        if (!xp_a || !xp_b || xp_a->str != xp_b->str) meta_ok = false;
+        if (std::count(a.code.begin(), a.code.end(), '\r') !=
+            std::count(b.code.begin(), b.code.end(), '\r')) eol_ok = false;
+    }
+    check("Namen und Autoload unverändert", name_ok);
+    check("xp_default-Kennung unverändert", meta_ok);
+    check("Zeilenenden unverändert", eol_ok);
+    const ScriptForm main_before = script_form_read(before_list->arr[89]);
+    const ScriptForm main_after = script_form_read(after_list->arr[89]);
+    check("089 - Main bleibt nicht autoload", !main_before.autoload && !main_after.autoload);
+
+    // Die Suche findet nach dem Ersetzen den alten Begriff nicht mehr.
+    check("alter Begriff nach Ersetzen weg", script_search_all(once, "def", SCRIPT_SEARCH_MAX_HITS, true).total == 0);
+    check("neuer Begriff auffindbar", script_search_all(once, "zzq", SCRIPT_SEARCH_MAX_HITS, true).total == hin.replacements);
+}
+
 void map_dialog_layout_tests() {
     using namespace rune::editor;
     std::printf("== Editor: F2 / Neue Karte — Inhaltsflächen ==\n");
@@ -1979,8 +2154,10 @@ void script_layout_tests() {
 
     // B6: Trefferfenster — nichts abgeschnitten, Liste wächst, Knöpfe getrennt.
     const auto search_fit = [](const ScriptSearchLayout& S, int w, int h) {
-        return script_rect_fits(S.summary, w, h) && script_rect_fits(S.list, w, h) &&
-               script_rect_fits(S.jump, w, h) && script_rect_fits(S.close, w, h);
+        return script_rect_fits(S.summary, w, h) && script_rect_fits(S.match_case, w, h) &&
+               script_rect_fits(S.list, w, h) &&
+               script_rect_fits(S.jump, w, h) && script_rect_fits(S.replace, w, h) &&
+               script_rect_fits(S.close, w, h);
     };
     bool search_min = true, search_design = true, search_order = true;
     for (unsigned dpi : { 96u, 120u, 144u, 192u }) {
@@ -1988,8 +2165,9 @@ void script_layout_tests() {
         const int mh = main_layout_scale(SCRIPT_SEARCH_MIN_HEIGHT - 39, dpi);
         const ScriptSearchLayout m = script_search_layout_compute(mw, mh, dpi);
         if (!search_fit(m, mw, mh)) search_min = false;
-        if (m.summary.bottom() > m.list.y || m.list.bottom() > m.jump.y ||
-            m.jump.right() > m.close.x) search_order = false;
+        if (m.summary.right() > m.match_case.x || m.match_case.bottom() > m.list.y ||
+            m.summary.bottom() > m.list.y || m.list.bottom() > m.jump.y ||
+            m.jump.right() > m.replace.x || m.replace.right() > m.close.x) search_order = false;
         const int dw = main_layout_scale(900 - 16, dpi);
         const int dh = main_layout_scale(600 - 39, dpi);
         if (!search_fit(script_search_layout_compute(dw, dh, dpi), dw, dh)) search_design = false;
@@ -2004,7 +2182,8 @@ void script_layout_tests() {
     // Bei 1x1 px ist Überlappung unvermeidlich; zugesagt ist nur, dass keine
     // Größe negativ wird. Getrennte Knöpfe gelten ab der Mindestgröße (oben).
     check("Trefferfenster winzig: keine Größe unter 1", narrow.list.w >= 1 && narrow.list.h >= 1 &&
-          narrow.jump.w >= 1 && narrow.close.w >= 1);
+          narrow.jump.w >= 1 && narrow.replace.w >= 1 && narrow.close.w >= 1 &&
+          narrow.match_case.w >= 1);
 }
 
 void database_layout_tests() {
@@ -5157,6 +5336,8 @@ int main(int argc, char** argv) {
     script_layout_tests();
     script_syntax_tests();
     script_search_tests();
+    script_replace_tests();
+    script_replace_default_tests(wurzel);
     map_dialog_layout_tests();
     database_layout_tests();
     map_document_tests(wurzel);
