@@ -28,6 +28,7 @@ require 'ui'
 require 'data'
 require 'rpg'       # Etappe 40: modulare RPG-Datenbank (eigene Schicht, additiv)
 require 'state'
+require 'save_state' # A9: RGSS-Anteil im Spielstand ($game_system/Screen/Bilder)
 require 'issues'
 require 'mapcheck'   # Etappe 19a: Karten-Daten prüfen (Regeln wie im Editor)
 require 'passage'    # Etappe 19k.3: Passierbarkeit (Block-Zonen + Hindernisse)

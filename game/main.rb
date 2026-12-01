@@ -349,6 +349,9 @@ end
       'state'     => GameState.snapshot,
       'party'     => Party.snapshot,
       'system'    => system_snapshot,
+      # A9: RGSS-Anteil ($game_system-Musik/Optionen, Bildschirmton, Wetter,
+      # Bilder) - JSON statt Marshal, alte Spielstände ohne 'rgss' laden weiter.
+      'rgss'      => defined?(SaveState) ? SaveState.snapshot : nil,
       'fired'     => @events.select(&:fired).map(&:name),
       'npcs'      => @npcs.map(&:snapshot),
       'time'      => @time,
@@ -442,6 +445,9 @@ end
     Rune::Camera.yaw = pl['yaw'].to_f
     Rune::Camera.mode = (pl['mode'] || 'third').to_sym
     @time = data['time'].to_f
+    # A9: RGSS-Zustand NACH enter_map (Karten-BGM/Bilder wurden dort gesetzt)
+    # wiederherstellen - gespeicherte Musik/Ton/Bilder gewinnen gegen die Karte.
+    SaveState.restore!(data['rgss']) if defined?(SaveState)
     reset_step_tracking
     Rune::Log.info("Geladen: Slot #{slot} (Karte '#{@map['name']}', Spielzeit #{@time.to_i}s)")
     # Vom Titel/Ladeschirm geladen (Scene_File): Szene verlassen und

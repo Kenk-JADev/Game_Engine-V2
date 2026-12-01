@@ -83,16 +83,6 @@ Bereiche: `Engine`, `Editor`, `Ruby`, `Tests`, `Werkzeuge`, `Doku`.
 - Betroffene Stellen: `script_dialog_win.h`, `map_interaction.h`,
   `editor_main.cpp`, `build.ps1`, `tools/editor_ui_smoke.cpp`.
 
-### [Engine] Zeitstempel in system.json nicht absturzsicher — offen (Dateischutz)
-- `Project.touch` liest und schreibt mit demselben Handle, überspringt
-  Konflikte mit dem Editor bzw. anderen Spielen und verändert fehlerhafte
-  oder mehrdeutige Daten nicht. Die eigentliche Ruby-In-place-Schreiboperation
-  ist aber nicht atomar: Abbruch, Stromausfall oder Schreibfehler können
-  weiterhin zu einer unvollständigen Datei führen. Backups verwenden.
-- Eine später abgestimmte atomare Ablage/Transaktion muss die bestehende
-  `last_played`-Kompatibilität und den Editor-DocumentStore berücksichtigen.
-- Betroffene Stellen: `game/engine/project.rb`, `src/editor/document_store_win.h`.
-
 ### [Tests/Ruby/Engine] Ruby-Start auf dem Zielrechner bestätigen — offen (Live)
 - Symptom: Der User sah beim Editorstart `LoadError: cannot load such file -- json`.
   19x paketiert die zugehörige Stdlib und prüft den Start automatisiert mit
@@ -142,8 +132,8 @@ Bereiche: `Engine`, `Editor`, `Ruby`, `Tests`, `Werkzeuge`, `Doku`.
 - Parteigesichter gibt es seit Runde 25 als prozedurale Flächen
   (`UI.gesicht`, Menü und Statusseite).
 - Es fehlen: **Equip** (es gibt keine Waffen/Rüstungen in der Datenbank),
-  Gesichter in der Spielstand-Vorschau und im Kampfstatus (dort weiterhin
-  Textzeilen; Slot-Infos bleiben Text), Quest-/Fortschrittsanzeige,
+  Gesichter im Kampfstatus (dort weiterhin Textzeilen; die Spielstand-
+  Vorschau zeigt sie seit A9), Quest-/Fortschrittsanzeige,
   Anwenden von Fertigkeiten außerhalb des Kampfes (XP erlaubt das
   ebenfalls nicht), `@@menu_index`-Gedächtnis (Rune3D startet immer bei 0).
 - Betroffene Stellen: `game/main.rb` (`menu_items`, `update_menu_screen`,
@@ -544,6 +534,24 @@ Bereiche: `Engine`, `Editor`, `Ruby`, `Tests`, `Werkzeuge`, `Doku`.
 - Gefunden in: Runde 12 (Y4-Nachgang).
 
 ## Erledigt
+### [Engine] Spielstand ohne RGSS-Zustand, Slot-Vorschau ohne Gesichter, touch nicht atomar — erledigt (A9)
+- Symptom: Gespeichert wurden nur Karte/Position/Schalter/Variablen/Party;
+  `$game_system`-Musik/Optionen, Bildschirmton, Wetter und Bilder (231-235)
+  gingen beim Laden verloren. Die Slot-Vorschau (`Scene_File`) zeigte nur
+  Text, keine Gesichter. `Project.touch` schrieb `system.json` in-place
+  (Abbruch konnte eine verkürzte Datei hinterlassen).
+- Fix: neues Modul `SaveState` (`game/engine/save_state.rb`) sammelt den
+  RGSS-Anteil als JSON-Hash `rgss` (game_system/screen/pictures) und stellt ihn
+  beim Laden NACH `enter_map` wieder her; defensiv (`defined?`/`respond_to?`),
+  alte Spielstände ohne `rgss` laden weiter. `Project.save_info` liefert
+  `faces`, `Scene_File` zeichnet `face_key` (`Textures.draw_image`) oder
+  `UI.gesicht`. `Project.touch` liest/parsen unter `flock` und schreibt atomar
+  über `write_json` (Temp-Datei + Austausch); `last_played`-Kompatibilität und
+  das Überspringen gesperrter/beschädigter Dateien bleiben.
+- Betroffene Stellen: `game/engine/save_state.rb` (neu), `game/engine/project.rb`,
+  `game/engine/scene_file.rb`, `game/main.rb`, `game/engine/boot.rb`,
+  `game/engine/backend.rb`, `tools/save_test.rb`, `tools/project_test.rb`.
+
 ### [Engine] Interpreter verschluckte 29 der 30 Registry-Befehle — erledigt (A2/A4)
 - Symptom: Karten-Events mit `conditional_branch`, `change_weapons`,
   `scroll_map`, `show_animation`, `game_over` … taten nichts; nur

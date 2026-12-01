@@ -84,14 +84,18 @@ module Project
     end
   end
 
-  # "Zuletzt gespielt" beim Start vermerken. Lesen und Schreiben passieren
-  # am SELBEN offenen Handle: Unter Windows verhindert dessen fehlendes
-  # Delete-Sharing den Austausch durch den Editor; der DocumentStore sperrt
-  # umgekehrt dieses Schreib-Handle. Mehrere Spiele koordinieren per flock.
-  # Der Zeitstempel ist optional: Bei Konflikt/ungültigem JSON nicht starten
-  # verzögern und insbesondere niemals eine leere Ersatzdatei schreiben.
+  # "Zuletzt gespielt" beim Start vermerken. Lesen und Parsen passieren unter
+  # einem exklusiven flock (mehrere Spiele koordinieren sich darüber); der
+  # Schreibvorgang selbst ist seit A9 atomar wie write_json (Z8): erst eine
+  # vollständige Temp-Datei, dann Austausch. Ein Abbruch zwischen Schreiben
+  # und Austausch hinterlässt damit keine verkürzte system.json mehr.
+  # Das flock wird vor dem Austausch losgelassen (der eigene Handle hätte
+  # unter Windows kein Delete-Sharing); das Zeitfenster ist winzig und der
+  # Zeitstempel optional. Bei Konflikt/ungültigem JSON wird NICHTS geschrieben
+  # - insbesondere niemals eine leere Ersatzdatei.
   def touch(name)
     path = File.join(data_path(name), 'system.json')
+    sys = nil
     File.open(path, 'r+b') do |file|
       unless file.flock(File::LOCK_EX | File::LOCK_NB)
         Rune::Log.warn('Projekt: Zeitstempel übersprungen, system.json wird verwendet')
@@ -102,13 +106,9 @@ module Project
       raise JSON::ParserError, 'system.json ist kein Objekt' unless sys.is_a?(Hash)
 
       sys.store('last_played', Time.now.strftime('%Y-%m-%d %H:%M'))
-      output = JSON.pretty_generate(sys) + "\n"
-      file.rewind
-      file.write(output)
-      file.truncate(file.pos)
-      file.flush
-      true
     end
+    # Atomarer Austausch über dieselbe Z8-Routine wie Karten/Spielstände.
+    write_json(path, sys)
   rescue JSON::JSONError, EncodingError, SystemCallError, IOError => e
     Rune::Log.warn("Projekt: Zeitstempel nicht gespeichert: #{e.message}")
     false
@@ -168,9 +168,19 @@ module Project
   end
 
   # Kurzinfo eines Slots (für Menü/Titelbildschirm): nil oder Zeit+Karte.
+  # A9: dazu die Gesichter der ersten vier Helden für die Slot-Vorschau
+  # (XP Scene_File zeichnet face_name); alte Spielstände ohne 'party'
+  # liefern eine leere Liste, keine nil.
   def save_info(name, slot)
     d = load_save(name, slot)
-    d && { 'saved' => d['saved'], 'map' => d['map'], 'time' => d['time'] }
+    return nil unless d.is_a?(Hash)
+
+    faces = Array(d.dig('party', 'actors')).filter_map do |a|
+      next unless a.is_a?(Hash)
+
+      { 'name' => a['name'].to_s, 'face_key' => a['face_key'].to_s }
+    end.first(4)
+    { 'saved' => d['saved'], 'map' => d['map'], 'time' => d['time'], 'faces' => faces }
   end
 
   # Höchster belegter Slot (3..1), nil wenn keine Spielstände existieren.

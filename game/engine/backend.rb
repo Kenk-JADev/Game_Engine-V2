@@ -48,6 +48,7 @@ module Backend
     'rgss_data'         => :backend, # RPG::*-Adapter (JSON -> XP-Datenmodell)
     'rgss_font'         => :backend, # eingebaute Pixelschrift
     'rpg'               => :backend, # modulare RPG-Datenbank
+    'save_state'        => :backend, # A9: RGSS-Anteil im Spielstand (JSON statt Marshal)
     'scene'             => :backend, # 3D-Szenengraph (Wurzelknoten)
     'screen_fx'         => :backend, # Bildschirm-Effekte (Flash/Shake)
     'scripts'           => :backend, # Script-Lader + Main-Fiber (089)

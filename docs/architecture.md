@@ -216,7 +216,10 @@ hochgesampelt — Titel 0.15, im Spiel 0.22.
 Spielstände liegen als JSON unter `projekte/<name>/saves/slot1..3.json` und
 enthalten: aktuelle Karte, Spielerposition + Blick + Kameramodus, alle
 Schalter und Variablen (`GameState.snapshot`), die Namen der bereits
-ausgelösten Touch-/Auto-Events sowie die Spielzeit.
+ausgelösten Touch-/Auto-Events sowie die Spielzeit. Seit A9 kommt der
+RGSS-Anteil (`rgss`: `$game_system`-Musik/Optionen, Bildschirmton, Wetter,
+Bilder — siehe unten) hinzu; die Slot-Vorschau zeigt die Gesichter der
+Heldengruppe.
 
 Im Spiel öffnet **Esc** ein Menü (Spiellogik friert ein): **Gegenstand**,
 **Fertigkeit**, **Status** (seit Etappe 20b, siehe unten), Speichern/Laden
@@ -2278,6 +2281,50 @@ Die Lücken aus dem XP-Vergleich, die ein Custom-Script sofort merkt:
 Audio-Positionen, Bestand, Bewegungsstatus, Passage, Blitz/Bilder, Nachrichten-
 Warteschlange, Kampf-Globalen), `tools/event_commands_engine_test.rb`
 (155 Prüfungen), `tools/sync_test.rb`.
+
+### Spielstand-RGSS-Anteil und Dateischutz (A9)
+
+XP sichert seine `$game_*`-Objekte per Marshal. Rune3D hält die Wahrheit in
+den Backend-Modulen; was davon nicht schon über `GameState`/`Party`/
+`system_snapshot` im Spielstand steckt, sammelt **`SaveState`**
+(`game/engine/save_state.rb`) als JSON-fähigen Hash unter dem Schlüssel
+`rgss` und stellt es beim Laden wieder her:
+
+- **`game_system`** — Nachrichten-Position/-Rahmen, Windowskin, Kampf-/Menü-
+  Musik (`battle_bgm`/`battle_end_me`/`menu_bgm`) und die gerade laufende
+  BGM/BGS (`playing_bgm`/`playing_bgs`, XP `@playing_bgm`). `audio_hash`
+  akzeptiert `RPG::AudioFile`, Hash oder nackten Namen und normalisiert auf
+  `{name, volume, pitch}`.
+- **`screen`** — Farbton (`ScreenFx.tone_aktuell`) und Wetter (`Weather`).
+  Blitz/Wackeln sind flüchtig wie in XP und werden bewusst nicht gespeichert.
+- **`pictures`** — Bilder 231-235: Datei, Lage, Zoom, Deckkraft, Blend,
+  Ursprung, Drehung (`drehung`), laufender Winkel (`angle`) und Tönung. Der
+  Winkel ist kein `show`-Parameter und wird über den Live-Hash (`Pictures.get`)
+  gesetzt.
+
+`main.rb` schreibt `rgss` beim Speichern und ruft `SaveState.restore!` beim
+Laden **nach** `enter_map` auf — gespeicherte Musik/Ton/Bilder gewinnen damit
+gegen die Karten-Vorgaben. Alles ist defensiv (`defined?`/`respond_to?`):
+fehlt ein Backend, wird der Abschnitt übersprungen; alte Spielstände ohne
+`rgss` laden unverändert.
+
+**Gesichter in der Slot-Vorschau:** `Project.save_info` liefert zusätzlich
+`faces` (Name + `face_key` der ersten vier Helden aus `party.actors`);
+`Scene_File` zeichnet rechts im Slot die echte Bilddatei
+(`Textures.draw_image`) oder die farbige Initialen-Fläche (`UI.gesicht`).
+
+**Atomares `Project.touch`:** Lesen/Parsen laufen unter exklusivem `flock`
+(mehrere Spiele koordinieren sich darüber), der Schreibvorgang nutzt dieselbe
+Z8-Routine wie Karten/Spielstände (`write_json`: vollständige Temp-Datei +
+Austausch). Das `flock` wird vor dem Austausch losgelassen (der eigene Handle
+hätte unter Windows kein Delete-Sharing); ein Abbruch hinterlässt keine
+verkürzte `system.json` mehr. Beschädigte/mehrdeutige oder gesperrte Dateien
+werden weiterhin nicht angefasst, `last_played`-Kompatibilität bleibt.
+
+**Tests:** `tools/save_test.rb` (A9-Blöcke: `save_info`-Gesichter,
+Snapshot/Restore-Roundtrip über JSON mit Backend-Stubs, Noop für alte
+Spielstände), `tools/project_test.rb` (A9: keine Temp-Datei-Reste, vollständig
+lesbares JSON nach `touch`).
 
 ### Namenseingabe (XP 303)
 

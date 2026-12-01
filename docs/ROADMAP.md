@@ -477,17 +477,29 @@ B-5: `game/engine/backend.rb` (neu, Backend-Klassifikation),
 (Backend-/Fallback-Marker), `game/engine/boot.rb` (`require 'backend'`),
 `tools/backend_test.rb` (neu).
 
-## A9. Speichern/Laden & Dateischutz — Priorität: Mittel
+## A9. Speichern/Laden & Dateischutz — Priorität: Mittel ✅
 
-- Spielstände sichern `$game_*`/Party/Zustände; RGSS-Sprites/Fenster/$scene sind
-  flüchtig (korrekt). **Lücke:** Marshal-ähnliche `RPG::*`-Objekte im Savegame,
-  Gesichter in der Slot-Vorschau.
-- `Project.touch` (system.json) ist nicht atomar — Abbruch kann eine
-  unvollständige Datei hinterlassen. **Ausbau:** atomare Ablage/Transaktion
-  unter Wahrung der `last_played`-Kompatibilität.
+- ✅ **RGSS-Anteil im Spielstand** (`game/engine/save_state.rb`, Schlüssel
+  `rgss`): `$game_system` (Nachrichten-Position/-Rahmen, Windowskin, Kampf-/
+  Menü-Musik, laufende BGM/BGS), Bildschirm-Farbton (`ScreenFx`) und Wetter
+  (`Weather`), sowie Bilder (`Pictures` 231-235: Datei/Lage/Zoom/Deckkraft/
+  Blend/Ursprung/Drehung/Winkel/Tönung). JSON statt Marshal; alte Spielstände
+  ohne `rgss` laden unverändert. Blitz/Wackeln bleiben flüchtig wie in XP.
+  `main.rb` sichert beim Speichern und stellt NACH `enter_map` wieder her
+  (gespeicherte Musik/Bilder gewinnen gegen die Karten-Vorgaben).
+- ✅ **Gesichter in der Slot-Vorschau**: `Project.save_info` liefert `faces`
+  (Name + `face_key` der ersten vier Helden); `Scene_File` zeichnet rechts im
+  Slot die echte Bilddatei (`Textures.draw_image`) oder die farbige Initialen-
+  Fläche (`UI.gesicht`) — wie XP `Scene_File` mit `face_name`.
+- ✅ **Atomares `Project.touch`**: Lesen/Parsen unter exklusivem `flock`,
+  Schreiben über dieselbe Z8-Routine wie Karten/Spielstände (Temp-Datei +
+  Austausch). Ein Abbruch hinterlässt keine verkürzte `system.json` mehr;
+  `last_played`-Kompatibilität und das Überspringen gesperrter/beschädigter
+  Dateien bleiben erhalten.
 
-**Dateien:** `game/engine/project.rb`, `game/engine/scene_file.rb`,
-`src/editor/document_store_win.h`.
+**Dateien:** `game/engine/save_state.rb` (neu), `game/engine/project.rb`,
+`game/engine/scene_file.rb`, `game/main.rb`, `game/engine/boot.rb`,
+`game/engine/backend.rb`, `tools/save_test.rb`, `tools/project_test.rb`.
 
 ## A10. Bewusste 3D-Abweichungen (bleiben — dokumentieren, nicht „fixen")
 
