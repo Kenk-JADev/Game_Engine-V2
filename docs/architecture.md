@@ -147,6 +147,43 @@ Weder diese Tests noch WARP ersetzen den noch offenen interaktiven
 - Das Gelände wird einmal beim Start (und bei F5) neu aufgebaut:
   `terrain.generate()` → `renderer.set_terrain(verts, idx)` (eigene VB/IB).
 
+## 3D-Szenengraph in Ruby (B3D)
+
+Die 3D-Runtime ist aus Ruby über zwei Schichten nutzbar: die unmittelbare
+Native-API (`Rune::Gfx.box/model/terrain/sky/…`, `Rune::Camera/Player/Physics/
+World`) und einen darüberliegenden **Szenengraph** (`Node`/`Scene`). B3D macht
+den Szenengraph zu einem echten 3D-Werkzeug:
+
+- **`game/engine/vec3.rb` (`Vec3`)** — wiederverwendbare 3D-Mathematik in EINER
+  Konvention, exakt zur Engine (`src/math/math.h`, Zeilenvektoren `v' = v*M`,
+  `R = Rx(rx)*Ry(ry)*Rz(rz)`): Vektorrechnung (`add/sub/scale/mul/dot/cross/
+  length/normalize/distance/lerp`), Rotationen (`rot_x/y/z`, `rotate`),
+  3x3-Rotationsmatrizen (`mat_from_euler/mat_mul/mat_apply/euler_from_mat`,
+  inkl. Gimbal-Lock-Auflösung) und hierarchische Komposition (`compose`,
+  `transform_point`). Winkel in Radiant, Vektoren als `[x,y,z]`.
+- **Hierarchische Transformationen in `Node`** — `position/rotation/scale` sind
+  jetzt RELATIV zum Elternknoten; `world_transform` komponiert alle Vorfahren
+  (`Vec3.compose`: Position exakt über die Eltern-Rotation, Rotation über
+  Matrizen, Skalierung komponentenweise). `add` setzt `parent`. Eine identische
+  Wurzel (`Scene#root`) lässt Kinder unverändert in Weltkoordinaten zeichnen —
+  bestehende flache Karten-Szenen bleiben also bytegleich; verschachtelte
+  Knoten (Fahrzeug mit Rädern, Turm auf Basis, Gliedmaßen) erben dagegen
+  Versatz/Drehung/Skalierung. `register_solid` meldet Hindernisse in Weltmaß.
+- **Mesh-Nodes** — `Node.new(mesh: id)` zeichnet eine Mesh-Instanz
+  (`Rune::Gfx.model`, ID aus `Rune::Gfx.parse_model`) statt einer Box, mit
+  derselben (geerbten) Transformation. Damit trägt der Graph beliebige OBJ-
+  Modelle, nicht nur Quader.
+- **Szenen-Picking** — `Pick.scene(origin, dir, root)` bzw. `Scene#pick`
+  traversiert den Graphen und trifft den nächsten sichtbaren Node über dessen
+  WELT-Transformation (Strahl/rotierte Box wie in `pick.rb`). Zusammen mit
+  `Rune::Camera.ray(sx, sy)` können Scripts 3D-Objekte unter dem Mauszeiger
+  auswählen. Kinder unsichtbarer Eltern bleiben kandidaten (wie beim Zeichnen).
+
+Kopflos geprüft: `tools/vec3_test.rb` (Vektoren, Rotationen, Matrizen-Roundtrip,
+Gimbal-Lock, Komposition) und `tools/node3d_test.rb` (Abwärtskompatibilität,
+hierarchische Welt-Transformationen, Mesh-Nodes, Solid-Weltmaß, Picking). Beide
+laufen über `tools/test_all.rb` (CI, echtes CRuby) und `ruby_wasm.mjs --all`.
+
 ## 2D-Oberflaeche (Text & Fenster)
 
 - `src/gfx/ui.h/.cpp` — `Ui` zeichnet Rechtecke und Text als Bildschirm-Quads

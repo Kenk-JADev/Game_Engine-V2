@@ -693,6 +693,25 @@ Bereiche: `Engine`, `Editor`, `Ruby`, `Tests`, `Werkzeuge`, `Doku`.
 - Betroffene Stellen: `src/editor/script_error.h`, `src/editor/script_dialog_win.h`
   (sc_goto_error), `src/editor/script_backtrace_win.h`, `src/editor/editor_main.cpp`.
 
+### [Engine] 3D in Ruby nur immediate-mode, flacher Szenengraph — erledigt (B3D)
+- Symptom: Ruby konnte 3D nur über unmittelbare `Rune::Gfx.box/model`-Aufrufe
+  pro Frame nutzen. Der `Node`-Szenengraph zeichnete Kinder an ABSOLUTEN
+  Positionen (keine Eltern-Transformation), kannte nur Boxen, und es gab keine
+  wiederverwendbare 3D-Mathematik (jedes Script rechnete selbst, z. B. Pick).
+- Fix: `game/engine/vec3.rb` (`Vec3`) bündelt Vektor-/Rotationsrechnung exakt in
+  der Engine-Konvention (Zeilenvektoren, `Rx*Ry*Rz`), inkl. 3x3-Matrizen,
+  Euler-Zerlegung (Gimbal-Lock) und hierarchischer Komposition. `Node` erbt jetzt
+  Versatz/Drehung/Skalierung vom Elternknoten (`world_transform`, `add` setzt
+  `parent`); eine identische Wurzel lässt bestehende flache Karten-Szenen
+  unverändert. `Node.new(mesh: id)` zeichnet OBJ-Meshes statt Boxen.
+  `Pick.scene`/`Scene#pick` treffen den nächsten sichtbaren Node über Welt-
+  Transformationen (mit `Rune::Camera.ray` für Maus-Picking in 3D).
+- Tests: `tools/vec3_test.rb` (21 Checks) und `tools/node3d_test.rb` (16 Checks)
+  — beide grün, über test_all.rb (CI) und ruby_wasm --all (72 OK/7 bekannte
+  WASI-Grenzen). `vec3` in Backend::ROLLEN + boot.rb require (backend_test grün).
+- Betroffene Stellen: `game/engine/vec3.rb`, `node.rb`, `scene.rb`, `pick.rb`,
+  `backend.rb`, `boot.rb`.
+
 ### [Engine] Spielstand ohne RGSS-Zustand, Slot-Vorschau ohne Gesichter, touch nicht atomar — erledigt (A9)
 - Symptom: Gespeichert wurden nur Karte/Position/Schalter/Variablen/Party;
   `$game_system`-Musik/Optionen, Bildschirmton, Wetter und Bilder (231-235)

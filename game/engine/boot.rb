@@ -22,6 +22,7 @@ end
 $LOAD_PATH.unshift(File.join(Rune::ROOT, 'game', 'engine'))
 
 require 'terrain_api'
+require 'vec3'      # B3D: 3D-Mathematik vor dem Szenengraph (Node nutzt sie)
 require 'node'
 require 'scene'
 require 'ui'

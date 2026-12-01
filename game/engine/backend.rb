@@ -59,6 +59,7 @@ module Backend
     'textures'          => :backend, # Textur-Verwaltung
     'tilesets'          => :backend, # B5: F9-Bodenvorlagen -> Terrain
     'ui'                => :backend, # UI-Zeichnen -> Rune::Gfx
+    'vec3'              => :backend, # B3D: 3D-Mathematik (Vektoren/Rotationen)
     'weather'           => :backend, # 3D-Wetter
     'xp_boot'           => :backend, # XP-Game_*-Loader + 3D-Brücken (B-1)
     'xp_command_bridge' => :backend, # JSON->RGSS-Brücke + Registry (B-2)

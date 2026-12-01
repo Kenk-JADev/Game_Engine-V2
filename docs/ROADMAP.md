@@ -78,6 +78,17 @@ Die Abschnitte A1–A9 beschreiben, **was die Defaultscripts vom C++-Backend und
 von den Daten brauchen**, um bis auf diese 3D-Umschreibungen unverändert zu
 laufen. Bewusste 3D-Abweichungen stehen in A10.
 
+**✅ B3D — 3D-Runtime in Ruby gestärkt:** Über die unmittelbare Native-API
+hinaus ist der Ruby-Szenengraph jetzt ein echtes 3D-Werkzeug. `game/engine/
+vec3.rb` (`Vec3`) liefert wiederverwendbare 3D-Mathematik in Engine-Konvention
+(Vektoren, Rotationen `Rx*Ry*Rz`, Matrizen, Euler-Zerlegung, Komposition).
+`Node` erbt Versatz/Drehung/Skalierung hierarchisch vom Elternknoten
+(`world_transform`; identische Wurzel = unveränderte flache Karten-Szenen),
+`Node.new(mesh: id)` zeichnet OBJ-Meshes statt Boxen, und `Pick.scene`/
+`Scene#pick` treffen Nodes über Welt-Transformationen (mit `Rune::Camera.ray`
+für Maus-Picking). Kopflos geprüft (`tools/vec3_test.rb`, `tools/node3d_test.rb`);
+Details in `docs/architecture.md` („3D-Szenengraph in Ruby").
+
 ## A1. Datenmodell `$data_*` und `RPG::*` — Priorität: Hoch — ✅ umgesetzt
 
 **Stand:** Das kanonische RGSS1-Datenmodell ist vorhanden
