@@ -330,6 +330,12 @@ meldet jede vergessene Stelle.
   Schritte (B9). XP hatte Undo nur je Editor-Bereich und ohne Verlaufsliste.
 - Kürzel-Übersicht mit Suche in F1 (B9), gruppiert nach Kontext — XP zeigte
   Kürzel nur verstreut in Menüs und der Hilfe.
+- Undo/Redo auch in der Datenbank und im Script-Editor (B9). XPs Datenbank
+  kannte kein Rückgängig; ein versehentlich gelöschter Eintrag war weg.
+- Frei einstellbare Marker-Farben mit Live-Vorschau (B9) — XP hatte feste
+  Editorfarben.
+- Geführter Erststart mit Häkchen aus dem echten Projektstand (B9); XP
+  startete ohne Anleitung.
 - Playtest-Optionen wie XPs Testlauf, aber mit 3D-Startpunkt (B8): Startkarte,
   Startposition X/Z und Blickrichtung in Grad, mit/ohne Titelbild, Debug-Modus
   und Kampf-Test mit gewählter Truppe. XP kannte nur „Testlauf" (mit Titel) und

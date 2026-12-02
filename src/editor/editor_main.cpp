@@ -104,6 +104,9 @@
 #include "editor/object_props_form.h"
 #include "editor/placement_form.h"
 #include "editor/playtest_guard.h"
+#include "editor/colors_layout.h"
+#include "editor/document_snapshot.h"
+#include "editor/first_run_layout.h"
 #include "editor/help_layout.h"
 #include "editor/help_text.h"
 #include "editor/playtest_layout.h"
@@ -166,7 +169,9 @@ enum {
     ID_MENU_LOG       = 136,   // B8: Log-Ansicht (letzte Logzeilen, Schwere-Filter)
     ID_MENU_PLAYTEST_OPTIONS = 137, // B8: Playtest-Optionen (Umschalt+F4)
     ID_MENU_SHORTCUTS = 138,   // B9: Kürzel-Übersicht (Umschalt+F1)
-    ID_MENU_UNDO_HISTORY = 139,// B9: sichtbarer Undo-Verlauf (Strg+Umschalt+Z)
+    ID_MENU_UNDO_HISTORY = 139,// B9: sichtbarer Undo-Verlauf (Strg+Umschalt+H)
+    ID_MENU_COLORS = 140,      // B9: Farben der 3D-Marker
+    ID_MENU_FIRST_RUN = 141,   // B9: geführter Erststart
     ID_MENU_MAP_BASE  = 200,   // dynamische Karten-Einträge danach
 
     IDC_PREFAB_LIST   = 3001,
@@ -803,6 +808,10 @@ void push_undo_text(const std::string& label, std::string text);
 void undo_history_refresh();          // B9: Verlaufs-Fenster nachziehen
 void open_undo_history_dialog();      // B9
 void open_help_dialog(int page);      // B9: 0 = Bedienung, 1 = Tastenkürzel
+void open_colors_dialog();            // B9: Farben der 3D-Marker
+void open_first_run_dialog();         // B9: geführter Erststart
+void first_run_auto_open();           // B9: beim Start, wenn noch etwas offen ist
+void first_run_refresh();             // B9: Häkchen nachziehen
 void undo_action();
 void redo_action();
 void edit_cut_marker();    // B2: Bearbeiten-Menü (Definition bei den Marker-Aktionen)
@@ -2318,6 +2327,7 @@ bool load_map(int index, bool departure_checked = false) {
     // niemals in die neu geladene Karte zurückschreiben.
     undo_history_clear(g.undo);
     undo_history_refresh();   // B9: offenes Verlaufs-Fenster zeigt keine alte Karte
+    first_run_refresh();      // B9: Event-Schritt hängt an der aktuellen Karte
 
     // Terrain neu erzeugen (rechteckige Karten: width/height, alt: size).
     // Etappe 18d: regen_terrain behandelt Ein-Textur- und Splat-Boden.
@@ -4204,6 +4214,7 @@ void maptree_apply_selection() {
 }
 
 void maptree_fill() {
+    first_run_refresh();   // B9: Häkchen folgen dem echten Kartenstand
     if (!g.map_tree) return;
     SendMessageW(g.map_tree, TVM_DELETEITEM, 0,
                  reinterpret_cast<LPARAM>(TVI_ROOT));
@@ -7422,14 +7433,16 @@ void push_hover_marker() {
     // damit Rasterfang und Pinselgröße im 3D sichtbar sind.
     if (g.place_mode || g.move_mode || g.paint_mode || g.height_mode) {
         for (const BrushLine& line : brush_grid_lines(cx, cz, g.grid, 4))
-            push_ground_line(line.a.x, line.a.z, line.b.x, line.b.z, 0x9FB3C8, 0.03f, 0.025f);
+            push_ground_line(line.a.x, line.a.z, line.b.x, line.b.z,
+                             g.settings.colors.value[EditorColorGrid], 0.03f, 0.025f);
     }
     // B2: Wird eine Fläche aufgezogen, zeigt der Umriss die echte Form.
     if (g.stroke_active && brush_shape_is_area(g.brush_shape)) {
         const auto umriss = brush_shape_outline(g.brush_shape,
             {g.stroke_anchor_x, g.stroke_anchor_z}, {g.stroke_last_x, g.stroke_last_z},
             g.paint_size, g.grid);
-        const uint32_t farbe = g.stroke_height ? 0xFF8830 : 0x66CCFF;
+        const uint32_t farbe = g.stroke_height ? g.settings.colors.value[EditorColorBrushHeight]
+                                               : g.settings.colors.value[EditorColorBrushPaint];
         for (size_t i = 1; i < umriss.size(); ++i)
             push_ground_line(umriss[i - 1].x, umriss[i - 1].z, umriss[i].x, umriss[i].z,
                              farbe, 0.09f, 0.10f);
@@ -7440,7 +7453,8 @@ void push_hover_marker() {
         // an der splat_edit die Fläche tatsächlich anlegt.
         const float s = std::max(g.grid, brush_snap(g.paint_size, g.grid));
         const float px = brush_snap(cx, g.grid), pz = brush_snap(cz, g.grid), hs = s * 0.5f;
-        const uint32_t color = (GetKeyState(VK_SHIFT) & 0x8000) ? 0xFF6060 : 0x66CCFF; // Radierer rot
+        const uint32_t color = (GetKeyState(VK_SHIFT) & 0x8000) ? g.settings.colors.value[EditorColorBrushErase]
+                                                              : g.settings.colors.value[EditorColorBrushPaint]; // Radierer rot
         push_ground_line(px - hs, pz - hs, px + hs, pz - hs, color, 0.06f, 0.08f);
         push_ground_line(px + hs, pz - hs, px + hs, pz + hs, color, 0.06f, 0.08f);
         push_ground_line(px + hs, pz + hs, px - hs, pz + hs, color, 0.06f, 0.08f);
@@ -7451,7 +7465,8 @@ void push_hover_marker() {
     if (g.height_mode) {
         const float r = brush_height_radius(g.paint_size, g.grid);
         const float px = brush_snap(cx, g.grid), pz = brush_snap(cz, g.grid);
-        const uint32_t color = (GetKeyState(VK_SHIFT) & 0x8000) ? 0x4FA3FF : 0xFF8830; // Senke blau
+        const uint32_t color = (GetKeyState(VK_SHIFT) & 0x8000) ? g.settings.colors.value[EditorColorBrushSink]
+                                                                : g.settings.colors.value[EditorColorBrushHeight]; // Senke blau
         const std::vector<BrushPoint> ring = brush_ring_points(px, pz, r);
         for (size_t i = 0; i < ring.size(); ++i) {
             const BrushPoint& a = ring[i];
@@ -7465,7 +7480,7 @@ void push_hover_marker() {
     if (!g.place_mode) return;
     const float s = g.grid * 0.9f;
     g.renderer->push_box(math::Vec3{ g.hover_pos.x, g.hover_pos.y + 0.06f, g.hover_pos.z },
-                         math::Vec3{ s, 0.06f, s }, math::Vec3{}, 0xFFE27A);
+                         math::Vec3{ s, 0.06f, s }, math::Vec3{}, g.settings.colors.value[EditorColorPlacePreview]);
 }
 
 // Etappe 19k.2: Block-Zonen der Karte als rote Flach-Quader sichtbar machen
@@ -7483,7 +7498,7 @@ void push_blocked_zones() {
         if (w <= 0.0f || h <= 0.0f) continue;
         const float y = base_y_at(cx, cz);
         g.renderer->push_box(math::Vec3{ cx, y + 0.07f, cz },
-                             math::Vec3{ w, 0.14f, h }, math::Vec3{}, 0xFF5A5A);
+                             math::Vec3{ w, 0.14f, h }, math::Vec3{}, g.settings.colors.value[EditorColorBlocked]);
     }
 }
 
@@ -7496,7 +7511,7 @@ void push_placements() {
         const float x = static_cast<float>(marker.x), z = static_cast<float>(marker.z);
         const float y = base_y_at(x, z) + static_cast<float>(marker.y);
         if (marker.kind == MapMarkerKind::Npc) {
-            uint32_t color = 0xC49A6C;
+            uint32_t color = g.settings.colors.value[EditorColorNpc];
             if (const JsonValue* c = item->find("color"); c && c->is_num() &&
                 std::isfinite(c->number()) && c->number() >= 0.0 && c->number() <= 0xFFFFFF)
                 color = static_cast<uint32_t>(c->number());
@@ -7508,18 +7523,18 @@ void push_placements() {
                     std::fabs(p.arr[0].number()) > 1000000.0 || std::fabs(p.arr[1].number()) > 1000000.0) continue;
                 const float px = static_cast<float>(p.arr[0].number()), pz = static_cast<float>(p.arr[1].number());
                 g.renderer->push_box({px, base_y_at(px, pz) + static_cast<float>(marker.y) + 0.12f, pz},
-                                     {0.35f, 0.24f, 0.35f}, {}, 0x45B7F3);
+                                     {0.35f, 0.24f, 0.35f}, {}, g.settings.colors.value[EditorColorNpcPath]);
             }
         } else if (marker.sign) {
             const math::Vec3 rot{0, static_cast<float>(marker.rotation), 0};
-            g.renderer->push_box({x, y + 0.65f, z}, {0.18f, 1.3f, 0.18f}, rot, 0x76502F);
-            g.renderer->push_box({x, y + 1.55f, z}, {1.35f, 0.65f, 0.15f}, rot, 0xD5AB69);
+            g.renderer->push_box({x, y + 0.65f, z}, {0.18f, 1.3f, 0.18f}, rot, g.settings.colors.value[EditorColorSignPost]);
+            g.renderer->push_box({x, y + 1.55f, z}, {1.35f, 0.65f, 0.15f}, rot, g.settings.colors.value[EditorColorSignBoard]);
         } else {
             // Violett = reiner Eventpunkt, nicht notwendigerweise im Spiel sichtbar.
-            g.renderer->push_box({x, y + 0.7f, z}, {0.9f, 1.4f, 0.9f}, {}, 0xA96BE0);
+            g.renderer->push_box({x, y + 0.7f, z}, {0.9f, 1.4f, 0.9f}, {}, g.settings.colors.value[EditorColorEvent]);
         }
         if (map_marker_same(g.marker_selection, g.map_root, marker.kind, marker.index, g.map_epoch))
-            g.renderer->push_box({x, y + 0.04f, z}, {1.3f, 0.08f, 1.3f}, {}, 0xFFE066);
+            g.renderer->push_box({x, y + 0.04f, z}, {1.3f, 0.08f, 1.3f}, {}, g.settings.colors.value[EditorColorSelection]);
     }
 }
 
@@ -7529,8 +7544,8 @@ void push_project_start_marker() {
     if (!std::isfinite(x) || !std::isfinite(z) || std::fabs(x) > g.terrain->width() * 0.5f ||
         std::fabs(z) > g.terrain->height() * 0.5f) return;
     const float y = base_y_at(x, z);
-    g.renderer->push_box({x, y + 0.12f, z}, {1.5f, 0.24f, 1.5f}, {}, 0x38E0A0);
-    g.renderer->push_box({x, y + 0.90f, z}, {0.25f, 1.5f, 0.25f}, {}, 0x38E0A0);
+    g.renderer->push_box({x, y + 0.12f, z}, {1.5f, 0.24f, 1.5f}, {}, g.settings.colors.value[EditorColorProjectStart]);
+    g.renderer->push_box({x, y + 0.90f, z}, {0.25f, 1.5f, 0.25f}, {}, g.settings.colors.value[EditorColorProjectStart]);
 }
 
 void render_frame() {
@@ -8392,6 +8407,12 @@ LRESULT CALLBACK main_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
                     return 0;
                 case ID_MENU_UNDO_HISTORY:
                     open_undo_history_dialog();
+                    return 0;
+                case ID_MENU_COLORS:
+                    open_colors_dialog();
+                    return 0;
+                case ID_MENU_FIRST_RUN:
+                    open_first_run_dialog();
                     return 0;
                 case IDC_PREFAB_LIST:
                     if (code == LBN_SELCHANGE) {
@@ -13568,6 +13589,9 @@ struct DatabaseDlgState {
     bool hint_active = false;
     bool disk_present = false;
     std::string disk_text;   // Originalbytes für Konfliktprüfung beim Speichern
+    // B9: Undo/Redo im Dialog. Der Schnappschuss hält auch die Schalter- und
+    // Variablen-Namen, die erst beim Speichern ins JSON wandern.
+    UndoHistory undo;
     // B5: Scroll-/Resize-Ausschnitt wie beim F6-Fenster (event_view_win.h).
     rune::editor::EventViewState view;
 };
@@ -13669,6 +13693,7 @@ bool db_load() {
     g_db.disk_present = snapshot.present;
     g_db.disk_text = std::move(snapshot.bytes);
     g_db.dirty = false;
+    undo_history_clear(g_db.undo);   // B9: neuer Stand, neuer Verlauf
     return true;
 }
 
@@ -13949,10 +13974,70 @@ bool db_pending() {
 // Validiert Gold und Eintrag gemeinsam auf Kopien; erst nach Bestätigung
 // werden nur die geänderten Felder übernommen. Beim Löschen eines Eintrags
 // kann das Eintragsformular übersprungen werden, Gold bleibt aber erhalten.
+// ---- B9: Undo/Redo in der Datenbank (Strg+Z / Strg+Y) -------------------
+// Schnappschuss = database.json plus die beiden Nummernregister. Das JSON
+// bleibt dabei unverändert (document_snapshot.h mischt nichts hinein).
+std::string db_snapshot() {
+    std::vector<DocumentPart> parts;
+    parts.push_back({"switches", g_db.switches.to_json()});
+    parts.push_back({"variables", g_db.variables.to_json()});
+    return document_snapshot_write(g_db.root, parts);
+}
+
+void db_push_undo(const std::string& label, const std::string& before) {
+    undo_history_push(g_db.undo, label, before);
+}
+
+void db_restore_snapshot(const std::string& text) {
+    JsonValue root;
+    std::vector<JsonValue> parts;
+    if (!document_snapshot_read(text, root, {"switches", "variables"}, parts)) {
+        db_status("Rückgängig fehlgeschlagen - Schnappschuss unbrauchbar");
+        return;
+    }
+    g_db.root = std::move(root);
+    g_db.switches = NumberedRegistry::from_json(&parts[0]);
+    g_db.variables = NumberedRegistry::from_json(&parts[1]);
+    // Die Auswahl kann verschwunden sein (gelöschter Eintrag kommt zurück,
+    // angelegter verschwindet) - auf einen gültigen Platz klemmen.
+    if (db_is_numbered_area()) {
+        if (g_db.sel < 0 || g_db.sel >= EC_NUMBERED_MAX) g_db.sel = 0;
+    } else if (db_is_object_area()) {
+        g_db.sel = -1;
+    } else {
+        const JsonValue* arr = db_array(db_tab_key(g_db.tab));
+        const int anzahl = arr && arr->is_arr() ? static_cast<int>(arr->arr.size()) : 0;
+        if (g_db.sel >= anzahl) g_db.sel = anzahl - 1;
+        if (g_db.sel < 0 && anzahl > 0) g_db.sel = 0;
+    }
+    g_db.dirty = true;
+    db_refresh();
+    g_db.before = db_current_form();
+}
+
+void db_undo_action() {
+    if (g_db.undo.undo.empty()) { db_status("Nichts rückgängig"); return; }
+    std::string text, label;
+    if (!undo_history_undo(g_db.undo, db_snapshot(), text, label)) return;
+    db_restore_snapshot(text);
+    db_status("Rückgängig: " + label);
+}
+
+void db_redo_action() {
+    if (g_db.undo.redo.empty()) { db_status("Nichts wiederholen"); return; }
+    std::string text, label;
+    if (!undo_history_redo(g_db.undo, db_snapshot(), text, label)) return;
+    db_restore_snapshot(text);
+    db_status("Wiederholt: " + label);
+}
+
 bool db_apply(bool include_entry = true) {
+    // B9: Stand vor der Änderung merken; abgelegt wird erst nach Erfolg.
+    const std::string undo_before = db_snapshot();
     // B5: Schalter/Variablen pflegen nur den Namen einer Nummer. Gold bleibt ein
     // unabhängiges Wurzelfeld und wird wie sonst geprüft und übernommen.
     if (db_is_numbered_area()) {
+        bool renamed = false;
         DatabaseForm gold_before, gold_after;
         gold_before.gold = g_db.before.gold;
         gold_after.gold = g_db.gold_editable ? db_text(g_db.ed_gold) : g_db.before.gold;
@@ -13976,10 +14061,12 @@ bool db_apply(bool include_entry = true) {
                 return false;
             }
             if (r.changed) g_db.dirty = true;
+            renamed = r.changed;
         }
         // Nur Gold wird geschrieben; entry_changed ist bei leerer Feldliste nie gesetzt.
         if (!database_system_commit(g_db.root, db_tab_key(g_db.tab), gedit)) return false;
         if (gedit.changed) g_db.dirty = true;
+        if (gedit.changed || renamed) db_push_undo("Schalter/Variablen bzw. Startgold", undo_before);
         if (g_db.dirty) db_status("Geändert - noch nicht gespeichert");
         g_db.before = db_current_form();
         return true;
@@ -14018,6 +14105,7 @@ bool db_apply(bool include_entry = true) {
     }
     if (edit.changed) {
         g_db.dirty = true;
+        db_push_undo(std::string("Datenbank: ") + database_area(g_db.tab).label, undo_before);
         db_status("Geändert - noch nicht gespeichert");
     }
     g_db.before = std::move(after);
@@ -14027,6 +14115,7 @@ bool db_apply(bool include_entry = true) {
 void db_add() {
     if (db_is_object_area() || db_is_numbered_area()) return;   // System / feste Nummernliste
     if (!db_apply()) return;
+    const std::string undo_before = db_snapshot();   // B9
     const char* key = db_tab_key(g_db.tab);
     JsonValue* arr = db_array(key);
     if (!arr) {
@@ -14040,6 +14129,7 @@ void db_add() {
     arr->arr.push_back(std::move(e));
     g_db.sel = static_cast<int>(arr->arr.size()) - 1;
     g_db.dirty = true;
+    db_push_undo(std::string("Eintrag angelegt: ") + database_area(g_db.tab).label, undo_before);
     db_refresh();
     if (!g_db.hint_active) db_status("Neuen Eintrag angelegt - Speichern nicht vergessen");
 }
@@ -14051,6 +14141,7 @@ void db_delete() {
     if (data_prompt(g_db.win, L"Diesen Eintrag und seine Zusatzdaten wirklich löschen?",
                     L"Datenbank", MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2) != IDYES) return;
     if (!db_apply(false)) return;
+    const std::string undo_before = db_snapshot();   // B9
     // Gold kann beim Setzen die Wurzel-Paarliste und damit arr verschieben.
     arr = db_array(db_tab_key(g_db.tab));
     arr->arr.erase(arr->arr.begin() + g_db.sel);
@@ -14058,6 +14149,7 @@ void db_delete() {
         g_db.sel = static_cast<int>(arr->arr.size()) - 1;
     }
     g_db.dirty = true;
+    db_push_undo(std::string("Eintrag gelöscht: ") + database_area(g_db.tab).label, undo_before);
     db_refresh();
     if (!g_db.hint_active) db_status("Eintrag gelöscht - Speichern nicht vergessen");
 }
@@ -14066,12 +14158,14 @@ void db_delete() {
 void db_copy() {
     if (db_is_object_area() || db_is_numbered_area()) return;   // System / feste Nummernliste
     if (!db_apply()) return;
+    const std::string undo_before = db_snapshot();   // B9
     JsonValue* arr = db_array(db_tab_key(g_db.tab));
     JsonValue copy;
     if (!database_duplicate_entry(g_db.tab, arr, g_db.sel, copy)) return;
     arr->arr.push_back(std::move(copy));
     g_db.sel = static_cast<int>(arr->arr.size()) - 1;
     g_db.dirty = true;
+    db_push_undo(std::string("Eintrag kopiert: ") + database_area(g_db.tab).label, undo_before);
     db_refresh();
     if (!g_db.hint_active) db_status("Eintrag kopiert - Speichern nicht vergessen");
 }
@@ -14090,6 +14184,7 @@ void db_focus_first_field() {
 void db_change_maximum() {
     if (db_is_object_area() || db_is_numbered_area()) return;
     if (!db_apply()) return;
+    const std::string undo_before = db_snapshot();   // B9
     const char* key = db_tab_key(g_db.tab);
     JsonValue* arr = db_array(key);
     if (!arr) {
@@ -14113,6 +14208,8 @@ void db_change_maximum() {
     if (g_db.sel >= static_cast<int>(arr->arr.size()))
         g_db.sel = static_cast<int>(arr->arr.size()) - 1;
     g_db.dirty = true;
+    if (plan.added > 0 || plan.removed > 0)
+        db_push_undo(std::string("Anzahl geändert: ") + database_area(g_db.tab).label, undo_before);
     db_refresh();
     if (!g_db.hint_active)
         db_status("Anzahl gesetzt: " + std::to_string(plan.new_count) + " (" +
@@ -14515,6 +14612,12 @@ bool database_editor_focused() {
 // Kerne (help_text/shortcut_catalog/help_layout/undo_history) liegen oben.
 #include "editor/help_dialog_win.h"
 #include "editor/undo_history_win.h"
+// B9: Farben der 3D-Marker. Braucht g.settings, settings_save, ui_px;
+// editor_colors.h/colors_layout.h liegen oben auf Dateiebene.
+#include "editor/colors_dialog_win.h"
+// B9: geführter Erststart. Braucht g.project_dir/map_files/map_root und die
+// Menü-Kennungen; first_run.h/first_run_layout.h liegen oben auf Dateiebene.
+#include "editor/first_run_dialog_win.h"
 
 // ============================================================================
 //  Etappe 17h: Sound-Test + Playtest
@@ -14938,6 +15041,12 @@ void start_playtest() {
     // endet. Schlägt das Fenster fehl, läuft das Spiel unbetreut weiter.
     if (!open_playtest_window(pi.hProcess, g.project_name, map_id))
         CloseHandle(pi.hProcess);
+    // B9: Der Playtest-Schritt ist nicht aus Dateien ableitbar - merken.
+    if (!g.settings.first_run.playtest_done) {
+        g.settings.first_run.playtest_done = true;
+        settings_save();
+        first_run_refresh();
+    }
     core::log_info("Playtest gestartet: Projekt " + g.project_name +
                    (map_id.empty() ? " (Projekt-Startkarte)" : ", Karte " + map_id) +
                    " | " + playtest_options_summary(options, map_id));
@@ -15100,6 +15209,7 @@ int main(int argc, char** argv) {
     AppendMenuW(view_menu, MF_STRING, ID_MENU_LOG, L"Log anzeigen...");   // B8
     AppendMenuW(view_menu, MF_STRING, ID_MENU_UNDO_HISTORY,
                 L"Verlauf (Rückgängig)...\tStrg+Umschalt+H");   // B9
+    AppendMenuW(view_menu, MF_STRING, ID_MENU_COLORS, L"Farben...");   // B9
     // Etappe 30: Bedienhinweise stehen in Hilfe > Bedienung (F1), nicht als
     // ausgegraute Pseudo-Menüeinträge.
     // Etappe 30: „Modus“ und „Maßstab“ wie im RPG Maker XP (Ebenen 1-3 +
@@ -15129,6 +15239,8 @@ int main(int argc, char** argv) {
     HMENU help_menu = CreatePopupMenu();
     AppendMenuW(help_menu, MF_STRING, ID_MENU_HELP, L"Bedienung...\tF1");
     AppendMenuW(help_menu, MF_STRING, ID_MENU_SHORTCUTS, L"Tastenkürzel...\tUmschalt+F1");
+    AppendMenuW(help_menu, MF_SEPARATOR, 0, nullptr);
+    AppendMenuW(help_menu, MF_STRING, ID_MENU_FIRST_RUN, L"Erste Schritte...");   // B9
     // B2: Menü „Bearbeiten" (Undo/Redo + Cut/Copy/Paste/Delete auf Karten-Marker).
     HMENU edit_menu = CreatePopupMenu();
     g.menu_edit = edit_menu;
@@ -15483,6 +15595,9 @@ int main(int argc, char** argv) {
     ShowWindow(g.main, SW_SHOWDEFAULT);
     UpdateWindow(g.main);
     core::log_info("Editor-Hauptschleife läuft");
+    // B9: Ein neuer Nutzer bekommt die vier ersten Schritte gezeigt - nur
+    // solange etwas offen ist und er es nicht abgestellt hat.
+    first_run_auto_open();
 
     // ------------------------------------------------------ Hauptschleife
     double last = qpc_now();
@@ -15504,6 +15619,22 @@ int main(int argc, char** argv) {
                 event_view_reveal_new_focus(g_ev.view, g_ev.win);
                 continue;
             }
+            // B9: Strg+Z/Y in der Datenbank. WM_KEYDOWN geht an das fokussierte
+            // Control, nicht an den Dialog - darum steht es hier in der
+            // Schleife (wie Strg+S im Script-Editor). In Eingabefeldern bleibt
+            // das native Undo des Controls zuständig.
+            if (g_db.win && !g.data_prompt_active && msg.message == WM_KEYDOWN &&
+                (msg.wParam == 'Z' || msg.wParam == 'Y') &&
+                (GetKeyState(VK_CONTROL) & 0x8000) &&
+                (msg.hwnd == g_db.win || IsChild(g_db.win, msg.hwnd))) {
+                bool im_text = msg.hwnd == g_db.big || msg.hwnd == g_db.ed_gold;
+                for (int i = 0; !im_text && i < DB_MAX_ROWS; ++i)
+                    if (msg.hwnd == g_db.ed[i] || msg.hwnd == g_db.cb[i]) im_text = true;
+                if (!im_text && !g_db.syncing) {
+                    if (msg.wParam == 'Z') db_undo_action(); else db_redo_action();
+                    continue;
+                }
+            }
             // B5/B9: Auch F9 bekommt Tabulator-Navigation und führt den Fokus
             // im Scrollausschnitt nach - sonst liegt das nächste Feld im Verborgenen.
             if (g_db.win && !g.data_prompt_active && IsDialogMessageW(g_db.win, &msg)) {
@@ -15518,12 +15649,28 @@ int main(int argc, char** argv) {
             if (g_uh.win && !g.data_prompt_active &&
                 (msg.hwnd == g_uh.win || IsChild(g_uh.win, msg.hwnd)) &&
                 IsDialogMessageW(g_uh.win, &msg)) continue;
+            if (g_clr.win && !g.data_prompt_active &&
+                (msg.hwnd == g_clr.win || IsChild(g_clr.win, msg.hwnd)) &&
+                IsDialogMessageW(g_clr.win, &msg)) continue;
+            if (g_fr.win && !g.data_prompt_active &&
+                (msg.hwnd == g_fr.win || IsChild(g_fr.win, msg.hwnd)) &&
+                IsDialogMessageW(g_fr.win, &msg)) continue;
             // B5: F7 (Tileset) ebenso — Tabulator und Fokus-Nachführung im Ausschnitt.
             if (g_ts.win && !g.data_prompt_active && IsDialogMessageW(g_ts.win, &msg)) {
                 event_view_reveal_new_focus(g_ts.view, g_ts.win);
                 continue;
             }
             if (g_sc.win && (msg.hwnd == g_sc.win || IsChild(g_sc.win, msg.hwnd))) {
+                // B9: Strg+Z/Y stellt Scriptlisten-Operationen zurück (Neu,
+                // Löschen, Einfügen, Duplikat, Verschieben). Im Codefeld bleibt
+                // das native Undo des Controls - Tippen ist kein Listen-Schritt.
+                if (!g.data_prompt_active && msg.message == WM_KEYDOWN &&
+                    (msg.wParam == 'Z' || msg.wParam == 'Y') &&
+                    (GetKeyState(VK_CONTROL) & 0x8000) &&
+                    msg.hwnd != g_sc.code && msg.hwnd != g_sc.name) {
+                    if (msg.wParam == 'Z') sc_undo_action(); else sc_redo_action();
+                    continue;
+                }
                 if (!g.data_prompt_active && msg.message == WM_KEYDOWN && msg.wParam == 'S' &&
                     (GetKeyState(VK_CONTROL) & 0x8000)) {
                     PostMessageW(g_sc.win, WM_COMMAND, MAKEWPARAM(IDSC_SAVE, BN_CLICKED), 0);

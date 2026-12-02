@@ -43,6 +43,9 @@ struct ScriptDlgState {
     int error_line = 0;  // B6: markierte Fehlerzeile des aktuellen Scripts (0 = keine)
     // B6: Scriptliste kopieren/einfügen und per Drag umhängen.
     ScriptClipboard clipboard;
+    // B9: Undo/Redo für Struktur-Operationen (Neu/Löschen/Einfügen/Duplikat/
+    // Verschieben). Tippen im Code bleibt beim nativen Undo des Controls.
+    UndoHistory undo;
     // Quelle ist immer die aktuelle Auswahl (nicht eine gemerkte Zeile): nach
     // dem Klick lädt der Editor das Script nach und baut die Liste neu auf.
     bool drag_armed = false, dragging = false;
@@ -114,6 +117,7 @@ bool sc_load_file() {
     g_sc.loaded = true;
     g_sc.dirty = false;
     g_sc.touched = false;
+    undo_history_clear(g_sc.undo);   // B9: neues Dokument, neuer Verlauf
     const JsonValue* list = sc_list();
     g_sc.sel = list && !list->arr.empty() ? 0 : -1;
     return true;
@@ -476,6 +480,7 @@ void sc_copy() {
 void sc_paste() {
     if (!g_sc.loaded || !sc_flush_selection() || !sc_apply()) return;
     if (!g_sc.clipboard.has_value()) { sc_status("Die Script-Ablage ist leer — erst kopieren"); return; }
+    const std::string undo_before = sc_snapshot();   // B9
     const ScriptListEdit r = script_paste(g_sc.root, g_sc.clipboard.entry, g_sc.sel);
     if (!r.ok) {
         data_prompt(g_sc.win, utf8_to_wide(r.error).c_str(), L"Script nicht eingefügt", MB_OK | MB_ICONWARNING);
@@ -483,6 +488,7 @@ void sc_paste() {
     }
     g_sc.sel = r.index;
     g_sc.dirty = true;
+    sc_push_undo("Script eingefügt", undo_before);
     sc_refresh_list();
     sc_refresh_fields();
     sc_status("Kopie eingefügt — sie läuft nicht automatisch (Startscript-Haken setzen); Speichern nicht vergessen");
@@ -490,6 +496,7 @@ void sc_paste() {
 
 void sc_duplicate() {
     if (!g_sc.loaded || !sc_flush_selection() || !sc_apply()) return;
+    const std::string undo_before = sc_snapshot();   // B9
     const ScriptListEdit r = script_duplicate(g_sc.root, g_sc.sel);
     if (!r.ok) {
         data_prompt(g_sc.win, utf8_to_wide(r.error).c_str(), L"Script nicht dupliziert", MB_OK | MB_ICONWARNING);
@@ -497,6 +504,7 @@ void sc_duplicate() {
     }
     g_sc.sel = r.index;
     g_sc.dirty = true;
+    sc_push_undo("Script dupliziert", undo_before);
     sc_refresh_list();
     sc_refresh_fields();
     sc_status("Duplikat angelegt — es läuft nicht automatisch; Speichern nicht vergessen");
@@ -505,6 +513,7 @@ void sc_duplicate() {
 // Umhängen. Der angezeigte Eintrag bleibt derselbe, nur sein Platz ändert sich:
 // darum genügt ein Neuaufbau der Liste (kein Nachladen, keine neue Färbung).
 void sc_move_to(int from, int to) {
+    const std::string undo_before = sc_snapshot();   // B9
     const ScriptListEdit r = script_move(g_sc.root, from, to);
     if (!r.ok) {
         data_prompt(g_sc.win, utf8_to_wide(r.error).c_str(), L"Script nicht verschoben", MB_OK | MB_ICONWARNING);
@@ -512,6 +521,7 @@ void sc_move_to(int from, int to) {
     }
     g_sc.sel = r.index;
     g_sc.dirty = true;
+    sc_push_undo("Script verschoben", undo_before);
     sc_refresh_list();
     sc_title();
     sc_status("Script auf Platz " + std::to_string(r.index + 1) + " verschoben — Speichern nicht vergessen");
@@ -538,8 +548,55 @@ void script_requeue_selection() {
     sc_queue_selection();
 }
 
+// ---- B9: Undo/Redo der Scriptliste --------------------------------------
+// Schnappschuss ist scripts.json (document_snapshot.h, ohne Nebenteile).
+std::string sc_snapshot() { return document_snapshot_write(g_sc.root); }
+
+void sc_push_undo(const std::string& label, const std::string& before) {
+    undo_history_push(g_sc.undo, label, before);
+}
+
+void sc_restore_snapshot(const std::string& text) {
+    JsonValue root;
+    if (!document_snapshot_read(text, root)) {
+        sc_status("Rückgängig fehlgeschlagen - Schnappschuss unbrauchbar");
+        return;
+    }
+    g_sc.root = std::move(root);
+    const JsonValue* list = sc_list();
+    const int anzahl = list && list->is_arr() ? static_cast<int>(list->arr.size()) : 0;
+    if (g_sc.sel >= anzahl) g_sc.sel = anzahl - 1;
+    if (g_sc.sel < 0 && anzahl > 0) g_sc.sel = 0;
+    g_sc.dirty = true;
+    sc_refresh_list();
+    sc_refresh_fields();   // setzt g_sc.before aus dem wiederhergestellten Baum
+}
+
+void sc_undo_action() {
+    if (!g_sc.loaded) return;
+    // Offene Eingaben des angezeigten Scripts erst übernehmen, sonst würde
+    // der Schnappschuss sie stillschweigend verwerfen.
+    if (!sc_flush_selection() || !sc_apply()) return;
+    if (g_sc.undo.undo.empty()) { sc_status("Nichts rückgängig"); return; }
+    std::string text, label;
+    if (!undo_history_undo(g_sc.undo, sc_snapshot(), text, label)) return;
+    sc_restore_snapshot(text);
+    sc_status("Rückgängig: " + label);
+}
+
+void sc_redo_action() {
+    if (!g_sc.loaded) return;
+    if (!sc_flush_selection() || !sc_apply()) return;
+    if (g_sc.undo.redo.empty()) { sc_status("Nichts wiederholen"); return; }
+    std::string text, label;
+    if (!undo_history_redo(g_sc.undo, sc_snapshot(), text, label)) return;
+    sc_restore_snapshot(text);
+    sc_status("Wiederholt: " + label);
+}
+
 void sc_add() {
     if (!g_sc.loaded || !sc_flush_selection() || !sc_apply()) return;
+    const std::string undo_before = sc_snapshot();   // B9
     JsonValue* list = sc_list(true);
     if (!list) return;
     std::string name;
@@ -556,6 +613,7 @@ void sc_add() {
     list->arr.insert(list->arr.begin() + static_cast<std::ptrdiff_t>(pos), std::move(item));
     g_sc.sel = static_cast<int>(pos);
     g_sc.dirty = true;
+    sc_push_undo("Script angelegt", undo_before);
     sc_refresh_list();
     sc_refresh_fields();
     sc_status("Neues Script angelegt — Speichern nicht vergessen");
@@ -569,9 +627,11 @@ void sc_delete() {
                     L"Script löschen", MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2) != IDYES) return;
     JsonValue* list = sc_list();
     if (!list || g_sc.sel < 0 || static_cast<size_t>(g_sc.sel) >= list->arr.size()) return;
+    const std::string undo_before = sc_snapshot();   // B9
     list->arr.erase(list->arr.begin() + g_sc.sel);
     if (g_sc.sel >= static_cast<int>(list->arr.size())) g_sc.sel = static_cast<int>(list->arr.size()) - 1;
     g_sc.dirty = true;
+    sc_push_undo("Script gelöscht", undo_before);
     sc_refresh_list();
     sc_refresh_fields();
     sc_status("Script gelöscht — Speichern nicht vergessen");

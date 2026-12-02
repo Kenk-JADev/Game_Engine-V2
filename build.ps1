@@ -495,6 +495,25 @@ if ($Test) {
     & $ShortcutExe $ProjectRoot
     if ($LASTEXITCODE -ne 0) { throw 'C++-Kürzel-Katalog-Test fehlgeschlagen' }
 
+    Write-Step 'Dokument-Undo, Farben und Erststart prüfen (B9) ...'
+    foreach ($case in @(
+        @{ Name = 'document_snapshot_test'; Args = @($ProjectRoot) },
+        @{ Name = 'editor_colors_test';     Args = @($ProjectRoot) },
+        @{ Name = 'first_run_test';         Args = @() }
+    )) {
+        $exe = Join-Path $BuildDir ($case.Name + '.exe')
+        $flags = @(
+            '-std=c++20', '-O1', '-Wall', '-Wextra', '-Werror', '-Wno-unused-parameter',
+            '-Wno-missing-field-initializers',
+            "-I$ProjectRoot\src", "$ProjectRoot\src\editor\json.cpp",
+            "$ProjectRoot\tools\$($case.Name).cpp", '-o', $exe
+        )
+        & $Gcc @flags
+        if ($LASTEXITCODE -ne 0) { throw "$($case.Name).exe konnte nicht gebaut werden" }
+        & $exe @($case.Args)
+        if ($LASTEXITCODE -ne 0) { throw "C++-Test $($case.Name) fehlgeschlagen" }
+    }
+
     Write-Step 'WAV-Leser und Pitch prüfen (Etappe 21) ...'
     $WavTestExe = Join-Path $BuildDir 'wav_test.exe'
     $WavTestFlags = @(

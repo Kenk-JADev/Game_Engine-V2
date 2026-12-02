@@ -1325,6 +1325,38 @@ sichert den Ausgangszustand, bevor er das Ergebnis schreibt.
 **Geprüft (B9):** `tools/undo_history_test.cpp` (26),
 `tools/shortcut_catalog_test.cpp` (21).
 
+**Undo in F9 und F11 (B9, Teil 2):** beide Dialoge halten eine eigene
+`UndoHistory`. Der Schnappschuss kommt aus `editor/document_snapshot.h`:
+`{"rune_undo":1,"main":{...},"parts":{...}}`. Die Datenbank braucht die
+Nebenteile, weil `switches`/`variables` als `NumberedRegistry` neben dem JSON
+liegen und erst `db_save` sie hineinschreibt; das Hauptdokument bleibt beim
+Packen unverändert. F11 nutzt die Variante ohne Nebenteile.
+
+Abgelegt wird **nach** Erfolg, nicht davor: `db_apply` merkt den Stand am
+Anfang und legt ihn nur ab, wenn `edit.changed` (bzw. eine Nummer umbenannt
+wurde). Struktur-Operationen (`db_add`, `db_delete`, `db_copy`,
+`db_change_maximum`, `sc_add`, `sc_delete`, `sc_paste`, `sc_duplicate`,
+`sc_move_to`) ebenso. Laden leert den Verlauf.
+
+Die Tasten liegen in der **Nachrichtenschleife**, nicht im Dialog-proc:
+`WM_KEYDOWN` geht an das fokussierte Control. In Eingabefeldern (F9: Felder,
+JSON-Mehrzeiler, Startgold; F11: Code und Name) bleibt Strg+Z dem Control
+überlassen — Tippen ist kein Dokument-Schritt.
+
+**Farben (B9):** `editor/editor_colors.h` ist die eine Quelle für 14
+Marker-Farben; die Standardwerte sind genau die früheren Konstanten im
+Rendercode. `editor_main.cpp` liest sie beim Zeichnen aus `g.settings.colors`,
+der moduslose Dialog ändert sie live. `editor_color_bgr` rechnet 0xRRGGBB in
+COLORREF (0x00BBGGRR) und zurück. Gespeichert wird nur die Abweichung vom
+Standard, fremde Schlüssel innerhalb von `colors` bleiben erhalten.
+
+**Geführter Erststart (B9):** `editor/first_run.h` beschreibt vier Schritte und
+leitet den Stand aus Daten ab (`FirstRunFacts`: Projekt, Kartenanzahl,
+Events+NPCs der aktuellen Karte). Nur der Playtest wird gemerkt, weil ein Lauf
+keine Datei hinterlässt. `first_run_auto_open` öffnet das Fenster nach
+`ShowWindow(g.main)`, solange etwas offen und nicht abgestellt ist;
+`first_run_refresh` zieht die Häkchen beim Karten-/Projektwechsel nach.
+
 **Geprüft:** `ruby -I game/engine tools/weather_test.rb` (22 Checks),
 alle 13 Tests grün, Live-Test log/live17h.ps1 (Toolbar, Zoom,
 Wetter-Dialog schreibt JSON, Sound-Dialog, Playtest-Prozess +

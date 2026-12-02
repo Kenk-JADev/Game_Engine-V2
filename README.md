@@ -226,6 +226,9 @@ ruby tools\lint_repo.rb                        # Repo-Hygiene
 | C++-Terrain | Echte Geländegenerierung, Höhen-/Splat-Budgets, Atlasplan und Fehlerpfade ohne D3D | `tools/terrain_test.cpp` |
 | Playtest-Optionen | Kartenwahl, Position/Blick, Titel/Debug/Kampf, Argumentbau, JSON-Roundtrip, Dialogfläche; ENV-Lesen und Startüberschreibung der Engine | `tools/playtest_options_test.cpp`, `tools/playtest_test.rb` |
 | Undo-Verlauf & Kürzel | Benannte Schritte, Sprung über mehrere, Fensterflächen; Kürzel-Katalog als Vertrag gegen `editor_main.cpp` | `tools/undo_history_test.cpp`, `tools/shortcut_catalog_test.cpp` |
+| Undo in F9/F11 | Schnappschuss mit Nebenteilen (Schalter/Variablen), Vertrag gegen beide Quellen | `tools/document_snapshot_test.cpp` |
+| Editor-Farben | 14 Marker-Farben, Standard = bisheriges Bild, Hex, COLORREF, nur Änderungen speichern | `tools/editor_colors_test.cpp` |
+| Geführter Erststart | Vier Schritte aus echten Daten erkannt, Öffnen nur wenn offen | `tools/first_run_test.cpp` |
 | Materialien/Dateien | Verlustfreier JSON-Baum, unter Windows Handle-Konflikte, Junctions und Hardlinks | `tools/material_test.cpp` |
 | Windows-Projektpfade | UTF-8/UTF-16, Projekt-/Kartenscan, F9-Datei-I/O, F4-Kindprozess, Playtest-CLI (B8) | `tools/windows_path_test.cpp` (`-Test`) |
 | Windows-Karten/F9 | Echte Dateihandles, simulierte Bestätigungen, Konkurrenz, Unicode, Hardlinks und Junctions | `tools/document_store_test.cpp` (`-Test`) |
@@ -350,6 +353,7 @@ geprüft werden: [Anleitung](docs/WINDOWS_MAIN_LIVE_TEST.md).
 | Strg+Z / Strg+Y, Strg+S | Undo / Redo, Karte speichern |
 | Strg+Umschalt+H | Verlauf: benannte Undo-Schritte, Doppelklick springt bis zur Zeile |
 | Umschalt+F1 | Direkt zur Kürzel-Übersicht (F1, Reiter 2, mit Suche) |
+| Strg+Z / Strg+Y in F9 und F11 | Einträge und Listen-Operationen zurück; in Eingabefeldern bleibt das Undo des Feldes |
 | G, Esc, Enter | Raster umschalten, Auswahl aufheben, Eigenschaften übernehmen |
 | Doppelklick in der Objektliste | Kamera aufs Objekt richten |
 | PNG/BMP ins Fenster ziehen | Textur importieren |

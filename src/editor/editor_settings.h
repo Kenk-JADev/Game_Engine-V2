@@ -18,6 +18,8 @@
 // ============================================================================
 
 #include "editor/json.h"
+#include "editor/editor_colors.h"
+#include "editor/first_run.h"
 #include "editor/playtest_options.h"
 
 #include <algorithm>
@@ -66,12 +68,19 @@ struct EditorSettings {
     // B8: Playtest-Optionen (F4). Ohne Änderung bleibt der Start wie bisher.
     PlaytestOptions playtest;
 
+    // B9: Farben der 3D-Marker. Ohne Änderung gelten die bisherigen Konstanten.
+    EditorColors colors;
+
+    // B9: geführter Erststart (nur schreiben, wenn etwas gemerkt wurde).
+    FirstRunState first_run;
+
     // Projektverlauf (neuestes zuerst).
     std::string last_project;
     std::vector<std::string> recent_projects;
 
     // Beim Laden mitgelesene, unbekannte Schlüssel - bleiben beim Schreiben.
     std::vector<std::pair<std::string, JsonValue>> extra;
+    std::vector<std::pair<std::string, JsonValue>> colors_extra;   // B9
 };
 
 inline EditorSettings editor_settings_defaults() { return EditorSettings{}; }
@@ -217,11 +226,19 @@ inline EditorSettings editor_settings_from_json(const JsonValue& root) {
     // B8: Playtest-Optionen. Unbrauchbare Angaben ergeben die Vorgabe.
     s.playtest = playtest_options_from_json(root.find("playtest"));
 
+    // B9: Farben. Unbrauchbare Werte ergeben die Vorgabe, fremde Schlüssel
+    // innerhalb von "colors" bleiben erhalten.
+    s.colors = editor_colors_from_json(root.find("colors"), &s.colors_extra);
+
+    // B9: geführter Erststart.
+    s.first_run = first_run_from_json(root.find("first_run"));
+
     // Unbekannte Schlüssel mitschreiben, damit nichts verloren geht.
     for (const auto& kv : root.obj) {
         const std::string& k = kv.first;
         if (k == "version" || k == "window" || k == "layout" || k == "view" ||
-            k == "recent_projects" || k == "last_project" || k == "playtest") {
+            k == "recent_projects" || k == "last_project" || k == "playtest" ||
+            k == "colors" || k == "first_run") {
             continue;
         }
         s.extra.push_back(kv);
@@ -270,6 +287,14 @@ inline JsonValue editor_settings_to_json(const EditorSettings& s) {
     // B8: nur schreiben, wenn wirklich etwas verstellt ist - eine alte
     // Einstellungsdatei bleibt dann unverändert.
     if (s.playtest.changed()) root.set("playtest", playtest_options_to_json(s.playtest));
+    // B9: Farben nur schreiben, wenn etwas geändert ist (oder fremde Schlüssel
+    // darin erhalten werden müssen) - alte Dateien bleiben sonst bytegleich.
+    if (s.colors.changed() || !s.colors_extra.empty()) {
+        JsonValue farben = editor_colors_to_json(s.colors);
+        for (const auto& kv : s.colors_extra) farben.set(kv.first, kv.second);
+        root.set("colors", std::move(farben));
+    }
+    if (s.first_run.changed()) root.set("first_run", first_run_to_json(s.first_run));
 
     root.set("last_project", JsonValue::make_str(s.last_project));
     JsonValue recent = JsonValue::make_arr();

@@ -85,6 +85,10 @@ inline const std::vector<ShortcutEntry>& shortcut_catalog() {
         {"Strg+G", "Zu Fehlerzeile springen", "In Dialogen", "Script-Editor (F11)", ""},
         {"Strg+S", "Script speichern", "In Dialogen", "Script-Editor (F11)", ""},
         {"Strg+A", "Alle Befehle wählen", "In Dialogen", "Event-Editor (F6)", ""},
+        {"Strg+Z", "Eintrag/Änderung rückgängig", "In Dialogen", "Datenbank (F9)", ""},
+        {"Strg+Y", "Wiederholen", "In Dialogen", "Datenbank (F9)", ""},
+        {"Strg+Z", "Listen-Operation rückgängig (nicht Tippen im Code)", "In Dialogen", "Script-Editor (F11)", ""},
+        {"Strg+Y", "Listen-Operation wiederholen", "In Dialogen", "Script-Editor (F11)", ""},
         {"Tab", "Nächstes Feld (Fokus wird nachgeführt)", "In Dialogen", "F6/F7/F9/F11", ""},
         {"Esc", "Suchtreffer-Fenster schließen", "In Dialogen", "Globale Suche", ""},
     };

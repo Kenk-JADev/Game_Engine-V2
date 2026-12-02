@@ -538,6 +538,48 @@ Bereiche: `Engine`, `Editor`, `Ruby`, `Tests`, `Werkzeuge`, `Doku`.
 - Gefunden in: Runde 12 (Y4-Nachgang).
 
 ## Erledigt
+### [Editor] Kein Undo in F9/F11, feste Marker-Farben, kein Einstieg für Neulinge — erledigt (B9, Teil 2)
+- Symptom: In der Datenbank und im Script-Editor gab es kein Strg+Z — ein
+  versehentlich gelöschter Eintrag war vor dem Speichern nur durch Neuladen
+  zu retten (was alle anderen Änderungen mitnahm). Die Marker-Farben der
+  3D-Ansicht standen fest im Code. Ein neuer Nutzer stand vor einem leeren
+  Editor ohne Hinweis, dass zuerst ein Projekt und eine Karte nötig sind.
+- Fix:
+  * `document_snapshot.h` (portabel): Schnappschuss aus Hauptdokument plus
+    benannten Nebenteilen. Nötig, weil F9 die 999 Schalter-/Variablen-Namen
+    in eigenen Registern hält und erst beim Speichern ins JSON schreibt —
+    ein Undo nur der Wurzel hätte sie verloren. Die Nebenteile werden nicht
+    ins Hauptdokument gemischt (kein erfundenes Feld beim Rückgängig).
+  * F9: Schnappschuss vor jeder Änderung, Neu, Löschen, Kopieren, „Anzahl
+    ändern"; Strg+Z/Y in der Nachrichtenschleife (WM_KEYDOWN geht ans
+    fokussierte Control, nicht an den Dialog). In Eingabefeldern bleibt das
+    native Undo des Feldes.
+  * F11: Schnappschuss vor Neu/Löschen/Einfügen/Duplizieren/Verschieben;
+    Strg+Z/Y wirkt nicht im Codefeld und nicht im Namensfeld.
+  * `editor_colors.h` + `colors_dialog_win.h`: 14 Farben, Standard = exakt die
+    bisherigen Konstanten. Modusloser Dialog mit Muster, Hex-Feld und
+    Windows-Farbwähler; Änderungen sind sofort im Bild. Gespeichert wird nur,
+    was geändert ist; fremde Schlüssel in `colors` bleiben erhalten.
+  * `first_run.h` + `first_run_dialog_win.h`: vier Schritte mit Häkchen und
+    Sprungknöpfen, Stand aus den echten Daten. Öffnet sich nur, solange etwas
+    offen ist und nicht abgestellt wurde. Der Playtest-Schritt wird gemerkt.
+- Betroffene Stellen: `src/editor/document_snapshot.h`,
+  `src/editor/editor_colors.h`, `src/editor/colors_layout.h`,
+  `src/editor/colors_dialog_win.h`, `src/editor/first_run.h`,
+  `src/editor/first_run_layout.h`, `src/editor/first_run_dialog_win.h`,
+  `src/editor/editor_settings.h`, `src/editor/editor_main.cpp`,
+  `src/editor/script_dialog_win.h`, `src/editor/shortcut_catalog.h`,
+  `src/editor/help_text.h`.
+- Tests: `tools/document_snapshot_test.cpp` (19), `tools/editor_colors_test.cpp`
+  (25), `tools/first_run_test.cpp` (22). Neue portable Stufe in `build.ps1` und
+  `.github/workflows/ci.yml`.
+- Der Farbvertrag hat eine übersehene Stelle gefunden: der Umriss beim
+  Aufziehen einer Fläche (Rechteck/Ellipse) benutzte die Pinsel-Farben weiter
+  fest. Zusätzlich wurde das Cursor-Raster als 14. Farbe aufgenommen.
+- Gegenprobe: ein entfernter `sc_push_undo`-Aufruf wird vom Vertrag gemeldet.
+- Offen: kontextsensitives F1 je Dialog, Tooltips, Undo über mehrere Dokumente
+  hinweg; Windows-Pixel-Sichtprüfung der neuen Fenster.
+
 ### [Editor] Undo ohne sichtbaren Verlauf, Kürzel nur teilweise dokumentiert — erledigt (B9, Teil 1)
 - Symptom: Strg+Z wirkte, aber niemand sah, WAS der nächste Schritt zurücknimmt —
   die Stapel hielten anonyme Karten-Schnappschüsse. Mehrere Schritte zurück

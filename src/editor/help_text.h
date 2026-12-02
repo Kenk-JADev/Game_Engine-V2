@@ -74,6 +74,10 @@ Rückgängig/Wiederholen: Toolbar-Pfeile oder Strg+Z / Strg+Y.
 Strg+Umschalt+H zeigt den Verlauf: jeder Schritt hat einen Namen,
 Doppelklick nimmt mehrere Schritte auf einmal zurück (B9).
 Die vollständige Kürzel-Liste steht im Reiter "Tastenkürzel" (Umschalt+F1).
+In F9 und F11 wirkt Strg+Z/Y auf Einträge und Listen-Operationen;
+beim Tippen in einem Eingabefeld bleibt es beim Undo des Feldes.
+Ansicht > Farben stellt die Marker-Farben der 3D-Ansicht ein (Live-Vorschau).
+Hilfe > Erste Schritte führt durch Projekt, Karte, Event und Playtest.
 Bei wenig Platz lassen sich die Seitenleisten scrollen.
 Playtest: speichert die Zielkarte und startet Rune3D.exe.
 Umschalt+F4 wählt Startkarte, Startposition/Blick, Titelbild,

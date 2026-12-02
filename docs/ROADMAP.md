@@ -1109,11 +1109,32 @@ Blend-Formular).
     `editor/undo_history.h`, geprüft in `tools/undo_history_test.cpp` (26).
   - ✅ Kartenbezogen vollständig (Splats, Höhe, Objekte, NPCs, Events, Seiten,
     Befehle, Karten-Eigenschaften) — der Schnappschuss ist die ganze Karte.
-  - **Offen:** Undo in der Datenbank (F9) und im Script-Editor (F11); dort
-    gilt weiter nur das jeweilige Feld-eigene Rückgängig, nicht Strg+Z/Y.
+  - ✅ **Undo in F9 und F11** (Strg+Z / Strg+Y): die Datenbank sichert vor
+    jeder Änderung, jedem Neu/Löschen/Kopieren und jedem „Anzahl ändern";
+    der Script-Editor vor Neu/Löschen/Einfügen/Duplizieren/Verschieben.
+    Der Schnappschuss der Datenbank hält auch die 999 Schalter- und
+    Variablen-Namen, die erst beim Speichern ins JSON wandern
+    (`editor/document_snapshot.h`: Hauptdokument + benannte Nebenteile,
+    ohne sie ins JSON zu mischen). **In einem Eingabefeld bleibt Strg+Z das
+    Undo des Feldes** — Tippen ist kein Dokument-Schritt; im Script-Editor
+    gilt das für Code und Name. Geprüft in `tools/document_snapshot_test.cpp`
+    (19, samt Vertrag gegen beide Quellen: jede ändernde Funktion muss einen
+    Schnappschuss ablegen).
+  - **Offen:** Undo über mehrere Dokumente hinweg (Karte + Datenbank in einem
+    Schritt) gibt es nicht; jeder Bereich hat seinen eigenen Verlauf.
 - **Benutzereinstellungen:** ✅ Layout, zuletzt geöffnetes Projekt (Verlauf mit
   8 Einträgen), Maßstab, Werkzeug und Raster persistieren (`editor_settings.json`,
-  siehe B1); Farben offen.
+  siehe B1).
+  - ✅ **Farben** (Ansicht → „Farben..."): 14 Marker-Farben der 3D-Ansicht
+    (NPC, Laufweg, Schild Pfosten/Tafel, Eventpunkt, Auswahlring, Spielerstart,
+    Setz-Vorschau, Bodenpinsel, Radierer, Berg, Senke, Blockzone, Raster).
+    Liste + Muster + Hex-Feld + Windows-Farbwähler, Zurücksetzen je Farbe und
+    für alle. Das Fenster ist moduslos, die Änderung also **sofort im Bild**.
+    Die Standardwerte sind genau die bisherigen Konstanten; gespeichert wird
+    nur, was geändert ist (`colors` in `editor_settings.json`).
+    `tools/editor_colors_test.cpp` (25) prüft das — und als Vertrag, dass
+    jeder Farbplatz beim Zeichnen benutzt wird und keine alte Konstante mehr
+    fest im Rendercode steht.
 - ✅ **Tastenkürzel-Übersicht in F1:** F1 ist kein MessageBox-Klotz mehr,
   sondern ein modusloses Fenster mit zwei Reitern — „Bedienung" (der bisherige
   Text, jetzt scrollbar) und „Tastenkürzel" (45 Einträge in 7 Gruppen mit
@@ -1123,9 +1144,16 @@ Blend-Formular).
   muss definiert und behandelt sein, und jede F-Taste, die der Editor
   auswertet, muss dokumentiert sein (mit Gegenprobe belegt).
 - **Offen:** weitere XP-Kürzel, wo sie ohne Bruch der F-Belegung passen.
-- **Hilfen:** F1 kontextsensitiv, Tooltips, geführter Erststart (Projekt anlegen,
-  erste Karte, erstes Event, Playtest). ✅ F1 als Fenster mit Reitern und Suche
-  (siehe oben); Kontextbezug, Tooltips und Erststart offen.
+- **Hilfen:** ✅ F1 als Fenster mit Reitern und Suche (siehe oben).
+  ✅ **Geführter Erststart** (Hilfe → „Erste Schritte...", öffnet sich beim
+  Start von selbst): vier Schritte — Projekt anlegen, erste Karte, erstes
+  Event, Playtest — mit Häkchen und je einem Knopf, der direkt zum passenden
+  Dialog führt. Der Stand wird aus den **echten Daten** erkannt (Projekt da,
+  Karte da, Event/NPC da), nicht aus Klicks; nur der Playtest wird gemerkt,
+  weil ein Lauf keine Datei hinterlässt. „Nicht mehr von selbst anzeigen"
+  stellt es ab; alles erledigt öffnet es ebenfalls nicht mehr. Portabel in
+  `editor/first_run.h`, geprüft in `tools/first_run_test.cpp` (22).
+  **Offen:** kontextsensitives F1 (je Dialog) und Tooltips.
 - **Sprache:** durchgehend Deutsch, klare Begriffe (Ereignis/Schalter/Variable/
   Self-Switch wie XP), keine technischen Rohbegriffe in der Oberfläche.
 - **Moderne Controls:** Manifest für aktuelle Windows-Optik (✅), konsistente
@@ -1134,7 +1162,10 @@ Blend-Formular).
 **Dateien:** `main_layout.h`, `event_layout.h`, `RuneEditor.exe.manifest`,
 `editor_main.cpp`, `document_store_win.h`; B9 neu: `editor/undo_history.h`,
 `editor/undo_history_win.h`, `editor/shortcut_catalog.h`, `editor/help_text.h`,
-`editor/help_dialog_win.h`, `editor/help_layout.h`.
+`editor/help_dialog_win.h`, `editor/help_layout.h`; B9 Teil 2:
+`editor/document_snapshot.h`, `editor/editor_colors.h`, `editor/colors_layout.h`,
+`editor/colors_dialog_win.h`, `editor/first_run.h`, `editor/first_run_layout.h`,
+`editor/first_run_dialog_win.h`, `editor/script_dialog_win.h`.
 
 ---
 
