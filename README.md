@@ -113,7 +113,7 @@ ist benutzbar. Der grafische Kampf-Live-Test ist noch offen:
 | Datenbank: 13 Register, Liste + Formular | F9 mit allen 13 XP-Registern (Etappe 41): alle 13 liest die Engine; Klassen/Waffen/Rüstungen wirken im Kampf, Animationen steuern den Effekt, das System-Register wählt Startparty und Musik, Tilesets sind Boden-Vorlagen; Gemeinsame Events inkl. Befehlsliste editierbar; „Change Maximum" für Listengrößen | ✅ teilweise |
 | Tileset / Boden | Splat-Böden, Höhen-Malwerkzeug | ✅ |
 | Script-Editor (Ruby/RGSS) | Zeilennummern, Syntaxprüfung, opt-in Startscripts; keine Sandbox | ✅ teilweise |
-| Playtest | F4 startet die gewählte Karte im eigenen Spielprozess; keine Sandbox | ✅ teilweise |
+| Playtest | F4 startet im eigenen Spielprozess; Umschalt+F4 wählt Startkarte, Startposition/Blick, Titelbild, Debug und Kampf-Test mit Truppe (B8); keine Sandbox | ✅ |
 | Nebel / Panorama / Wetter | Karten-JSON + Interpreter | ✅ |
 | Kampfsystem | Rundenkampf (`battle.rb`): Angriff/Fertigkeit/Item/Flucht, Fertigkeiten mit MP-Kosten und Zielwahl, Zustände mit Dauer (Gift/Regeneration/Wut/Schutz), Exp mit XP-Stufenaufstieg, Gold/Drops; Zufallskämpfe pro Karte im F2-Dialog; offen: Gegner-Fertigkeiten/-KI (`skills`/`states` sind seit Etappe 41 in F9 editierbar) | ✅ teilweise |
 | Bewegungsfolgen (Move Routes) | `mover.rb`, XP-Schrittnamen + Codes, Routen im Event-Befehl | ✅ |
@@ -224,8 +224,9 @@ ruby tools\lint_repo.rb                        # Repo-Hygiene
 | CommandValidator | Prüft Befehlsprogramme gegen Datenbank-Index: Referenz-IDs, Asset-Keys, Block-/Indent-Konsistenz, Sprungmarken | `tools/event_command_validator_test.rb` |
 | Script-/Kartenmodell | RGSS-Dokumente, Einrückung, Markeridentität und Startposition | `tools/editor_workflow_test.cpp` |
 | C++-Terrain | Echte Geländegenerierung, Höhen-/Splat-Budgets, Atlasplan und Fehlerpfade ohne D3D | `tools/terrain_test.cpp` |
+| Playtest-Optionen | Kartenwahl, Position/Blick, Titel/Debug/Kampf, Argumentbau, JSON-Roundtrip, Dialogfläche; ENV-Lesen und Startüberschreibung der Engine | `tools/playtest_options_test.cpp`, `tools/playtest_test.rb` |
 | Materialien/Dateien | Verlustfreier JSON-Baum, unter Windows Handle-Konflikte, Junctions und Hardlinks | `tools/material_test.cpp` |
-| Windows-Projektpfade | UTF-8/UTF-16, Projekt-/Kartenscan, F9-Datei-I/O, F4-Kindprozess | `tools/windows_path_test.cpp` (`-Test`) |
+| Windows-Projektpfade | UTF-8/UTF-16, Projekt-/Kartenscan, F9-Datei-I/O, F4-Kindprozess, Playtest-CLI (B8) | `tools/windows_path_test.cpp` (`-Test`) |
 | Windows-Karten/F9 | Echte Dateihandles, simulierte Bestätigungen, Konkurrenz, Unicode, Hardlinks und Junctions | `tools/document_store_test.cpp` (`-Test`) |
 | D3D11-WARP | Software-Renderer, Pixel, Projektwechsel und Atlas-/Terrainreferenzen | `tools/renderer_warp_test.cpp` (`-WarpTest`) |
 | Eingebettete Ruby-Brücke | Echter Editor-Boot, JSON-Erweiterungen, `fileutils`, isolierte Unicode-Laufzeit und WARP-Pixel | `tools/embedded_texture_test.cpp` (`-WarpTest`) |
