@@ -782,7 +782,7 @@ Bereiche: `Engine`, `Editor`, `Ruby`, `Tests`, `Werkzeuge`, `Doku`.
   Scene_Menu in NoMethodError — gefunden vom CRuby-Lauf, nicht kopflos.
 - Helden-Vertrag als permanenter Test: `xp_boot_test` sammelt alle
   `actor.`/`@actor.`-Namen der 90 Defaults und prüft `respond_to?`.
-- Tests: `tools/xp_battle_test.rb` neu (34 Checks), `xp_boot_test`
+- Tests: `tools/xp_battle_test.rb` neu (29 Checks, inzwischen 35), `xp_boot_test`
   (Blank-Werte/Setup/Interpreter-Identität/Helden-API+Vertrag/Figuren-API),
   `rgss_graphics_test` (Cache), `encounter_test` (Engine-Fallback + XP-Quelle;
   letztere auf ruby.wasm übersprungen, **CRuby/CI fährt sie grün**: Default-
@@ -840,6 +840,16 @@ Bereiche: `Engine`, `Editor`, `Ruby`, `Tests`, `Werkzeuge`, `Doku`.
   (+6 Modal-Checks), `runtime_boot_test` (gepacktes Spiel lädt Defaults aus
   der JSON; Startkarte ist jetzt `XP::Scene_Map` statt Engine-`Scene_Map`).
   WASI `--all` 76 OK/7 bekannte Grenzen.
+- **Test-Anpassungen (CI-Befunde, keine Code-Fehler):** `menu_test` erwartete,
+  dass `shop`/`name_input` die Engine-Szene setzen — mit aktiver XP-Quelle
+  setzen sie die `Game_Temp`-Flags. Die Checks prüfen jetzt den aktiven Weg
+  und zwei zusätzliche Checks den Engine-Fallback mit ausgeschalteter
+  XP-Quelle. `runtime_boot_test` erwartete die Engine-`Scene_Map` als
+  Startkarte; ein gepacktes Spiel lädt die XP-Szenen aus der JSON, also ist es
+  `XP::Scene_Map`. Der neue Paket-Check steht hinter dem Spielstart
+  (`Game.setup` kehrt im Titel-Zweig vor `RGSS.setup` zurück).
+- **CI: Run 46820652196 success 4/4** (Ruby-Engine 82 OK / 0 Fehler /
+  1 übersprungen, Ruby 3.4.13; Windows-Build, C++-Logik, Repo-Hygiene grün).
 - Offen: `Shop` verkauft nur Items — Waffen/Rüstungen im Laden sind ein
   eigener Punkt. Windows-Sichtprüfung der XP-Dialoge steht weiter aus.
 - Betroffene Stellen: `game/engine/scripts.rb` (Ownership),

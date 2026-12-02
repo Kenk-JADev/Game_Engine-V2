@@ -118,7 +118,7 @@ statt Leser-Overrides; `RPG::Cache` baut nach `dispose` neu auf. Fallbacks:
 ohne XP-Quelle und bei totem Fiber (`xp_szene_fallback!`) die Engine-Karte.
 Dazu die XP-Lese-API für Figuren (`FigureSprite`) und Helden (`XPActor`,
 eine Quelle, Kampfwerte über Combat) — ohne sie liefen Spriteset_Map und
-Scene_Menu in NoMethodError. Geprüft: `tools/xp_battle_test.rb` (34 Checks),
+Scene_Menu in NoMethodError. Geprüft: `tools/xp_battle_test.rb` (29 Checks, inzwischen 35),
 Helden-Vertrag über alle 90 Defaults, und `encounter_test` fährt die
 XP-Quelle auf **CRuby/CI grün** (Default-Karte XP, kein Skriptfehler, Esc
 ohne Doppelmenü, Begegnung → Kampfszene, ein Interpreter).

@@ -1874,7 +1874,7 @@ Helden-Vertrag ist ein permanenter Test — `tools/xp_boot_test.rb` sammelt
 alle `actor.`/`@actor.`-Namen der 90 Defaults und prüft `respond_to?`, damit
 ein neuer XP-Aufruf sofort auffällt statt erst im Spiel.
 
-**Tests.** `tools/xp_battle_test.rb` (34 Checks: Brücke, Ergebnis-Codes,
+**Tests.** `tools/xp_battle_test.rb` (35 Checks: Brücke, Ergebnis-Codes,
 Karten-Anhalten, Klassenwahl, Fallbacks, Custom-Code, Interpreter-Takt),
 `tools/xp_boot_test.rb` (Blank-Werte, Setup, Interpreter-Identität,
 Helden-API/Vertrag, Figuren-API), `tools/rgss_graphics_test.rb` (Cache nach
@@ -1974,7 +1974,22 @@ zurück zur Karte — kein leeres Fenster, an dem niemand vorbeikommt.
 **Tests.** `tools/xp_dialog_test.rb` (27 Checks: Übersetzung beider
 Richtungen, Befehl setzt Flags, Warten vor/nach dem Szenenwechsel, echtes
 `call_shop`/`call_name`, Rückkehr zur Karte, Fallback, Override),
-`tools/xp_battle_test.rb` (Modal-Fragen gegen Engine- und XP-Szene).
+`tools/xp_battle_test.rb` (6 Modal-Checks gegen Engine- und XP-Szene).
+
+**Test-Anpassungen durch die Umstellung.** Zwei bestehende Erwartungen
+waren durch die Defaults in der Projekt-JSON überholt, nicht der Code:
+`menu_test` prüfte, dass `shop`/`name_input` die *Engine*-Szene setzen —
+mit aktiver XP-Quelle setzen sie die `Game_Temp`-Flags. Die Checks prüfen
+jetzt den aktiven Weg und zwei zusätzliche Checks den Engine-Fallback mit
+ausgeschalteter XP-Quelle (Abdeckung bleibt erhalten). `runtime_boot_test`
+erwartete die Engine-`Scene_Map` als Startkarte; ein gepacktes Spiel lädt
+die XP-Szenen aus der JSON, also ist es `XP::Scene_Map`. Der neue Check
+„gepacktes Spiel holt die Defaults aus scripts.json" steht **hinter** dem
+Spielstart — `Game.setup` kehrt im Titel-Zweig vor `RGSS.setup` zurück.
+
+**CI-Stand:** Run 46820652196 **success 4/4** (Ruby-Engine 82 OK / 0 Fehler /
+1 übersprungen, Ruby 3.4.13; Windows-Build, C++-Logik, Repo-Hygiene grün).
+Kopflos auf ruby.wasm: `--all` 76 OK / 7 bekannte Grenzen.
 
 **$game_temp:** `message_text/message_proc/common_event_id/player_passable/
 transition_processing/...` - flüchtig pro `RGSS.reset!`, das jetzt
