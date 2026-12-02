@@ -1,6 +1,6 @@
 #pragma once
 // ============================================================================
-//  B9: Hilfe-Fenster (F1) mit zwei Reitern.
+//  B9: Hilfe-Fenster (F1) mit drei Reitern.
 //
 //  Bisher war F1 eine MessageBox: langer Text, kein Scrollen, keine Suche, und
 //  die Kürzel standen nur teilweise darin. Jetzt:
@@ -8,9 +8,11 @@
 //    Reiter 1 "Bedienung"    - der bisherige Text, scrollbar (help_text.h)
 //    Reiter 2 "Tastenkürzel" - die vollständige Liste aus shortcut_catalog.h
 //                              mit Suchfeld (Kürzel, Wirkung oder Kontext)
+//    Reiter 3 "Dialoge"      - je Fenster ein Abschnitt (help_context.h)
 //
-//  Umschalt+F1 öffnet direkt den zweiten Reiter. Das Fenster ist moduslos wie
-//  die Log-Ansicht: man kann daneben weiterarbeiten.
+//  Umschalt+F1 öffnet direkt den zweiten Reiter. F1 in einem Dialog öffnet den
+//  dritten Reiter auf dem passenden Abschnitt (help_context_for_window).
+//  Das Fenster ist moduslos wie die Log-Ansicht: man kann daneben weiterarbeiten.
 //
 //  Eingebunden in editor_main.cpp INNERHALB von namespace rune::editor, nach
 //  ui_px/ui_dialog_font/utf8_to_wide/control_text/g. Die portablen Header
@@ -24,6 +26,8 @@ enum {
     IDHELP_SEARCH = 8463,
     IDHELP_COUNT  = 8464,
     IDHELP_CLOSE  = 8465,
+    IDHELP_CTX_LIST = 8466,   // B9: Fensterliste im Reiter "Dialoge"
+    IDHELP_CTX_TEXT = 8467,   // B9: Erklärung zum gewählten Fenster
 };
 
 struct HelpDlgState {
@@ -33,7 +37,10 @@ struct HelpDlgState {
     HWND list = nullptr;
     HWND search = nullptr;
     HWND count = nullptr;
+    HWND ctx_list = nullptr;
+    HWND ctx_text = nullptr;
     int page = 0;
+    int context = 0;   // gewählter Abschnitt im Reiter "Dialoge"
 };
 static HelpDlgState g_help;
 
@@ -86,17 +93,53 @@ static void help_fill_shortcuts() {
     }
 }
 
+// B9: Liste der Fenster aufbauen und einen Abschnitt zeigen.
+static void help_show_context(int index) {
+    if (!help_context_index_valid(index)) index = 0;
+    g_help.context = index;
+    if (g_help.ctx_list &&
+        SendMessageW(g_help.ctx_list, LB_GETCURSEL, 0, 0) != static_cast<LRESULT>(index))
+        SendMessageW(g_help.ctx_list, LB_SETCURSEL, static_cast<WPARAM>(index), 0);
+    if (g_help.ctx_text)
+        SetWindowTextW(g_help.ctx_text, help_crlf(help_context_page_text(index)).c_str());
+}
+
+static void help_fill_contexts() {
+    if (!g_help.ctx_list) return;
+    SendMessageW(g_help.ctx_list, LB_RESETCONTENT, 0, 0);
+    for (const std::string& titel : help_context_titles()) {
+        const std::wstring zeile = utf8_to_wide(titel);
+        SendMessageW(g_help.ctx_list, LB_ADDSTRING, 0, reinterpret_cast<LPARAM>(zeile.c_str()));
+    }
+    help_show_context(g_help.context);
+}
+
 static void help_show_page(int page) {
-    g_help.page = page == 1 ? 1 : 0;
-    const bool kurzel = g_help.page == 1;
-    ShowWindow(g_help.usage, kurzel ? SW_HIDE : SW_SHOW);
+    if (page < 0 || page >= HELP_PAGE_COUNT) page = 0;
+    g_help.page = page;
+    const bool kurzel = page == 1, dialoge = page == 2;
+    ShowWindow(g_help.usage, page == 0 ? SW_SHOW : SW_HIDE);
     ShowWindow(g_help.list, kurzel ? SW_SHOW : SW_HIDE);
     ShowWindow(g_help.search, kurzel ? SW_SHOW : SW_HIDE);
     ShowWindow(g_help.count, kurzel ? SW_SHOW : SW_HIDE);
-    if (g_help.tabs && TabCtrl_GetCurSel(g_help.tabs) != g_help.page)
-        TabCtrl_SetCurSel(g_help.tabs, g_help.page);
+    ShowWindow(g_help.ctx_list, dialoge ? SW_SHOW : SW_HIDE);
+    ShowWindow(g_help.ctx_text, dialoge ? SW_SHOW : SW_HIDE);
+    if (g_help.tabs && TabCtrl_GetCurSel(g_help.tabs) != page)
+        TabCtrl_SetCurSel(g_help.tabs, page);
     if (kurzel) { help_fill_shortcuts(); SetFocus(g_help.search); }
+    else if (dialoge) { help_fill_contexts(); SetFocus(g_help.ctx_list); }
     else SetFocus(g_help.usage);
+}
+
+// B9: F1 in einem Dialog. Unbekannte Fenster (und das Hauptfenster) bleiben
+// beim allgemeinen Text - dort ist der Überblick hilfreicher als ein Abschnitt.
+int help_context_for_window(HWND window) {
+    if (!window) return -1;
+    wchar_t name[128] = {};
+    const int laenge = GetClassNameW(window, name, 127);
+    if (laenge <= 0) return -1;
+    const int index = help_context_index_for_class(wide_to_utf8(std::wstring(name)));
+    return index > 0 ? index : -1;   // Platz 0 = Hauptfenster -> Reiter "Bedienung"
 }
 
 static LRESULT CALLBACK help_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
@@ -112,6 +155,11 @@ static LRESULT CALLBACK help_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         case WM_COMMAND: {
             const int id = LOWORD(wp), code = HIWORD(wp);
             if (id == IDHELP_SEARCH && code == EN_CHANGE) { help_fill_shortcuts(); return 0; }
+            if (id == IDHELP_CTX_LIST && code == LBN_SELCHANGE) {
+                const LRESULT sel = SendMessageW(g_help.ctx_list, LB_GETCURSEL, 0, 0);
+                if (sel != LB_ERR) help_show_context(static_cast<int>(sel));
+                return 0;
+            }
             if (id == IDHELP_CLOSE && code == BN_CLICKED) { DestroyWindow(h); return 0; }
             return 0;
         }
@@ -154,8 +202,8 @@ void open_help_dialog(int page) {
 
     g_help.tabs = help_control(WC_TABCONTROLW, nullptr, WS_CLIPSIBLINGS | TCS_FOCUSNEVER,
                                12, 10, 696, 462, IDHELP_TABS);
-    const wchar_t* titel[] = { L"Bedienung", L"Tastenkürzel" };
-    for (int i = 0; i < 2; ++i) {
+    const wchar_t* titel[] = { L"Bedienung", L"Tastenkürzel", L"Dialoge" };
+    for (int i = 0; i < HELP_PAGE_COUNT; ++i) {
         TCITEMW item{};
         item.mask = TCIF_TEXT;
         item.pszText = const_cast<wchar_t*>(titel[i]);
@@ -173,11 +221,32 @@ void open_help_dialog(int page) {
     g_help.list = help_control(L"ListBox", nullptr,
                                WS_BORDER | WS_VSCROLL | LBS_NOTIFY | LBS_HASSTRINGS |
                                LBS_NOINTEGRALHEIGHT, 20, 74, 676, 388, IDHELP_LIST);
+    // B9: Reiter "Dialoge" - links die Fenster, rechts die Erklärung.
+    g_help.ctx_list = help_control(L"ListBox", nullptr,
+                                   WS_BORDER | WS_VSCROLL | WS_HSCROLL | LBS_NOTIFY |
+                                   LBS_HASSTRINGS | LBS_NOINTEGRALHEIGHT,
+                                   HELP_CTX_LIST_X, HELP_CTX_LIST_Y,
+                                   HELP_CTX_LIST_W, HELP_CTX_LIST_H, IDHELP_CTX_LIST);
+    g_help.ctx_text = help_control(L"Edit", nullptr,
+                                   WS_BORDER | WS_VSCROLL | ES_MULTILINE | ES_READONLY |
+                                   ES_AUTOVSCROLL,
+                                   HELP_CTX_TEXT_X, HELP_CTX_TEXT_Y,
+                                   HELP_CTX_TEXT_W, HELP_CTX_TEXT_H, IDHELP_CTX_TEXT);
+
     help_control(L"Static", L"Suche: Kürzel, Wirkung oder Kontext (z. B. \"Strg\", \"malen\", \"F11\")",
                  0, 12, 484, 560, 20, 0);
     help_control(L"Button", L"Schließen", BS_PUSHBUTTON, 596, 480, 112, 28, IDHELP_CLOSE);
 
     help_show_page(page);
+    tooltip_attach(g_help.win);   // B9
     ShowWindow(g_help.win, SW_SHOW);
     SetForegroundWindow(g_help.win);
+}
+
+// B9: F1 aus einem Dialog heraus - Reiter "Dialoge" auf dem passenden Abschnitt.
+void open_help_context(int index) {
+    if (!help_context_index_valid(index)) index = 0;
+    g_help.context = index;      // vor dem Öffnen merken: das Fenster baut sich damit auf
+    open_help_dialog(2);
+    help_show_context(index);
 }

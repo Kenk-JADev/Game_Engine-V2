@@ -9,11 +9,24 @@
 
 namespace rune::editor {
 
-// Hilfe-Fenster: Reiter "Bedienung" / "Tastenkürzel", unten Knopfreihe.
+// Hilfe-Fenster: Reiter "Bedienung" / "Tastenkürzel" / "Dialoge", unten Knopfreihe.
 //   rechts: Textfeld 20 + 676 = 696, Schließen 596 + 112 = 708
 //   unten:  Knöpfe 480 + 28 = 508
 constexpr int HELP_CLIENT_WIDTH = 720;
 constexpr int HELP_CLIENT_HEIGHT = 520;
+constexpr int HELP_PAGE_COUNT = 3;
+
+// Reiter "Dialoge": links die Liste der Fenster, rechts die Erklärung.
+//   rechts: Text 252 + 444 = 696 (wie die anderen Reiter)
+//   unten:  42 + 420 = 462
+constexpr int HELP_CTX_LIST_X = 20;
+constexpr int HELP_CTX_LIST_Y = 42;
+constexpr int HELP_CTX_LIST_W = 220;
+constexpr int HELP_CTX_LIST_H = 420;
+constexpr int HELP_CTX_TEXT_X = 252;
+constexpr int HELP_CTX_TEXT_Y = 42;
+constexpr int HELP_CTX_TEXT_W = 444;
+constexpr int HELP_CTX_TEXT_H = 420;
 
 // Verlaufs-Fenster: Liste plus drei Knöpfe und Hinweis.
 //   rechts: Liste 12 + 436 = 448, Schließen 338 + 110 = 448

@@ -313,6 +313,7 @@ static bool open_playtest_options_dialog(PlaytestOptions& options, bool& start,
     pt_status("Umschalt+F4 öffnet diesen Dialog; F4 startet direkt.");
 
     EnableWindow(g.main, FALSE);
+    tooltip_attach(g_pt.win);   // B9
     ShowWindow(g_pt.win, SW_SHOW);
     SetForegroundWindow(g_pt.win);
     MSG m{};

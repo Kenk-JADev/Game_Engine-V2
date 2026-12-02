@@ -538,6 +538,44 @@ Bereiche: `Engine`, `Editor`, `Ruby`, `Tests`, `Werkzeuge`, `Doku`.
 - Gefunden in: Runde 12 (Y4-Nachgang).
 
 ## Erledigt
+### [Editor] F1 half überall gleich, Felder waren unkommentiert — erledigt (B9, Teil 3)
+- Symptom: F1 öffnete immer denselben langen Text. Wer in der Datenbank stand,
+  musste darin erst die Datenbank suchen. Und Felder wie „Anzahl ändern",
+  „Terrain-Tag" oder „Startscript" hatten keinen Hinweis — nur die
+  Werkzeugleiste brachte Texte mit.
+- Fix:
+  * `help_context.h`: 25 Abschnitte, einer je Fensterklasse (Hauptfenster,
+    F2, Neue Karte, F6, F9, F11, F7, F3, F5, Projekt, F8, Playtest-Status,
+    Playtest-Optionen, Probleme, Log, Befehlsauswahl, Befehls-Einstellungen,
+    Asset-/Grafik-Browser, Script-Suche, Script-Fehler, Hilfe, Verlauf, Farben,
+    Erste Schritte). Das Hilfe-Fenster hat jetzt drei Reiter; F1 fragt
+    `GetForegroundWindow`, ordnet über den Klassennamen zu und springt auf den
+    Abschnitt. Hauptfenster und unbekannte Fenster bleiben beim Überblick.
+    Hilfe → „Dialoge..." öffnet die Liste von Hand.
+  * `tooltip_catalog.h` + `tooltip_win.h`: 94 kurze Erklärungen in neun
+    Bereichen. Ein Tooltip-Control je Fenster, `TTF_SUBCLASS` — die
+    Nachrichtenschleifen müssen nichts nachreichen. Angehängt werden sie über
+    `EnumChildWindows`, also auch in den Scroll-Panels; unbekannte Kennungen
+    bleiben ohne Text statt mit Ratespiel.
+- Betroffene Stellen: `src/editor/help_context.h`, `src/editor/tooltip_catalog.h`,
+  `src/editor/tooltip_win.h`, `src/editor/help_dialog_win.h`,
+  `src/editor/help_layout.h`, `src/editor/help_text.h`,
+  `src/editor/shortcut_catalog.h`, `src/editor/editor_main.cpp`,
+  `src/editor/script_dialog_win.h`, `src/editor/playtest_dialog_win.h`,
+  `src/editor/undo_history_win.h`, `src/editor/colors_dialog_win.h`,
+  `src/editor/first_run_dialog_win.h`.
+- Tests: `tools/help_context_test.cpp` (21) und `tools/tooltip_test.cpp` (15).
+  Beide prüfen nicht nur den Katalog, sondern als **Vertrag gegen die Quellen**:
+  jede registrierte Fensterklasse braucht einen Abschnitt (Ausnahmen:
+  Scroll-Panel, Zeilenrand, 3D-Ansicht), jede Tooltip-Kennung muss mit genau
+  dem Wert definiert sein, und jedes der zehn Fenster muss `tooltip_attach`
+  aufrufen.
+- Gegenprobe: ein entfernte Hilfe-Abschnitt wird als „ohne Hilfe:
+  RuneEditorColorsDlg" gemeldet; eine verschobene Kennung als „Katalog 8057,
+  Quelle 8056"; ein entfernter `tooltip_attach`-Aufruf als „fehlt: …".
+- Offen: Tooltips in den übrigen Dialogen (F2, F3, F5, Projekt, Sound,
+  Befehlsauswahl, Grafik-/Asset-Browser); Windows-Pixel-Sichtprüfung.
+
 ### [Editor] B9 Teil 2 brach den Windows-Build — erledigt (B9, Nachtrag)
 - Symptom: CI-Lauf zu `d0f33ed` — „Windows-Build (Rune3D + RuneEditor)" scheitert
   im Schritt „Bauen", die anderen drei Stufen sind grün. Alle portablen Tests

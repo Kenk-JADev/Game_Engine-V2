@@ -74,6 +74,10 @@ Rückgängig/Wiederholen: Toolbar-Pfeile oder Strg+Z / Strg+Y.
 Strg+Umschalt+H zeigt den Verlauf: jeder Schritt hat einen Namen,
 Doppelklick nimmt mehrere Schritte auf einmal zurück (B9).
 Die vollständige Kürzel-Liste steht im Reiter "Tastenkürzel" (Umschalt+F1).
+F1 erklärt das Fenster, das gerade vorne ist: im Hauptfenster diesen Text,
+in einem Dialog den passenden Abschnitt im Reiter "Dialoge" (B9).
+Die Maus zeigt zu vielen Feldern und Knöpfen einen kurzen Hinweis
+(Tooltip) - eine halbe Sekunde still halten genügt.
 In F9 und F11 wirkt Strg+Z/Y auf Einträge und Listen-Operationen;
 beim Tippen in einem Eingabefeld bleibt es beim Undo des Feldes.
 Ansicht > Farben stellt die Marker-Farben der 3D-Ansicht ein (Live-Vorschau).

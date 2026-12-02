@@ -1395,6 +1395,7 @@ void open_script_editor() {
     g_sc.syncing = false;
     sc_layout();
     sc_status(loaded ? "Projekt-Scripts geladen" : "Datei nicht geladen — nach externer Prüfung neu laden");
+    tooltip_attach(g_sc.win);   // B9: kurze Erklärungen am Control
     ShowWindow(g_sc.win, SW_SHOW);
     SetForegroundWindow(g_sc.win);
     if (g_sc.sel >= 0) SetFocus(g_sc.code); else SetFocus(GetDlgItem(g_sc.win, IDSC_NEW));

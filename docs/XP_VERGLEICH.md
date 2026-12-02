@@ -336,6 +336,12 @@ meldet jede vergessene Stelle.
   Editorfarben.
 - Geführter Erststart mit Häkchen aus dem echten Projektstand (B9); XP
   startete ohne Anleitung.
+- Kontextsensitives F1 (B9): F1 erklärt das Fenster, das vorne ist — 25
+  Abschnitte, einer je Dialog. XPs Hilfe war ein eigenes Programm ohne Bezug
+  zum geöffneten Editorfenster.
+- Tooltips an den Controls von Palette, Inspektor und acht Dialogen (B9). XP
+  beschriftete die Werkzeugleiste, ließ Felder wie „Terrain-Tag" oder
+  „Anzahl ändern" aber unkommentiert.
 - Playtest-Optionen wie XPs Testlauf, aber mit 3D-Startpunkt (B8): Startkarte,
   Startposition X/Z und Blickrichtung in Grad, mit/ohne Titelbild, Debug-Modus
   und Kampf-Test mit gewählter Truppe. XP kannte nur „Testlauf" (mit Titel) und

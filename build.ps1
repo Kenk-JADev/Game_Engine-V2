@@ -495,12 +495,14 @@ if ($Test) {
     & $ShortcutExe $ProjectRoot
     if ($LASTEXITCODE -ne 0) { throw 'C++-Kürzel-Katalog-Test fehlgeschlagen' }
 
-    Write-Step 'Dokument-Undo, Farben und Erststart prüfen (B9) ...'
+    Write-Step 'Dokument-Undo, Farben, Erststart, Tooltips und Kontexthilfe prüfen (B9) ...'
     foreach ($case in @(
         @{ Name = 'document_snapshot_test'; Args = @($ProjectRoot) },
         @{ Name = 'editor_colors_test';     Args = @($ProjectRoot) },
         @{ Name = 'first_run_test';         Args = @() },
-        @{ Name = 'editor_linkage_test';    Args = @($ProjectRoot) }
+        @{ Name = 'editor_linkage_test';    Args = @($ProjectRoot) },
+        @{ Name = 'tooltip_test';           Args = @($ProjectRoot) },
+        @{ Name = 'help_context_test';      Args = @($ProjectRoot) }
     )) {
         $exe = Join-Path $BuildDir ($case.Name + '.exe')
         $flags = @(

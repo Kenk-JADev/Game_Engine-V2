@@ -107,11 +107,13 @@
 #include "editor/colors_layout.h"
 #include "editor/document_snapshot.h"
 #include "editor/first_run_layout.h"
+#include "editor/help_context.h"
 #include "editor/help_layout.h"
 #include "editor/help_text.h"
 #include "editor/playtest_layout.h"
 #include "editor/playtest_options.h"
 #include "editor/shortcut_catalog.h"
+#include "editor/tooltip_catalog.h"
 #include "editor/undo_history.h"
 #include "editor/playtest_win.h"
 #include "editor/project_scan_win.h"
@@ -172,6 +174,7 @@ enum {
     ID_MENU_UNDO_HISTORY = 139,// B9: sichtbarer Undo-Verlauf (Strg+Umschalt+H)
     ID_MENU_COLORS = 140,      // B9: Farben der 3D-Marker
     ID_MENU_FIRST_RUN = 141,   // B9: geführter Erststart
+    ID_MENU_HELP_CONTEXT = 142,// B9: Hilfe zu den Dialogen (F1 im Dialog)
     ID_MENU_MAP_BASE  = 200,   // dynamische Karten-Einträge danach
 
     IDC_PREFAB_LIST   = 3001,
@@ -807,7 +810,9 @@ void push_undo_text(std::string text);
 void push_undo_text(const std::string& label, std::string text);
 void undo_history_refresh();          // B9: Verlaufs-Fenster nachziehen
 void open_undo_history_dialog();      // B9
-void open_help_dialog(int page);      // B9: 0 = Bedienung, 1 = Tastenkürzel
+void open_help_dialog(int page);      // B9: 0 = Bedienung, 1 = Tastenkürzel, 2 = Dialoge
+void open_help_context(int index);    // B9: Hilfe zum Fenster, das vorne ist
+int  help_context_for_window(HWND window);   // B9: -1 = allgemeiner Text
 void open_colors_dialog();            // B9: Farben der 3D-Marker
 void open_first_run_dialog();         // B9: geführter Erststart
 void first_run_auto_open();           // B9: beim Start, wenn noch etwas offen ist
@@ -953,6 +958,10 @@ std::string control_text(HWND control) {
     text.resize(static_cast<size_t>(std::max(0, copied)));
     return wide_to_utf8(text);
 }
+
+// B9: Tooltips. Liegt früh, weil die Fenster weiter unten sie beim Aufbau
+// an ihre Controls hängen (tooltip_catalog.h steht auf Dateiebene).
+#include "editor/tooltip_win.h"
 
 // Für Objekt-Eingaben zusätzlich ungültige UTF-16-Surrogate ablehnen statt
 // sie beim Konvertieren unbemerkt durch ein Ersatzzeichen zu verändern.
@@ -3462,6 +3471,7 @@ void open_tileset_dialog() {
     ts_grid_info();
 
     event_view_update(g_ts.view, g_ts.win);   // B5: Scrollleisten stellen
+    tooltip_attach(g_ts.win);                 // B9: kurze Erklärungen am Control
     ShowWindow(g_ts.win, SW_SHOW);
     core::log_info("Tileset-Editor geöffnet (" +
                    std::to_string(g_ts.names.size()) + " Texturen)");
@@ -7761,9 +7771,17 @@ void handle_shortcuts() {
                 switch (k.vk) {
                     case VK_F1:
                         // B9: Umschalt+F1 springt direkt zur Kürzel-Übersicht.
-                        PostMessageW(g.main, WM_COMMAND,
-                                     (GetKeyState(VK_SHIFT) & 0x8000) ? ID_MENU_SHORTCUTS
-                                                                      : ID_MENU_HELP, 0);
+                        if (GetKeyState(VK_SHIFT) & 0x8000) {
+                            PostMessageW(g.main, WM_COMMAND, ID_MENU_SHORTCUTS, 0);
+                            break;
+                        }
+                        // B9: F1 erklärt das Fenster, das vorne ist. Hauptfenster
+                        // und unbekannte Fenster bleiben beim allgemeinen Text.
+                        {
+                            const int index = help_context_for_window(GetForegroundWindow());
+                            if (index >= 0) open_help_context(index);
+                            else PostMessageW(g.main, WM_COMMAND, ID_MENU_HELP, 0);
+                        }
                         break;
                     case VK_F2:
                         if (g.cur_map >= 0) PostMessageW(g.main, WM_COMMAND, ID_MENU_MAPPROPS, 0);
@@ -8413,6 +8431,13 @@ LRESULT CALLBACK main_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
                     return 0;
                 case ID_MENU_FIRST_RUN:
                     open_first_run_dialog();
+                    return 0;
+                case ID_MENU_HELP_CONTEXT:
+                    // B9: ohne Auswahl das Fenster, das vorne ist - sonst Überblick.
+                    {
+                        const int index = help_context_for_window(GetForegroundWindow());
+                        open_help_context(index >= 0 ? index : 0);
+                    }
                     return 0;
                 case IDC_PREFAB_LIST:
                     if (code == LBN_SELCHANGE) {
@@ -12876,6 +12901,7 @@ void open_event_editor() {
     g_ev.view.ready = true;
     event_view_update(g_ev.view, g_ev.win);
 
+    tooltip_attach(g_ev.win);   // B9
     ShowWindow(g_ev.win, SW_SHOW);
     SetForegroundWindow(g_ev.win);
 }
@@ -14583,6 +14609,7 @@ void open_database_dialog() {
     TabCtrl_SetCurSel(g_db.tabs, 0);
     db_refresh();
 
+    tooltip_attach(g_db.win);   // B9
     ShowWindow(g_db.win, SW_SHOW);
     SetForegroundWindow(g_db.win);
 }
@@ -15239,6 +15266,7 @@ int main(int argc, char** argv) {
     HMENU help_menu = CreatePopupMenu();
     AppendMenuW(help_menu, MF_STRING, ID_MENU_HELP, L"Bedienung...\tF1");
     AppendMenuW(help_menu, MF_STRING, ID_MENU_SHORTCUTS, L"Tastenkürzel...\tUmschalt+F1");
+    AppendMenuW(help_menu, MF_STRING, ID_MENU_HELP_CONTEXT, L"Dialoge...");   // B9
     AppendMenuW(help_menu, MF_SEPARATOR, 0, nullptr);
     AppendMenuW(help_menu, MF_STRING, ID_MENU_FIRST_RUN, L"Erste Schritte...");   // B9
     // B2: Menü „Bearbeiten" (Undo/Redo + Cut/Copy/Paste/Delete auf Karten-Marker).
@@ -15592,6 +15620,9 @@ int main(int argc, char** argv) {
     // Etappe 18a: Drag&Drop von PNG/BMP erlauben (Import als Textur).
     DragAcceptFiles(g.main, TRUE);
 
+    // B9: Tooltips an Palette, Inspektor und Kartenbaum (die Werkzeugleiste
+    // bringt ihre Texte selbst mit).
+    tooltip_attach(g.main);
     ShowWindow(g.main, SW_SHOWDEFAULT);
     UpdateWindow(g.main);
     core::log_info("Editor-Hauptschleife läuft");

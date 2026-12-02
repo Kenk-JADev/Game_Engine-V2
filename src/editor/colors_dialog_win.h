@@ -215,6 +215,7 @@ void open_colors_dialog() {
     clr_fill_list();
     clr_show_slot(0);
     clr_status(editor_colors_summary(g.settings.colors));
+    tooltip_attach(g_clr.win);   // B9
     ShowWindow(g_clr.win, SW_SHOW);
     SetForegroundWindow(g_clr.win);
 }

@@ -135,6 +135,7 @@ void open_undo_history_dialog() {
                L"Doppelklick springt bis zur Zeile.",
                0, 12, 382, 436, 30, 0);
     undo_history_refresh();
+    tooltip_attach(g_uh.win);   // B9
     ShowWindow(g_uh.win, SW_SHOW);
     SetForegroundWindow(g_uh.win);
 }

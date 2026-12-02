@@ -1153,7 +1153,24 @@ Blend-Formular).
   weil ein Lauf keine Datei hinterlässt. „Nicht mehr von selbst anzeigen"
   stellt es ab; alles erledigt öffnet es ebenfalls nicht mehr. Portabel in
   `editor/first_run.h`, geprüft in `tools/first_run_test.cpp` (22).
-  **Offen:** kontextsensitives F1 (je Dialog) und Tooltips.
+  ✅ **Kontextsensitives F1** (B9, Teil 3): F1 erklärt das Fenster, das gerade
+  vorne ist. Im Hauptfenster bleibt es beim Überblick („Bedienung"), in jedem
+  Dialog springt es im neuen Reiter **„Dialoge"** auf den passenden Abschnitt.
+  Hilfe → „Dialoge..." öffnet die Liste von Hand; Umschalt+F1 bleibt die
+  Kürzel-Übersicht. Quelle ist `editor/help_context.h` (25 Abschnitte, einer je
+  Fensterklasse). `tools/help_context_test.cpp` (21) prüft als Vertrag, dass
+  **jede registrierte Fensterklasse** einen Abschnitt hat — nur Scroll-Panels,
+  Zeilenrand und 3D-Ansicht sind ausgenommen.
+- ✅ **Tooltips** (B9, Teil 3): kurze Erklärungen an Palette, Inspektor,
+  Kartenbaum und in den Fenstern F6, F7, F9, F11, Farben, Erste Schritte,
+  Verlauf, Playtest-Optionen und Hilfe (94 Einträge in
+  `editor/tooltip_catalog.h`). Die Werkzeugleiste brachte ihre Texte schon mit.
+  Ein Tooltip-Control je Fenster, `TTF_SUBCLASS` — keine Nachrichtenschleife
+  muss etwas nachreichen. Der Katalog nennt zu jeder Kennung auch ihren Namen;
+  `tools/tooltip_test.cpp` (15) prüft gegen die Quellen, dass jede Kennung mit
+  genau diesem Wert definiert ist und jedes Fenster `tooltip_attach` aufruft.
+  **Offen:** Tooltips in den übrigen Dialogen (F2, F3, F5, Projekt, Sound,
+  Befehlsauswahl, Grafik-/Asset-Browser).
 - **Sprache:** durchgehend Deutsch, klare Begriffe (Ereignis/Schalter/Variable/
   Self-Switch wie XP), keine technischen Rohbegriffe in der Oberfläche.
 - **Moderne Controls:** Manifest für aktuelle Windows-Optik (✅), konsistente
@@ -1165,9 +1182,10 @@ Blend-Formular).
 `editor/help_dialog_win.h`, `editor/help_layout.h`; B9 Teil 2:
 `editor/document_snapshot.h`, `editor/editor_colors.h`, `editor/colors_layout.h`,
 `editor/colors_dialog_win.h`, `editor/first_run.h`, `editor/first_run_layout.h`,
-`editor/first_run_dialog_win.h`, `editor/script_dialog_win.h`; Wächter gegen
-Windows-Build-Fehler: `tools/editor_linkage_test.cpp` (liest die echte
-Übersetzungseinheit: Aufruf vor Deklaration, `static` nach `extern`).
+`editor/first_run_dialog_win.h`, `editor/script_dialog_win.h`; B9 Teil 3:
+`editor/tooltip_catalog.h`, `editor/tooltip_win.h`, `editor/help_context.h`;
+Wächter gegen Windows-Build-Fehler: `tools/editor_linkage_test.cpp` (liest die
+echte Übersetzungseinheit: Aufruf vor Deklaration, `static` nach `extern`).
 
 ---
 

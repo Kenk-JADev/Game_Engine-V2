@@ -139,7 +139,7 @@ jobs:
             -Isrc tools/shortcut_catalog_test.cpp -o shortcut_catalog_test
           ./shortcut_catalog_test "$GITHUB_WORKSPACE"
 
-      - name: Dokument-Undo, Farben und Erststart portabel prüfen (B9)
+      - name: Dokument-Undo, Farben, Erststart, Tooltips und Kontexthilfe portabel prüfen (B9)
         run: |
           g++ -std=c++20 -O2 -Wall -Wextra -Werror -Wno-unused-parameter \
             -Wno-missing-field-initializers -Isrc src/editor/json.cpp \
@@ -156,6 +156,12 @@ jobs:
           g++ -std=c++20 -O2 -Wall -Wextra -Werror -Wno-unused-parameter \
             -Isrc tools/editor_linkage_test.cpp -o editor_linkage_test
           ./editor_linkage_test "$GITHUB_WORKSPACE"
+          g++ -std=c++20 -O2 -Wall -Wextra -Werror -Wno-unused-parameter \
+            -Isrc tools/tooltip_test.cpp -o tooltip_test
+          ./tooltip_test "$GITHUB_WORKSPACE"
+          g++ -std=c++20 -O2 -Wall -Wextra -Werror -Wno-unused-parameter \
+            -Isrc tools/help_context_test.cpp -o help_context_test
+          ./help_context_test "$GITHUB_WORKSPACE"
 
       - name: XP-Befehlskatalog portabel prüfen (Etappe 44)
         run: |

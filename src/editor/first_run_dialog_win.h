@@ -163,6 +163,7 @@ void open_first_run_dialog() {
                            12, 392, 300, 22, IDFR_HIDE);
 
     first_run_refresh();
+    tooltip_attach(g_fr.win);   // B9
     ShowWindow(g_fr.win, SW_SHOW);
     SetForegroundWindow(g_fr.win);
 }

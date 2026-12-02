@@ -1360,6 +1360,24 @@ Funktion ist **nicht** `static`: `editor_main.cpp` deklariert sie vorwärts, und
 eine `static`-Definition nach einer nicht-statischen Deklaration ist ein
 Compile-Fehler.
 
+**Kontexthilfe und Tooltips (B9, Teil 3):** `editor/help_context.h` ordnet jeder
+Fensterklasse einen Hilfeabschnitt zu (25 Einträge). F1 fragt
+`GetForegroundWindow`, liest den Klassennamen (`help_context_for_window`) und
+öffnet den Reiter „Dialoge" auf dem passenden Abschnitt; Platz 0 ist das
+Hauptfenster und bleibt bewusst beim allgemeinen Text. Reine Hilfsklassen
+(Scroll-Panel, Zeilenrand, 3D-Ansicht) sind über `help_context_is_helper_class`
+ausgenommen — der Vertragstest verlangt für jede andere registrierte Klasse
+einen Abschnitt.
+
+`editor/tooltip_catalog.h` hält 94 kurze Texte zu Control-Kennungen, jeweils
+mit dem Namen der Kennung: die Zahlen liegen als `enum` in `editor_main.cpp`
+und den Fenster-Headern, der Test prüft sie gegen die Quellen.
+`editor/tooltip_win.h` erzeugt **ein** Tooltip-Control je Fenster und hängt die
+Texte mit `TTF_IDISHWND | TTF_SUBCLASS` an alle Nachkommen (`EnumChildWindows`,
+damit auch die Controls in den Scroll-Panels). Durch `TTF_SUBCLASS` meldet das
+Control seine Mausnachrichten selbst weiter — keine der vielen
+Nachrichtenschleifen muss `TTM_RELAYEVENT` nachreichen.
+
 **Windows-Build-Wächter (B9):** `tools/editor_linkage_test.cpp` liest
 `editor_main.cpp` so wie der Compiler — mit allen Repo-Headern in der Reihenfolge
 der Einbindung, jede Datei einmal (`#pragma once`) — und prüft zwei Regeln, die

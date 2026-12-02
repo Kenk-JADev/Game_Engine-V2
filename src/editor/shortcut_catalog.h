@@ -74,7 +74,10 @@ inline const std::vector<ShortcutEntry>& shortcut_catalog() {
         {"Rechte Maustaste", "Umsehen (halten und ziehen)", "Kamera & Ansicht", "3D-Ansicht", ""},
 
         // Ansicht
-        {"F1", "Bedienung und diese Kürzel-Übersicht", "Ansicht & Hilfe", "Editor", "ID_MENU_HELP"},
+        {"F1", "Hilfe zum Fenster, das vorne ist (im Hauptfenster: Bedienung)",
+         "Ansicht & Hilfe", "Editor und Dialoge", "ID_MENU_HELP"},
+        {"F1 im Dialog", "Erklärung des Dialogs (Reiter Dialoge)", "Ansicht & Hilfe",
+         "Dialog", "ID_MENU_HELP_CONTEXT"},
         {"Umschalt+F1", "Direkt zur Kürzel-Übersicht", "Ansicht & Hilfe", "Editor", "ID_MENU_SHORTCUTS"},
         {"Strg+Umschalt+H", "Verlauf (Undo-Schritte mit Namen)", "Ansicht & Hilfe", "Editor", "ID_MENU_UNDO_HISTORY"},
 
