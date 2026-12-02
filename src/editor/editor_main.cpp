@@ -78,7 +78,9 @@
 #include "editor/event_rules.h"
 #include "editor/listbox_win.h"
 #include "editor/map_tree.h"
+#include "editor/map_tree_document.h"
 #include "editor/map_tree_icons.h"
+#include "editor/map_tree_rows.h"
 #include "editor/main_layout.h"
 #include "editor/editor_settings.h"   // B1/B9: gemerkte Aufteilung/Fensterplatz
 #include "editor/inspector_context.h"
@@ -225,6 +227,10 @@ enum {
     IDM_TREE_NEWCHILD = 3117,   // B3: Neue Karte als Unterkarte der markierten Karte
     IDM_TREE_COPY     = 3118,   // B3: Karte kopieren
     IDM_TREE_PASTE    = 3119,   // B3: kopierte Karte einfügen
+    IDM_TREE_GROUP_NEW = 3120,  // B3: Gruppe (Ordner) anlegen
+    IDM_TREE_GROUP_DISSOLVE = 3121,   // B3: Gruppe auflösen, Karten behalten
+    IDM_TREE_SELECT_ALL = 3122, // B3: alle Zeilen auswählen
+    IDM_TREE_ICON_BASE = 3130,  // B3: Karten-Icon wählen (5 Einträge danach)
 };
 
 // ------------------------------------------------------------ Prefabs
@@ -401,6 +407,10 @@ struct Editor {
     std::vector<std::string> map_files;   // Dateinamen in maps/
     std::vector<std::string> map_names;   // Anzeigenamen
     std::vector<int> map_depth;           // Z8: Einrücktiefe im Kartenbaum
+    // B3: Kartenbaum-Dokument (Zeilen mit Gruppen, Mehrfachauswahl, Icons).
+    // map_files/map_names/map_depth bleiben die Karten-Sicht darauf; das
+    // Dokument hält zusätzlich die Ordnerzeilen und die Auswahl.
+    rune::editor::MapTreeDocument map_doc;
     std::string map_new_parent;           // B3: Eltern-Datei für "Neue Unterkarte" (leer = oberste Ebene)
     std::string map_clipboard;            // B3: kopierte Karten-Datei für Einfügen (leer = nichts kopiert)
     int cur_map = -1;
@@ -770,6 +780,9 @@ void rebuild_map_menu();
 void open_map_props();
 void open_map_new(const std::string& parent_file = "");   // B3: leer = oberste Ebene, sonst Unterkarte
 void delete_current_map();
+void delete_map_selection();                  // B3: mehrere Zeilen löschen
+void maptree_select_all();                    // B3: alle Zeilen auswählen
+void maptree_new_group(int nach_zeile);       // B3: Gruppe (Ordner) anlegen
 bool apply_props_from_dlg();
 bool apply_new_from_dlg();
 void push_undo();
@@ -808,15 +821,20 @@ void status_mode(const wchar_t* text);
 
 // Etappe 18k: Kartenbaum (XP-Kartenliste). Item-LPARAM = Karten-Index.
 void maptree_fill();
+void maptree_sync_from_doc();                 // B3: Karten-Sicht aus dem Dokument
+void maptree_apply_selection();               // B3: Mehrfachauswahl zeichnen
+int maptree_row_at(HTREEITEM item);           // B3: Zeilenindex eines Knotens
 void maptree_select_current();
 void maptree_select_index(int index);
 bool maptree_indent(int delta);
-bool maptree_move(int von, int nach, int neue_tiefe);   // B3: Drag&Drop-Umhängen
+bool maptree_move_rows(int ziel, bool als_kind);        // B3: Drag&Drop-Umhängen (Zeilen)
+bool maptree_move_card(int card, int ziel_card, bool als_kind);   // B3: eine Karte umhängen
 void maptree_drag_drop(int von);                        // B3: modale Zieh-Schleife
 void maptree_set_start(int index);                      // B3: Karte als Startkarte
 void maptree_paste();                                   // B3: kopierte Karte als Geschwister einfügen
 bool map_tree_save();
 int maptree_selected();
+int maptree_selected_row();                   // B3: gewaehlte Zeile (auch Gruppen)
 void maptree_update_buttons();
 
 // Etappe 18c: Tileset-Editor.
@@ -3536,14 +3554,26 @@ bool map_tree_save() {
                     L"Kartenbaum", MB_OK | MB_ICONERROR);
         return false;
     }
+    // B3: Das Dokument liefert Reihenfolge und Tiefen INCLUDING Gruppen.
+    // Ohne Gruppen ist das bytegleich zum bisherigen Stand (nur Karten-IDs).
     JsonValue tree = JsonValue::make_obj();
     JsonValue order = JsonValue::make_arr();
-    for (size_t i = 0; i < g.map_files.size(); ++i) {
-        const int tiefe = i < g.map_depth.size() ? g.map_depth[i] : 0;
-        const std::string id = map_file_id(g.map_files[i]);
-        tree.set(id, JsonValue::make_num(tiefe, true));
-        order.arr.push_back(JsonValue::make_str(id));
+    for (const auto& paar : g.map_doc.depths()) {
+        tree.set(paar.first, JsonValue::make_num(paar.second, true));
+        order.arr.push_back(JsonValue::make_str(paar.first));
     }
+    JsonValue groups = JsonValue::make_arr();
+    for (const MapTreeGroup& gruppe : g.map_doc.groups) {
+        JsonValue e = JsonValue::make_obj();
+        e.set("id", JsonValue::make_str(gruppe.id));
+        e.set("name", JsonValue::make_str(gruppe.name));
+        groups.arr.push_back(std::move(e));
+    }
+    system.set("map_groups", std::move(groups));
+    JsonValue icons = JsonValue::make_obj();
+    for (const auto& paar : g.map_doc.live_icons())
+        icons.set(paar.first, JsonValue::make_num(paar.second, true));
+    system.set("map_icons", std::move(icons));
     system.set("map_tree", std::move(tree));
     // B3: Reihenfolge mitspeichern, damit Drag&Drop-Umhängen einen Neustart
     // übersteht (map_tree hält nur Tiefen; die Ordnung steht in map_order).
@@ -3617,6 +3647,62 @@ void scan_maps() {
         }
     }
     map_tree_normalize(g.map_depth);   // keine Karte ohne Elternteil
+
+    // B3: Gruppen (Ordner), Reihenfolge mit Gruppen und Karten-Icons lesen.
+    // Das Dokument ist die Baum-Sicht; map_files/map_names/map_depth bleiben
+    // die Karten-Sicht darauf und werden aus ihm abgeglichen.
+    g.map_doc.files = g.map_files;
+    g.map_doc.names = g.map_names;
+    g.map_doc.groups.clear();
+    const JsonValue* groups = system.find("map_groups");
+    if (groups && groups->is_arr()) {
+        for (const JsonValue& e : groups->arr) {
+            if (!e.is_obj()) continue;
+            const JsonValue* id = e.find("id");
+            const JsonValue* name = e.find("name");
+            if (!id || !id->is_str() || id->str.empty()) continue;
+            bool doppelt = false;
+            for (const MapTreeGroup& vor : g.map_doc.groups)
+                if (vor.id == id->str) { doppelt = true; break; }
+            if (doppelt) continue;
+            g.map_doc.groups.push_back(MapTreeGroup{ id->str, name && name->is_str() ? name->str : id->str });
+        }
+    }
+    g.map_doc.icons.clear();
+    const JsonValue* icons = system.find("map_icons");
+    if (icons && icons->is_obj()) {
+        for (const auto& paar : icons->obj) {
+            if (!paar.second.is_num()) continue;
+            const double wert = paar.second.number();
+            if (!std::isfinite(wert)) continue;
+            const int icon = static_cast<int>(wert);
+            if (!map_tree_icon_valid(icon)) continue;
+            g.map_doc.icons.emplace_back(paar.first, icon);
+        }
+    }
+    // Reihenfolge: map_order mischt Karten-IDs und "gruppe:<id>".
+    std::vector<std::string> want;
+    if (order && order->is_arr())
+        for (const JsonValue& e : order->arr) if (e.is_str()) want.push_back(e.str);
+    std::vector<std::pair<std::string, int>> tiefen;
+    if (tree && tree->is_obj()) {
+        for (const auto& paar : tree->obj) {
+            if (!paar.second.is_num()) continue;
+            const double wert = paar.second.number();
+            if (!std::isfinite(wert)) continue;
+            tiefen.emplace_back(paar.first, static_cast<int>(wert));
+        }
+    }
+    // Ohne Gruppen bleibt der alte Weg maßgeblich: die Kartenreihenfolge wurde
+    // oben schon über map_tree_order_permutation angewandt.
+    if (g.map_doc.groups.empty()) {
+        for (size_t i = 0; i < g.map_files.size(); ++i)
+            tiefen.emplace_back(map_file_id(g.map_files[i]), g.map_depth[i]);
+        want.clear();
+        for (const std::string& f : g.map_files) want.push_back(map_file_id(f));
+    }
+    g.map_doc.rebuild(want, tiefen);
+    maptree_sync_from_doc();
 }
 
 // Karten-Untermenü neu aufbauen (nach Anlegen/Löschen/Laden).
@@ -3679,6 +3765,67 @@ int map_tree_start_index() {
     return -1;
 }
 
+// B3: Karten-Sicht (Dateiliste, Namen, Tiefen) aus dem Dokument abgleichen.
+// Die Zeilen sind der Baum mit Ordnern; die Kartenliste lässt die Ordner
+// heraus und bleibt in Baumreihenfolge. Die aktuelle Karte folgt ihrem
+// Dateinamen, weil sich ihr Index verschoben haben kann.
+void maptree_sync_from_doc() {
+    const std::string cur_file =
+        (g.cur_map >= 0 && static_cast<size_t>(g.cur_map) < g.map_files.size())
+            ? g.map_files[static_cast<size_t>(g.cur_map)] : std::string();
+    g.map_files = g.map_doc.files;
+    g.map_names = g.map_doc.names;
+    // Karten-Tiefen für die bestehenden Wege (Einrücken, Kontextmenü) aus den
+    // Zeilen ziehen: eine Karte erbt die Tiefe ihrer Zeile.
+    g.map_depth.assign(g.map_files.size(), 0);
+    for (size_t i = 0; i < g.map_doc.rows.size() && i < g.map_doc.depth.size(); ++i) {
+        const MapTreeRow& zeile = g.map_doc.rows[i];
+        if (zeile.group || zeile.ref < 0 || zeile.ref >= static_cast<int>(g.map_depth.size())) continue;
+        g.map_depth[static_cast<size_t>(zeile.ref)] = g.map_doc.depth[i];
+    }
+    if (!cur_file.empty()) {
+        const auto it = std::find(g.map_files.begin(), g.map_files.end(), cur_file);
+        g.cur_map = it != g.map_files.end() ? static_cast<int>(it - g.map_files.begin()) : -1;
+    }
+}
+
+// B3: Zeilenindex eines Baumknotens. Der lParam trägt den Zeilenindex; die
+// Wurzel und ungültige Knoten liefern -1.
+int maptree_row_at(HTREEITEM item) {
+    if (!g.map_tree || !item) return -1;
+    TVITEMW it{};
+    it.mask = TVIF_PARAM;
+    it.hItem = item;
+    if (!TreeView_GetItem(g.map_tree, &it)) return -1;
+    const int row = static_cast<int>(it.lParam);
+    return row >= 0 && row < static_cast<int>(g.map_doc.rows.size()) ? row : -1;
+}
+
+// B3: Mehrfachauswahl in den Baum malen. Der Win32-TreeView markiert von sich
+// aus nur eine Zeile; die übrigen bekommen TVIS_SELECTED von Hand.
+void maptree_apply_selection() {
+    if (!g.map_tree) return;
+    const HTREEITEM root = TreeView_GetRoot(g.map_tree);
+    if (!root) return;
+    std::vector<HTREEITEM> offen;
+    for (HTREEITEM it = TreeView_GetChild(g.map_tree, root); it;
+         it = TreeView_GetNextSibling(g.map_tree, it)) offen.push_back(it);
+    while (!offen.empty()) {
+        const HTREEITEM it = offen.back();
+        offen.pop_back();
+        const int row = maptree_row_at(it);
+        const bool gewaehlt = row >= 0 && g.map_doc.sel.has(row);
+        TVITEMW mark{};
+        mark.mask = TVIF_HANDLE | TVIF_STATE;
+        mark.hItem = it;
+        mark.stateMask = TVIS_SELECTED;
+        mark.state = gewaehlt ? TVIS_SELECTED : 0;
+        SendMessageW(g.map_tree, TVM_SETITEMW, 0, reinterpret_cast<LPARAM>(&mark));
+        for (HTREEITEM kind = TreeView_GetChild(g.map_tree, it); kind;
+             kind = TreeView_GetNextSibling(g.map_tree, kind)) offen.push_back(kind);
+    }
+}
+
 void maptree_fill() {
     if (!g.map_tree) return;
     SendMessageW(g.map_tree, TVM_DELETEITEM, 0,
@@ -3701,25 +3848,28 @@ void maptree_fill() {
     // deshalb existiert für jede Tiefe genau ein Elternteil.
     std::vector<HTREEITEM> eltern;
     eltern.push_back(root);
-    const int start = map_tree_start_index();
-    const int anzahl = static_cast<int>(g.map_names.size());
-    auto depth_at = [&](int i) {
-        return i >= 0 && i < static_cast<int>(g.map_depth.size()) ? g.map_depth[i] : 0;
-    };
+    const int start_card = map_tree_start_index();
+    const int start = g.map_doc.row_of_card(start_card);
+    // B3: Der Baum zeichnet die ZEILEN des Dokuments - Karten und Gruppen.
+    // Der lParam trägt den Zeilenindex (nicht mehr den Kartenindex), damit
+    // Ordner und Mehrfachauswahl dieselbe Adresse haben.
+    const int anzahl = static_cast<int>(g.map_doc.rows.size());
     for (int i = 0; i < anzahl; ++i) {
-        const int tiefe = depth_at(i);
+        const int tiefe = g.map_doc.row_depth(i);
         TVINSERTSTRUCTW mi{};
         mi.hParent = tiefe < static_cast<int>(eltern.size()) ? eltern[static_cast<size_t>(tiefe)] : root;
         mi.hInsertAfter = TVI_LAST;
-        // Etappe 37: Graphik wie im XP-Kartenbaum - Ordner für Karten mit
-        // Unterkarten, Blatt für einfache Karten, Flag für den Projektstart.
+        // Etappe 37/B3: Graphik wie im XP-Kartenbaum - Ordner für Gruppen und
+        // Karten mit Unterkarten, Blatt für einfache Karten, Stern für den
+        // Projektstart, dazu ein frei gewähltes Karten-Icon.
         mi.item.mask = TVIF_TEXT | TVIF_PARAM | TVIF_IMAGE | TVIF_SELECTEDIMAGE;
-        std::wstring label = utf8_to_wide(g.map_names[i]);
+        std::wstring label = utf8_to_wide(g.map_doc.row_name(i));
         mi.item.pszText = label.data();
         mi.item.lParam = i;
-        const bool hat_kinder = i + 1 < anzahl && depth_at(i + 1) > tiefe;
-        const bool ist_start = i == start;
-        const int icon = map_tree_icon(tiefe, hat_kinder, ist_start);
+        const bool ist_start = i == start && start >= 0;
+        // Aufgeklappte Ordner zeigen das offene Icon; der Zustand steht erst
+        // nach dem Einfügen fest, deshalb wird er unten nachgezogen.
+        const int icon = g.map_doc.row_icon(i, start, false);
         mi.item.iImage = icon;
         mi.item.iSelectedImage = icon;
         const HTREEITEM neu = TreeView_InsertItem(g.map_tree, &mi);
@@ -3743,6 +3893,7 @@ void maptree_fill() {
     SendMessageW(g.map_tree, TVM_EXPAND, TVE_EXPAND,
                  reinterpret_cast<LPARAM>(root));
     maptree_select_current();
+    maptree_apply_selection();   // B3: die übrigen gewählten Zeilen nachmalen
     maptree_update_buttons();
 }
 
@@ -3752,6 +3903,9 @@ void maptree_select_index(int index) {
     if (!g.map_tree) return;
     const HTREEITEM root = TreeView_GetRoot(g.map_tree);
     if (!root || index < 0) { TreeView_SelectItem(g.map_tree, nullptr); maptree_update_buttons(); return; }
+    // B3: Der lParam traegt Zeilenindizes; gesucht wird die Zeile der Karte.
+    const int gesucht = g.map_doc.row_of_card(index);
+    if (gesucht < 0) { TreeView_SelectItem(g.map_tree, nullptr); maptree_update_buttons(); return; }
     std::vector<HTREEITEM> offen;
     for (HTREEITEM it = TreeView_GetChild(g.map_tree, root); it;
          it = TreeView_GetNextSibling(g.map_tree, it)) offen.push_back(it);
@@ -3761,7 +3915,7 @@ void maptree_select_index(int index) {
         TVITEMEXW item{};
         item.mask = TVIF_PARAM;
         item.hItem = it;
-        if (TreeView_GetItem(g.map_tree, &item) && static_cast<int>(item.lParam) == index) {
+        if (TreeView_GetItem(g.map_tree, &item) && static_cast<int>(item.lParam) == gesucht) {
             TreeView_SelectItem(g.map_tree, it);
             maptree_update_buttons();
             return;
@@ -3784,68 +3938,87 @@ void maptree_select_current() {
 // mit, damit keine Karte ohne Elternteil entsteht; bei einem Schreibfehler
 // bleibt die alte Tiefe stehen.
 bool maptree_indent(int delta) {
-    const int index = maptree_selected();
-    if (delta == 0 || index < 0 || index >= static_cast<int>(g.map_depth.size())) return false;
-    const std::vector<int> vorher = g.map_depth;
-    const int tiefe = g.map_depth[static_cast<size_t>(index)];
-    if (delta > 0 && (index == 0 || tiefe >= MAP_TREE_MAX_DEPTH)) {
-        status_mode(L"Einrücken nicht möglich: keine Karte darüber oder maximale Tiefe erreicht");
+    // B3: Auf ZEILEN rechnen und die Mehrfachauswahl nutzen. Ohne Auswahl
+    // gilt die Zeile unter dem Cursor (auch eine Gruppe).
+    const int zeile = maptree_selected_row();
+    if (delta == 0 || zeile < 0) return false;
+    if (g.map_doc.sel.empty()) g.map_doc.sel.rows = { zeile };
+    const std::vector<int> vorher_tiefen = g.map_doc.depth;
+    const std::vector<std::string> vorher_files = g.map_files;
+    const std::vector<std::string> vorher_names = g.map_names;
+    const int anzahl = static_cast<int>(g.map_doc.selection_roots().size());
+    if (!g.map_doc.shift_selection(delta)) {
+        status_mode(delta > 0 ? L"Einrücken nicht möglich: keine Zeile darüber oder maximale Tiefe erreicht"
+                              : L"Die Zeile steht bereits auf Stufe 0");
         return false;
     }
-    if (delta < 0 && tiefe == 0) {
-        status_mode(L"Die Karte steht bereits auf Stufe 0");
-        return false;
-    }
-    if (!map_tree_shift(g.map_depth, index, delta)) return false;
+    maptree_sync_from_doc();
     if (!map_tree_save()) {
-        g.map_depth = vorher;
+        g.map_doc.depth = vorher_tiefen;
+        g.map_files = vorher_files;
+        g.map_names = vorher_names;
+        maptree_sync_from_doc();
         return false;
     }
     maptree_fill();
-    maptree_select_index(index);
-    status_mode(delta > 0 ? L"Karte eingerückt" : L"Karte ausgerückt");
+    status_mode(delta > 0 ? (anzahl > 1 ? L"Zeilen eingerückt" : L"Karte eingerückt")
+                          : (anzahl > 1 ? L"Zeilen ausgerückt" : L"Karte ausgerückt"));
     return true;
 }
 
-// B3: Teilbaum per Drag&Drop umhängen. `nach` ist der Einfügeindex in der Liste
-// ohne den Block, `neue_tiefe` die Ziel-Tiefe der Wurzel. Gleicher Speicher-/
-// Rückroll-Weg wie maptree_indent; die Auswahl folgt der verschobenen Wurzel.
-bool maptree_move(int von, int nach, int neue_tiefe) {
-    const int n = static_cast<int>(g.map_depth.size());
-    if (von < 0 || von >= n) return false;
-    // Dateiliste, Namen und Tiefen müssen dieselbe Länge haben, sonst würden
-    // sie beim gemeinsamen Umordnen auseinanderlaufen.
-    if (g.map_files.size() != g.map_depth.size() || g.map_names.size() != g.map_depth.size())
-        return false;
-    const int block = map_tree_block_size(g.map_depth, von);
-    if (block == 0 || nach < 0 || nach > n - block) return false;
-    const std::vector<int> vorher_tiefen = g.map_depth;
+// B3: Teilbaum per Drag&Drop umhängen - jetzt auf ZEILEN und mit der
+// Mehrfachauswahl. `ziel` ist die Zielzeile in der Ausgangsliste, `als_kind`
+// wählt Kind (Drag&Drop) oder Geschwister hinter dem Ziel-Teilbaum (Einfügen).
+// Gleicher Speicher-/Rückroll-Weg wie maptree_indent.
+bool maptree_move_rows(int ziel, bool als_kind) {
+    if (g.map_doc.sel.empty()) {
+        const int zeile = maptree_selected_row();
+        if (zeile < 0) return false;
+        g.map_doc.sel.rows = { zeile };
+    }
+    const std::vector<int> vorher_tiefen = g.map_doc.depth;
+    const std::vector<MapTreeRow> vorher_rows = g.map_doc.rows;
     const std::vector<std::string> vorher_files = g.map_files;
     const std::vector<std::string> vorher_names = g.map_names;
-    const std::string cur_file =
-        (g.cur_map >= 0 && static_cast<size_t>(g.cur_map) < g.map_files.size())
-            ? g.map_files[static_cast<size_t>(g.cur_map)] : std::string();
-    // Tiefen zuerst (liefert false bei echtem Noop); dann Dateien/Namen mit
-    // DEMSELBEN Block, damit jede Karte ihre Tiefe behält.
-    if (!map_tree_move(g.map_depth, von, nach, neue_tiefe)) return false;
-    map_tree_reorder(g.map_files, von, block, nach);
-    map_tree_reorder(g.map_names, von, block, nach);
+    const MapTreeSelection vorher_sel = g.map_doc.sel;
+    const int anzahl = static_cast<int>(g.map_doc.selection_roots().size());
+    if (!g.map_doc.move_selection(ziel, als_kind)) return false;
+    maptree_sync_from_doc();
     if (!map_tree_save()) {
-        g.map_depth = vorher_tiefen;
+        g.map_doc.depth = vorher_tiefen;
+        g.map_doc.rows = vorher_rows;
+        g.map_doc.sel = vorher_sel;
         g.map_files = vorher_files;
         g.map_names = vorher_names;
+        maptree_sync_from_doc();
         return false;
     }
-    // Die aktuelle Karte folgt ihrem Dateinamen (Index kann sich verschoben haben).
-    g.cur_map = -1;
-    if (!cur_file.empty()) {
-        const auto it = std::find(g.map_files.begin(), g.map_files.end(), cur_file);
-        if (it != g.map_files.end()) g.cur_map = static_cast<int>(it - g.map_files.begin());
+    maptree_fill();
+    status_mode(anzahl > 1 ? L"Zeilen umgehängt" : L"Karte umgehängt");
+    return true;
+}
+
+// Eine einzelne Karte umhängen (Neue Karte, Einfügen). Die Auswahl bleibt,
+// wie sie war; nur diese Karte wandert.
+bool maptree_move_card(int card, int ziel_card, bool als_kind) {
+    const int zeile = g.map_doc.row_of_card(card);
+    const int ziel = ziel_card < 0 ? -1 : g.map_doc.row_of_card(ziel_card);
+    if (zeile < 0 || (ziel_card >= 0 && ziel < 0)) return false;
+    const std::vector<int> vorher_tiefen = g.map_doc.depth;
+    const std::vector<MapTreeRow> vorher_rows = g.map_doc.rows;
+    const std::vector<std::string> vorher_files = g.map_files;
+    const std::vector<std::string> vorher_names = g.map_names;
+    if (!g.map_doc.move_card(card, ziel, als_kind)) return false;
+    maptree_sync_from_doc();
+    if (!map_tree_save()) {
+        g.map_doc.depth = vorher_tiefen;
+        g.map_doc.rows = vorher_rows;
+        g.map_files = vorher_files;
+        g.map_names = vorher_names;
+        maptree_sync_from_doc();
+        return false;
     }
     maptree_fill();
-    // Die Wurzel steht jetzt an `nach` (Einfügeindex in der Restliste).
-    maptree_select_index(nach);
-    status_mode(L"Karte umgehängt");
     return true;
 }
 
@@ -3856,11 +4029,15 @@ bool maptree_move(int von, int nach, int neue_tiefe) {
 void maptree_drag_drop(int von) {
     static bool s_dragging = false;
     if (s_dragging || !g.map_tree || g.props_dlg || von < 0) return;
-    const int n = static_cast<int>(g.map_depth.size());
+    const int n = static_cast<int>(g.map_doc.rows.size());
     if (von >= n) return;
-    const int wurzel = g.map_depth[static_cast<size_t>(von)];
-    int ende = von + 1;
-    while (ende < n && g.map_depth[static_cast<size_t>(ende)] > wurzel) ++ende;
+    // B3: Ist die gezogene Zeile Teil der Mehrfachauswahl, wandert die ganze
+    // Auswahl. Sonst gilt nur diese Zeile (wie bisher).
+    if (!g.map_doc.sel.has(von)) g.map_doc.sel.rows = { von };
+    const std::vector<int> gezogen = g.map_doc.selection_covered();
+    auto ist_gezogen = [&gezogen](int row) {
+        return std::find(gezogen.begin(), gezogen.end(), row) != gezogen.end();
+    };
 
     s_dragging = true;
     SetCapture(g.map_tree);
@@ -3882,7 +4059,7 @@ void maptree_drag_drop(int von) {
                 if (TreeView_GetItem(g.map_tree, &it)) idx = static_cast<int>(it.lParam);
             }
             // Kein Ziel auf sich selbst, im eigenen Teilbaum oder auf der Wurzel.
-            if (idx < 0 || idx == von || (idx > von && idx < ende)) {
+            if (idx < 0 || ist_gezogen(idx)) {
                 idx = -1;
                 h = nullptr;
             }
@@ -3907,14 +4084,12 @@ void maptree_drag_drop(int von) {
     s_dragging = false;
     if (cancel || !done || drop < 0) return;
     if (!g.map_tree || !IsWindow(g.map_tree)) return;   // Fenster mitten im Zug geschlossen
-    if (g.props_dlg || drop >= static_cast<int>(g.map_depth.size())) return;
-    if (g.map_depth[static_cast<size_t>(drop)] >= MAP_TREE_MAX_DEPTH) {
+    if (g.props_dlg || drop >= static_cast<int>(g.map_doc.rows.size())) return;
+    if (g.map_doc.row_depth(drop) >= MAP_TREE_MAX_DEPTH) {
         status_mode(L"Umhängen nicht möglich: maximale Tiefe erreicht");
         return;
     }
-    const int block = ende - von;
-    const int t_rest = (drop >= ende) ? drop - block : drop;
-    maptree_move(von, t_rest + 1, g.map_depth[static_cast<size_t>(drop)] + 1);
+    maptree_move_rows(drop, true);
 }
 
 // B3: Die markierte Karte zur Projekt-Startkarte machen. Übernimmt die
@@ -4003,9 +4178,6 @@ void maptree_paste() {
         status_mode(L"Einfügen nicht möglich: die kopierte Karte existiert nicht mehr");
         return;
     }
-    const int source_index = static_cast<int>(sit - g.map_files.begin());
-    const int source_depth = source_index < static_cast<int>(g.map_depth.size())
-                                 ? g.map_depth[static_cast<size_t>(source_index)] : 0;
     // Aktuelle Karte zuerst sichern (wie beim Anlegen); danach die Quelle lesen,
     // damit ungespeicherte Änderungen der Quelle in der Kopie landen.
     if (g.cur_map >= 0 && !prepare_map_departure()) return;
@@ -4069,15 +4241,11 @@ void maptree_paste() {
     // in der Restliste ist genau das Teilbaum-Ende.
     const auto src2 = std::find(g.map_files.begin(), g.map_files.end(), source);
     const auto neu2 = std::find(g.map_files.begin(), g.map_files.end(), id + ".json");
-    const int nn = static_cast<int>(g.map_depth.size());
     if (src2 != g.map_files.end() && neu2 != g.map_files.end()) {
         const int s = static_cast<int>(src2 - g.map_files.begin());
         const int c = static_cast<int>(neu2 - g.map_files.begin());
-        if (s < nn && c < nn) {
-            const int ende = s + map_tree_block_size(g.map_depth, s);
-            const int nach = (c >= ende) ? ende : ende - 1;
-            maptree_move(c, nach, source_depth);
-        }
+        // Geschwister hinter den GANZEN Quellen-Teilbaum, gleiche Tiefe.
+        maptree_move_card(c, s, false);
     }
     sync_object_list();
     sync_property_fields();
@@ -4087,7 +4255,15 @@ void maptree_paste() {
 
 // Karten-Index des markierten Baum-Eintrags (-1 = Wurzel/nichts markiert).
 int maptree_selected() {
-    return main_tree_selected_index(g.map_tree);
+    // B3: Der Baum adressiert Zeilen; die Editorwege brauchen Kartenindizes.
+    // Eine gewaehlte Gruppe liefert -1 (sie ist keine Karte).
+    const int row = maptree_row_at(main_tree_selection(g.map_tree));
+    return row >= 0 ? g.map_doc.card_of_row(row) : -1;
+}
+
+// B3: Die gewaehlte ZEILE (auch Gruppen), -1 ohne Auswahl.
+int maptree_selected_row() {
+    return maptree_row_at(main_tree_selection(g.map_tree));
 }
 
 // Aktionen warten, bis ein bereits angeforderter Kartenwechsel einschließlich
@@ -5654,6 +5830,88 @@ void map_start(HDC dc) {
     DeleteObject(pen);
 }
 
+// B3: Ordner im Kartenbaum (geschlossen und offen) und frei wählbare
+// Karten-Icons. Alle bleiben im 16x16-Raster der Bildliste.
+void map_group(HDC dc) {
+    HPEN pen = CreatePen(PS_SOLID, 1, RGB(150, 115, 40));
+    HGDIOBJ op = SelectObject(dc, pen);
+    HBRUSH br = CreateSolidBrush(RGB(245, 210, 120));
+    HGDIOBJ ob = SelectObject(dc, br);
+    Rectangle(dc, 1, 4, 15, 14);      // Kasten
+    Rectangle(dc, 1, 2, 7, 5);        // Lasche
+    SelectObject(dc, op);
+    SelectObject(dc, ob);
+    DeleteObject(br);
+    DeleteObject(pen);
+}
+
+void map_group_open(HDC dc) {
+    map_group(dc);
+    HPEN pen = CreatePen(PS_SOLID, 1, RGB(150, 115, 40));
+    HGDIOBJ op = SelectObject(dc, pen);
+    HBRUSH br = CreateSolidBrush(RGB(255, 235, 170));
+    HGDIOBJ ob = SelectObject(dc, br);
+    POINT front[] = { {3, 14}, {6, 8}, {16, 8}, {13, 14} };
+    Polygon(dc, front, 4);            // aufgeklappte Vorderseite
+    SelectObject(dc, op);
+    SelectObject(dc, ob);
+    DeleteObject(br);
+    DeleteObject(pen);
+}
+
+void map_dungeon(HDC dc) {
+    HPEN pen = CreatePen(PS_SOLID, 1, RGB(70, 60, 80));
+    HGDIOBJ op = SelectObject(dc, pen);
+    HBRUSH br = CreateSolidBrush(RGB(120, 110, 135));
+    HGDIOBJ ob = SelectObject(dc, br);
+    Rectangle(dc, 2, 3, 14, 15);
+    HBRUSH dark = CreateSolidBrush(RGB(35, 30, 45));
+    HGDIOBJ od = SelectObject(dc, dark);
+    Ellipse(dc, 5, 7, 11, 15);        // Torbogen
+    SelectObject(dc, od);
+    SelectObject(dc, op);
+    SelectObject(dc, ob);
+    DeleteObject(dark);
+    DeleteObject(br);
+    DeleteObject(pen);
+}
+
+void map_town(HDC dc) {
+    HPEN pen = CreatePen(PS_SOLID, 1, RGB(120, 70, 45));
+    HGDIOBJ op = SelectObject(dc, pen);
+    HBRUSH wall = CreateSolidBrush(RGB(240, 225, 195));
+    HGDIOBJ ow = SelectObject(dc, wall);
+    Rectangle(dc, 3, 8, 13, 15);      // Haus
+    HBRUSH roof = CreateSolidBrush(RGB(190, 80, 60));
+    HGDIOBJ oroof = SelectObject(dc, roof);
+    POINT dach[] = { {2, 8}, {8, 2}, {14, 8} };
+    Polygon(dc, dach, 3);
+    SelectObject(dc, oroof);
+    SelectObject(dc, ow);
+    SelectObject(dc, op);
+    DeleteObject(roof);
+    DeleteObject(wall);
+    DeleteObject(pen);
+}
+
+void map_world(HDC dc) {
+    HPEN pen = CreatePen(PS_SOLID, 1, RGB(40, 80, 130));
+    HGDIOBJ op = SelectObject(dc, pen);
+    HBRUSH sea = CreateSolidBrush(RGB(120, 175, 225));
+    HGDIOBJ os = SelectObject(dc, sea);
+    Ellipse(dc, 1, 1, 15, 15);        // Globus
+    HBRUSH land = CreateSolidBrush(RGB(110, 175, 105));
+    HGDIOBJ ol = SelectObject(dc, land);
+    Ellipse(dc, 4, 4, 9, 9);
+    Ellipse(dc, 8, 8, 13, 12);
+    SelectObject(dc, ol);
+    SelectObject(dc, os);
+    SelectObject(dc, op);
+    DeleteObject(land);
+    DeleteObject(sea);
+    DeleteObject(pen);
+}
+
 // Objektliste: bekannter Typ, unbekannter Typ, Material-Override.
 void object_known(HDC dc) {
     HPEN pen = CreatePen(PS_SOLID, 1, RGB(35, 70, 110));
@@ -5717,7 +5975,8 @@ void map_tree_set_dpi(unsigned dpi) {
     HIMAGELIST images = ImageList_Create(size, size, ILC_COLOR32 | ILC_MASK, MapIconCount, 0);
     if (!images) return;
     void (*draws[MapIconCount])(HDC) = {
-        ico::map_root, ico::map_branch, ico::map_leaf, ico::map_start
+        ico::map_root, ico::map_branch, ico::map_leaf, ico::map_start,
+        ico::map_group, ico::map_group_open, ico::map_dungeon, ico::map_town, ico::map_world
     };
     bool complete = true;
     for (const auto draw : draws) {
@@ -8013,6 +8272,27 @@ LRESULT CALLBACK main_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
                                         tv->action == TVC_BYKEYBOARD)) return TRUE;
                     return FALSE;
                 }
+                case NM_CLICK:
+                case NM_RCLICK: {
+                    // B3: Mehrfachauswahl. Der TreeView markiert selbst nur eine
+                    // Zeile; Strg schaltet um, Shift nimmt den Bereich ab dem
+                    // Anker. Die Rechnung ist portabel in map_tree_rows.h.
+                    POINT pt{};
+                    GetCursorPos(&pt);
+                    ScreenToClient(g.map_tree, &pt);
+                    TVHITTESTINFO hit{};
+                    hit.pt = pt;
+                    TreeView_HitTest(g.map_tree, &hit);
+                    const int row = hit.hItem ? maptree_row_at(hit.hItem) : -1;
+                    const bool ctrl = (GetKeyState(VK_CONTROL) & 0x8000) != 0;
+                    const bool shift = (GetKeyState(VK_SHIFT) & 0x8000) != 0;
+                    if (nm->code == NM_CLICK || row < 0 || !g.map_doc.sel.has(row))
+                        g.map_doc.click(row, ctrl, shift);
+                    maptree_apply_selection();
+                    maptree_update_buttons();
+                    if (nm->code == NM_CLICK) return 0;
+                    break;   // NM_RCLICK läuft weiter in den Kontextmenü-Weg
+                }
                 case TVN_SELCHANGED: {
                     const NMTREEVIEWW* tv = reinterpret_cast<const NMTREEVIEWW*>(lp);
                     maptree_update_buttons();
@@ -8037,16 +8317,44 @@ LRESULT CALLBACK main_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
                     it.mask = TVIF_PARAM;
                     it.hItem = tv->itemNew.hItem;
                     if (TreeView_GetItem(g.map_tree, &it) && it.lParam >= 0)
-                        maptree_drag_drop(static_cast<int>(it.lParam));
+                        maptree_drag_drop(static_cast<int>(it.lParam));   // Zeilenindex
                     return 0;
                 }
                 case TVN_KEYDOWN: {
                     // Z8: Tab rückt ein, Shift+Tab aus (XP-Baum-Bedienung).
                     if (g.props_dlg) return 0;
                     const NMTVKEYDOWN* kd = reinterpret_cast<const NMTVKEYDOWN*>(lp);
+                    // B3: Strg+A wählt alle Zeilen, Entf löscht die Auswahl.
+                    if (kd->wVKey == 'A' && (GetKeyState(VK_CONTROL) & 0x8000)) {
+                        maptree_select_all();
+                        return 1;
+                    }
+                    if (kd->wVKey == VK_DELETE) {
+                        if (g.map_doc.selection_covered().size() > 1 ||
+                            g.map_doc.row_is_group(maptree_selected_row()))
+                            delete_map_selection();
+                        else if (maptree_selected() >= 0) delete_current_map();
+                        return 1;
+                    }
                     if (kd->wVKey != VK_TAB) return 0;
                     maptree_indent((GetKeyState(VK_SHIFT) & 0x8000) ? -1 : 1);
                     return 1;
+                }
+                case TVN_ITEMEXPANDEDW: {
+                    // B3: Ein aufgeklappter Ordner zeigt das offene Icon.
+                    const NMTREEVIEWW* tv = reinterpret_cast<const NMTREEVIEWW*>(lp);
+                    const int row = maptree_row_at(tv->itemNew.hItem);
+                    if (row < 0 || !g.map_doc.row_is_group(row)) return 0;
+                    const int start = g.map_doc.row_of_card(map_tree_start_index());
+                    const int icon = g.map_doc.row_icon(row, start,
+                                                        (tv->itemNew.state & TVIS_EXPANDED) != 0);
+                    TVITEMW bild{};
+                    bild.mask = TVIF_HANDLE | TVIF_IMAGE | TVIF_SELECTEDIMAGE;
+                    bild.hItem = tv->itemNew.hItem;
+                    bild.iImage = icon;
+                    bild.iSelectedImage = icon;
+                    SendMessageW(g.map_tree, TVM_SETITEMW, 0, reinterpret_cast<LPARAM>(&bild));
+                    return 0;
                 }
                 case TVN_BEGINLABELEDIT: {
                     if (g.props_dlg) return TRUE;
@@ -8059,7 +8367,11 @@ LRESULT CALLBACK main_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
                     TreeView_GetItem(g.map_tree, &it);
                     // Z8: Auch Elternkarten (mit Kindern) sind umbenennbar; nur
                     // Wurzel und fremde Karten nicht (der Name steht in der Karte).
-                    if (static_cast<int>(it.lParam) != g.cur_map) return TRUE;
+                    // B3: Gruppen tragen ihren Namen im Projekt und sind immer
+                    // umbenennbar.
+                    const int row = static_cast<int>(it.lParam);
+                    if (g.map_doc.row_is_group(row)) return FALSE;
+                    if (g.map_doc.card_of_row(row) != g.cur_map) return TRUE;
                     return FALSE;
                 }
                 case TVN_ENDLABELEDIT: {
@@ -8071,8 +8383,16 @@ LRESULT CALLBACK main_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
                         it.hItem = di->item.hItem;
                         it.mask = TVIF_PARAM;
                         TreeView_GetItem(g.map_tree, &it);
-                        return maptree_apply_rename(static_cast<int>(it.lParam),
-                                                    wide_to_utf8(di->item.pszText)) ? TRUE : FALSE;
+                        const int row = static_cast<int>(it.lParam);
+                        const std::string neu_name = wide_to_utf8(di->item.pszText);
+                        if (g.map_doc.row_is_group(row)) {
+                            // Gruppe: Name steht im Projekt, nicht in einer Karte.
+                            if (!g.map_doc.rename_group(row, neu_name)) return FALSE;
+                            if (!map_tree_save()) return FALSE;
+                            PostMessageW(g.main, WM_REBUILD_MAP_MENU, 0, 0);
+                            return TRUE;
+                        }
+                        return maptree_apply_rename(g.map_doc.card_of_row(row), neu_name) ? TRUE : FALSE;
                     }
                     return FALSE;      // leer: Edit verwerfen
                 }
@@ -8122,42 +8442,76 @@ LRESULT CALLBACK main_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
                 pt.x = rect.left + 16;
                 pt.y = rect.top + 16;
             }
+            // B3: Die Auswahl kann mehrere Zeilen umfassen; Gruppen sind keine
+            // Karten. Die Zeile unter dem Cursor bestimmt die Einzelbefehle.
+            const int zeile = maptree_selected_row();
+            const bool ist_gruppe = g.map_doc.row_is_group(zeile);
+            const int gewaehlt = static_cast<int>(g.map_doc.selection_roots().size());
+            const bool mehrere = gewaehlt > 1;
             HMENU popup = CreatePopupMenu();
-            AppendMenuW(popup, MF_STRING | (idx >= 0 ? MF_ENABLED : MF_GRAYED),
+            AppendMenuW(popup, MF_STRING | (idx >= 0 && !mehrere ? MF_ENABLED : MF_GRAYED),
                         IDM_TREE_PROPS, L"Eigenschaften...\tF2");
-            AppendMenuW(popup, MF_STRING | (idx >= 0 ? MF_ENABLED : MF_GRAYED),
+            AppendMenuW(popup, MF_STRING | (zeile >= 0 && !mehrere ? MF_ENABLED : MF_GRAYED),
                         IDM_TREE_RENAME, L"Umbenennen");
             // Z8: Kartenbaum-Hierarchie wie XP (Einrücken unter die Karte darüber)
-            const bool hat_tiefe = idx >= 0 && idx < static_cast<int>(g.map_depth.size());
-            const bool kann_einruecken = hat_tiefe && idx > 0 &&
-                                         g.map_depth[static_cast<size_t>(idx)] < MAP_TREE_MAX_DEPTH;
-            const bool kann_ausruecken = hat_tiefe && g.map_depth[static_cast<size_t>(idx)] > 0;
+            const bool hat_tiefe = zeile >= 0;
+            const bool kann_einruecken = hat_tiefe && zeile > 0 &&
+                                         g.map_doc.row_depth(zeile) < MAP_TREE_MAX_DEPTH;
+            const bool kann_ausruecken = hat_tiefe && g.map_doc.row_depth(zeile) > 0;
             AppendMenuW(popup, MF_STRING | (kann_einruecken ? MF_ENABLED : MF_GRAYED),
-                        IDM_TREE_INDENT, L"Einrücken\tTab");
+                        IDM_TREE_INDENT, mehrere ? L"Auswahl einrücken\tTab" : L"Einrücken\tTab");
             AppendMenuW(popup, MF_STRING | (kann_ausruecken ? MF_ENABLED : MF_GRAYED),
-                        IDM_TREE_OUTDENT, L"Ausrücken\tShift+Tab");
+                        IDM_TREE_OUTDENT, mehrere ? L"Auswahl ausrücken\tShift+Tab" : L"Ausrücken\tShift+Tab");
             AppendMenuW(popup, MF_SEPARATOR, 0, nullptr);
             // B3: Startkarte festlegen (Häkchen markiert die aktuelle Startkarte).
             const bool ist_start = idx >= 0 && idx == map_tree_start_index();
-            AppendMenuW(popup, MF_STRING | (idx >= 0 ? MF_ENABLED : MF_GRAYED) |
+            AppendMenuW(popup, MF_STRING | (idx >= 0 && !mehrere ? MF_ENABLED : MF_GRAYED) |
                                    (ist_start ? MF_CHECKED : MF_UNCHECKED),
                         IDM_TREE_SETSTART, L"Als Startkarte festlegen");
             AppendMenuW(popup, MF_SEPARATOR, 0, nullptr);
             AppendMenuW(popup, MF_STRING, IDM_TREE_NEW, L"Neue Karte...");
             // B3: Unterkarte unter der markierten Karte (nur wenn Platz in der Tiefe).
-            const bool kann_unterkarte = hat_tiefe &&
-                                         g.map_depth[static_cast<size_t>(idx)] < MAP_TREE_MAX_DEPTH;
+            const bool kann_unterkarte = idx >= 0 && !mehrere &&
+                                         g.map_doc.row_depth(zeile) < MAP_TREE_MAX_DEPTH;
             AppendMenuW(popup, MF_STRING | (kann_unterkarte ? MF_ENABLED : MF_GRAYED),
                         IDM_TREE_NEWCHILD, L"Neue Karte als Unterkarte...");
+            // B3: Gruppen (Ordner) wie im Dateimanager - anlegen und auflösen.
+            AppendMenuW(popup, MF_STRING, IDM_TREE_GROUP_NEW, L"Neue Gruppe...");
+            AppendMenuW(popup, MF_STRING | (ist_gruppe && !mehrere ? MF_ENABLED : MF_GRAYED),
+                        IDM_TREE_GROUP_DISSOLVE, L"Gruppe auflösen (Karten behalten)");
+            // B3: Karten-Icon wählen. Die Startkarte behält ihren Stern.
+            if (idx >= 0 && !mehrere && !ist_start) {
+                HMENU icon_menu = CreatePopupMenu();
+                const wchar_t* icon_namen[] = { L"Karte (Blatt)", L"Karte mit Unterkarten",
+                                                L"Dungeon", L"Stadt", L"Weltkarte" };
+                const std::vector<int>& wahl = map_tree_icon_choices();
+                const int aktuell = g.map_doc.icon_of(map_file_id(g.map_files[static_cast<size_t>(idx)]));
+                for (size_t i = 0; i < wahl.size(); ++i) {
+                    AppendMenuW(icon_menu, MF_STRING | (wahl[i] == aktuell ? MF_CHECKED : MF_UNCHECKED),
+                                static_cast<UINT_PTR>(IDM_TREE_ICON_BASE + i), icon_namen[i]);
+                }
+                AppendMenuW(icon_menu, MF_SEPARATOR, 0, nullptr);
+                AppendMenuW(icon_menu, MF_STRING | (aktuell < 0 ? MF_CHECKED : MF_UNCHECKED),
+                            static_cast<UINT_PTR>(IDM_TREE_ICON_BASE + wahl.size()), L"Automatisch");
+                AppendMenuW(popup, MF_POPUP, reinterpret_cast<UINT_PTR>(icon_menu), L"Symbol");
+            }
+            AppendMenuW(popup, MF_SEPARATOR, 0, nullptr);
+            AppendMenuW(popup, MF_STRING | (!g.map_doc.sel.empty() ? MF_ENABLED : MF_GRAYED),
+                        IDM_TREE_SELECT_ALL, L"Alle auswählen\tStrg+A");
             // B3: Kopieren/Einfügen (Einfügen nur mit gefüllter Ablage).
             AppendMenuW(popup, MF_SEPARATOR, 0, nullptr);
-            AppendMenuW(popup, MF_STRING | (idx >= 0 ? MF_ENABLED : MF_GRAYED),
+            AppendMenuW(popup, MF_STRING | (idx >= 0 && !mehrere ? MF_ENABLED : MF_GRAYED),
                         IDM_TREE_COPY, L"Karte kopieren");
             AppendMenuW(popup, MF_STRING | (!g.map_clipboard.empty() ? MF_ENABLED : MF_GRAYED),
                         IDM_TREE_PASTE, L"Karte einfügen");
             AppendMenuW(popup, MF_SEPARATOR, 0, nullptr);
-            AppendMenuW(popup, MF_STRING | (idx >= 0 ? MF_ENABLED : MF_GRAYED),
-                        IDM_TREE_DELETE, L"Löschen");
+            // Löschen nennt die Zahl der betroffenen Zeilen (Teilbäume zählen mit).
+            const int betroffen = static_cast<int>(g.map_doc.selection_covered().size());
+            std::wstring loeschen_text = L"Löschen";
+            if (betroffen > 1)
+                loeschen_text += L" (" + std::to_wstring(betroffen) + L" Zeilen)";
+            AppendMenuW(popup, MF_STRING | (zeile >= 0 ? MF_ENABLED : MF_GRAYED),
+                        IDM_TREE_DELETE, loeschen_text.c_str());
             const int cmd = TrackPopupMenu(popup, TPM_RIGHTBUTTON | TPM_RETURNCMD,
                                            pt.x, pt.y, 0, h, nullptr);
             DestroyMenu(popup);
@@ -8167,7 +8521,7 @@ LRESULT CALLBACK main_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
             switch (cmd) {
                 case IDM_TREE_PROPS:  if (idx >= 0) open_map_props(); break;
                 case IDM_TREE_RENAME:
-                    if (idx >= 0) {
+                    if (zeile >= 0) {
                         HTREEITEM sel = TreeView_GetSelection(g.map_tree);
                         if (sel) TreeView_EditLabel(g.map_tree, sel);
                     }
@@ -8187,8 +8541,37 @@ LRESULT CALLBACK main_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
                     }
                     break;
                 case IDM_TREE_PASTE: maptree_paste(); break;
-                case IDM_TREE_DELETE: if (idx >= 0) delete_current_map(); break;
-                default: break;
+                case IDM_TREE_DELETE:
+                    if (zeile < 0) break;
+                    if (g.map_doc.selection_covered().size() > 1) delete_map_selection();
+                    else if (ist_gruppe) delete_map_selection();
+                    else if (idx >= 0) delete_current_map();
+                    break;
+                case IDM_TREE_SELECT_ALL: maptree_select_all(); break;
+                case IDM_TREE_GROUP_NEW: maptree_new_group(zeile); break;
+                case IDM_TREE_GROUP_DISSOLVE:
+                    if (ist_gruppe && g.map_doc.dissolve_group(zeile)) {
+                        maptree_sync_from_doc();
+                        if (map_tree_save()) {
+                            maptree_fill();
+                            status_mode(L"Gruppe aufgelöst, Karten behalten");
+                        }
+                    }
+                    break;
+                default:
+                    // B3: Karten-Icon aus dem Untermenü. Der letzte Eintrag
+                    // ("Automatisch") entfernt den Wunsch wieder.
+                    const int icon_basis = static_cast<int>(IDM_TREE_ICON_BASE);
+                    if (cmd >= icon_basis &&
+                        cmd <= icon_basis + static_cast<int>(map_tree_icon_choices().size())) {
+                        const size_t wahl = static_cast<size_t>(cmd - icon_basis);
+                        const std::vector<int>& icons = map_tree_icon_choices();
+                        const int icon = wahl < icons.size() ? icons[wahl] : -1;
+                        if (idx >= 0 && g.map_doc.set_icon(g.map_doc.row_of_card(idx), icon)) {
+                            if (map_tree_save()) maptree_fill();
+                        }
+                    }
+                    break;
             }
             return 0;
         }
@@ -9437,25 +9820,19 @@ bool apply_new_from_dlg() {
         return false;
     }
     // B3: Neue Unterkarte direkt hinter die Elternkarte hängen (Tiefe = Eltern+1).
-    // Gleiche Zielrechnung wie das Drag&Drop-Umhängen; maptree_move speichert
+    // Gleiche Zielrechnung wie das Drag&Drop-Umhängen; das Dokument speichert
     // Tiefen und Reihenfolge und lässt die aktuelle Karte (die neue) mitwandern.
     if (!g.map_new_parent.empty()) {
         const std::string parent = g.map_new_parent;
         g.map_new_parent.clear();
         const auto pit = std::find(g.map_files.begin(), g.map_files.end(), parent);
         const auto cit = std::find(g.map_files.begin(), g.map_files.end(), id + ".json");
-        const int n = static_cast<int>(g.map_depth.size());
         if (pit != g.map_files.end() && cit != g.map_files.end()) {
             const int p = static_cast<int>(pit - g.map_files.begin());
             const int c = static_cast<int>(cit - g.map_files.begin());
-            if (p < n && c < n && g.map_depth[static_cast<size_t>(p)] < MAP_TREE_MAX_DEPTH) {
-                const int wurzel = g.map_depth[static_cast<size_t>(c)];
-                int ende = c + 1;
-                while (ende < n && g.map_depth[static_cast<size_t>(ende)] > wurzel) ++ende;
-                const int block = ende - c;
-                const int t_rest = (p >= ende) ? p - block : p;
-                maptree_move(c, t_rest + 1, g.map_depth[static_cast<size_t>(p)] + 1);
-            }
+            const int eltern_zeile = g.map_doc.row_of_card(p);
+            if (eltern_zeile >= 0 && g.map_doc.row_depth(eltern_zeile) < MAP_TREE_MAX_DEPTH)
+                maptree_move_card(c, p, true);   // Kind direkt hinter die Elternkarte
         }
     }
     sync_object_list();
@@ -9463,6 +9840,143 @@ bool apply_new_from_dlg() {
     update_title();
     status_mode(L"Neue Karte angelegt");
     return true;
+}
+
+// B3: Alle Zeilen auswählen (Strg+A). Die Rechnung steht im Dokument.
+void maptree_select_all() {
+    const int n = static_cast<int>(g.map_doc.rows.size());
+    if (n <= 0) return;
+    g.map_doc.sel.rows.clear();
+    for (int i = 0; i < n; ++i) g.map_doc.sel.rows.push_back(i);
+    g.map_doc.sel.anchor = 0;
+    maptree_apply_selection();
+    maptree_update_buttons();
+    status_mode((std::to_wstring(n) + L" Zeilen ausgewählt").c_str());
+}
+
+// B3: Gruppe (Ordner) anlegen. Der Name kommt aus einem kleinen Eingabefenster;
+// die Gruppe landet hinter der Zielzeile auf gleicher Tiefe. Karten werden
+// nicht angefasst - sie lassen sich danach hineinziehen.
+void maptree_new_group(int nach_zeile) {
+    if (g.props_dlg || g.project_dir.empty()) return;
+    std::wstring name;
+    if (!editor_prompt_text(g.main, L"Neue Gruppe", L"Name der Gruppe:", L"Gruppe", name)) return;
+    const std::string utf8 = wide_to_utf8(name);
+    if (utf8.empty()) return;
+    const int zeile = g.map_doc.add_group(utf8, nach_zeile);
+    if (zeile < 0) return;
+    maptree_sync_from_doc();
+    if (!map_tree_save()) return;
+    maptree_fill();
+    status_mode((L"Gruppe angelegt: " + name).c_str());
+}
+
+// B3: Mehrere Zeilen löschen (Karten und Gruppen samt ihrer Teilbäume).
+// Dieselben Schutzregeln wie beim Einzel-Löschen: erst fragen, dann die
+// Dateikonflikte je Karte prüfen, Epoch nachziehen. Gruppen haben keine Datei.
+void delete_map_selection() {
+    if (g.props_dlg || g.project_dir.empty()) return;
+    const std::vector<int> karten = g.map_doc.selection_cards();
+    const std::vector<int> zeilen = g.map_doc.selection_covered();
+    if (zeilen.empty()) return;
+    const std::uint64_t map_epoch = g.map_epoch, project_epoch = g.project_epoch;
+    // Die Rückfrage nennt jede betroffene Karte - ein Ordner nimmt seinen
+    // Inhalt mit, das darf nicht überraschen.
+    std::wstring text = std::to_wstring(zeilen.size()) + L" Zeilen wirklich löschen?";
+    if (!karten.empty()) {
+        text += L"\r\n\r\nBetroffene Karten:";
+        for (int card : karten) {
+            if (card < 0 || card >= static_cast<int>(g.map_names.size())) continue;
+            text += L"\r\n  " + utf8_to_wide(g.map_names[static_cast<size_t>(card)]);
+        }
+    }
+    if (g.dirty || object_form_pending() || event_editor_pending())
+        text += L"\r\nAuch ungespeicherte Änderungen und Formulareingaben gehen verloren.";
+    if (data_prompt(g.main, text.c_str(), L"Auswahl löschen",
+                    MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2) != IDYES) return;
+    if (g.project_epoch != project_epoch || g.map_epoch != map_epoch) return;
+
+    // Dateien zuerst löschen. Schlägt eine fehl, bleibt der Baum unverändert -
+    // es gibt dann keine halb gelöschte Auswahl.
+    const std::string directory = g.project_dir + "\\maps";
+    std::vector<std::string> geloescht;
+    for (int card : karten) {
+        if (card < 0 || card >= static_cast<int>(g.map_files.size())) continue;
+        const std::string filename = g.map_files[static_cast<size_t>(card)];
+        const bool aktuell = card == g.cur_map;
+        DocumentStore store;
+        DocumentRecovery recovery;
+        assets::Result result = store.open(g.root, g.project_name, true, filename);
+        if (result == assets::Result::Ok) {
+            // Nur die geladene Karte hat eine geladene Fassung, gegen die ein
+            // externer Wechsel auffallen kann. Für die übrigen ist der gerade
+            // gelesene Stand die Ausgangsfassung - sonst würde jede Karte
+            // fälschlich einen Konflikt melden.
+            bool baseline_present = g.map_disk_present;
+            std::string baseline = g.map_disk_text;
+            if (!aktuell) {
+                DocumentSnapshot stand;
+                const assets::Result gelesen = store.observe(stand);
+                if (gelesen != assets::Result::Ok) {
+                    document_result_notice(g.main, L"Auswahl nicht gelöscht", gelesen, recovery, directory);
+                    return;
+                }
+                baseline_present = stand.present;
+                baseline = stand.bytes;
+            }
+            const DocumentOutcome outcome = document_erase_confirmed(
+                store, baseline_present, baseline, [] {
+                    return data_prompt(g.main, L"Eine Kartendatei wurde seit dem Laden oder Speichern extern geändert. "
+                                               L"Auch die externen Änderungen wirklich löschen?",
+                                       L"Karten-Dateikonflikt", MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2) == IDYES;
+                }, recovery);
+            if (outcome.cancelled) return;
+            result = outcome.result;
+        }
+        if (result != assets::Result::Ok) {
+            document_result_notice(g.main, L"Auswahl nicht gelöscht", result, recovery, directory);
+            return;
+        }
+        geloescht.push_back(filename);
+        core::log_info("Karte gelöscht (Auswahl): " + directory + "\\" + filename);
+    }
+    // Baum und Projekt nachziehen. Die Karten sind weg, also muss der Baum
+    // sie auch verlieren; das Dokument hält die Gruppenzeilen konsistent.
+    cancel_object_drag();
+    close_event_editor();
+    ++g.map_epoch;
+    const bool aktuelle_weg = std::find(geloescht.begin(), geloescht.end(),
+                                        g.cur_map >= 0 && static_cast<size_t>(g.cur_map) < g.map_files.size()
+                                            ? g.map_files[static_cast<size_t>(g.cur_map)] : std::string())
+                              != geloescht.end();
+    g.map_doc.delete_selection();
+    maptree_sync_from_doc();
+    if (aktuelle_weg) {
+        g.cur_map = -1;
+        g.sel_obj = -1;
+        g.dirty = false;
+        g.undo_stack.clear();
+        g.redo_stack.clear();
+        g.objects = nullptr;
+        g.map_root = JsonValue{};
+        g.map_disk_present = false;
+        g.map_disk_text.clear();
+        g.terrain_error.clear();
+        g.terrain_warning.clear();
+        g.terrain_memory_error = false;
+        g.terrain_field_warning = false;
+        g.atmosphere_warning = false;
+        g.terrain->clear();
+        g.renderer->clear_terrain();
+    }
+    if (!map_tree_save()) return;
+    scan_maps();
+    rebuild_map_menu();
+    if (g.cur_map < 0 && !g.map_files.empty()) load_map(0, true);
+    sync_object_list();
+    sync_property_fields();
+    update_title();
+    status_mode((std::to_wstring(zeilen.size()) + L" Zeilen gelöscht").c_str());
 }
 
 void delete_current_map() {

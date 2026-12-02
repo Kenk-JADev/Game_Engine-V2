@@ -4227,8 +4227,12 @@ void map_tree_icons_tests() {
           map_tree_has_children(depths, 0) && map_tree_has_children(depths, 1) &&
           !map_tree_has_children(depths, 2) && !map_tree_has_children(depths, 3) &&
           !map_tree_has_children(depths, 4) && !map_tree_has_children(depths, 5));
+    // B3: die Bildliste ist um Ordner (geschlossen/offen) und drei frei
+    // wählbare Karten-Icons gewachsen; die alten vier Plätze behalten ihren Wert.
     check("Ordner, Blatt und Startkarte sind getrennte Icons",
-          MapIconCount == 4 && map_tree_icon(0, true, false) == MapIconBranch &&
+          MapIconCount == 9 && MapIconRoot == 0 && MapIconBranch == 1 &&
+          MapIconLeaf == 2 && MapIconStart == 3 &&
+          map_tree_icon(0, true, false) == MapIconBranch &&
           map_tree_icon(2, false, false) == MapIconLeaf &&
           map_tree_icon(0, false, true) == MapIconStart &&
           map_tree_icon(0, true, true) == MapIconStart &&
