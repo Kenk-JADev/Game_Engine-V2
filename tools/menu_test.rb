@@ -526,14 +526,38 @@ check('Scene_Name bekommt den Vorrang vor dem Fenster') do
   $scene = Scene_Name.new(Party.actors.first.id)
   !Game.name_modal? && NameInput.unicode?
 end
-check('Event-Befehl shop öffnet Scene_Shop und blockiert') do
+# Die Vorlage scripts.json trägt alle 90 XP-Defaults, darum ist hier der
+# XP-Weg aktiv: der Befehl füllt Game_Temp, XP::Scene_Map#call_shop wechselt
+# die Szene (siehe tools/xp_dialog_test.rb). Der Engine-Weg bleibt der
+# Fallback und wird unten mit ausgeschalteter XP-Quelle geprüft.
+xp_dialog_aktiv = defined?(XPDialogBridge) && XPDialogBridge.aktiv?
+check('Event-Befehl shop blockiert und ruft die XP-Szene (bzw. Engine-Fallback)') do
   prepare
+  interp = Interpreter.new
+  interp.start([{ 'cmd' => 'shop', 'goods' => [{ 'item' => 'heiltrank', 'price' => 20 }] }])
+  interp.update(0.016)
+  ok = if xp_dialog_aktiv
+         $game_temp.shop_calling == true && interp.running? &&
+           $game_temp.shop_goods.first[0] == 0
+       else
+         $scene.is_a?(Scene_Shop) && interp.running?
+       end
+  Shop.close
+  $game_temp.shop_calling = false
+  $scene = nil
+  ok
+end
+check('Engine-Fallback: shop öffnet Scene_Shop und blockiert') do
+  prepare
+  vorher = XPBoot.instance_variable_get(:@scenes_loaded) if defined?(XPBoot)
+  XPBoot.instance_variable_set(:@scenes_loaded, false) if defined?(XPBoot)
   interp = Interpreter.new
   interp.start([{ 'cmd' => 'shop', 'goods' => [{ 'item' => 'heiltrank', 'price' => 20 }] }])
   interp.update(0.016)
   ok = $scene.is_a?(Scene_Shop) && interp.running?
   Shop.close
   $scene = nil
+  XPBoot.instance_variable_set(:@scenes_loaded, vorher) if defined?(XPBoot)
   ok
 end
 check('Laden ohne gültige Ware lässt die Welt laufen') do
@@ -545,14 +569,33 @@ check('Laden ohne gültige Ware lässt die Welt laufen') do
   $scene = nil
   ok
 end
-check('Event-Befehl name_input öffnet Scene_Name und blockiert') do
+check('Event-Befehl name_input blockiert und ruft die XP-Szene (bzw. Engine-Fallback)') do
   prepare
+  interp = Interpreter.new
+  interp.start([{ 'cmd' => 'name_input', 'actor' => Party.actors.first.id, 'max' => 8 }])
+  interp.update(0.016)
+  ok = if xp_dialog_aktiv
+         $game_temp.name_calling == true && interp.running? &&
+           $game_temp.name_max_char == 8
+       else
+         $scene.is_a?(Scene_Name) && interp.running?
+       end
+  NameInput.close
+  $game_temp.name_calling = false
+  $scene = nil
+  ok
+end
+check('Engine-Fallback: name_input öffnet Scene_Name und blockiert') do
+  prepare
+  vorher = XPBoot.instance_variable_get(:@scenes_loaded) if defined?(XPBoot)
+  XPBoot.instance_variable_set(:@scenes_loaded, false) if defined?(XPBoot)
   interp = Interpreter.new
   interp.start([{ 'cmd' => 'name_input', 'actor' => Party.actors.first.id, 'max' => 8 }])
   interp.update(0.016)
   ok = $scene.is_a?(Scene_Name) && interp.running?
   NameInput.close
   $scene = nil
+  XPBoot.instance_variable_set(:@scenes_loaded, vorher) if defined?(XPBoot)
   ok
 end
 Graphics.callback = nil

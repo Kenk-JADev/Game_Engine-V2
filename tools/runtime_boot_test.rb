@@ -674,13 +674,6 @@ Dir.mktmpdir('rune-laufzeit-') do |root|
           $project_name == 'dorf' && $scene.is_a?(Scene_Title) &&
           $scene.instance_variable_get(:@projekt) == 'dorf'
       end
-      check('gepacktes Spiel holt die XP-Defaults aus scripts.json (ohne XP-Defaultscript/)') do
-        # Das Paket enthält nur game/ - keine XP-Defaultscript/ im Repo. Die
-        # 90 Defaults müssen aus der Projekt-JSON kommen, sonst wäre ein
-        # ausgeliefertes Spiel ohne XP-Oberfläche.
-        !File.directory?(File.join(root, 'XP-Defaultscript')) &&
-          XPBoot.loaded? && XPBoot.scenes_loaded? && Scripts.main_code?
-      end
       check('Neues Spiel startet die Startkarte mit Hindernissen und Events') do
         Rune::Input.keys = [:enter]
         runtime_frame(0.016)
@@ -700,6 +693,14 @@ Dir.mktmpdir('rune-laufzeit-') do |root|
           Rune::Physics.solid_count.positive? && Game.events.size == 6 && Rune::Input.captured?
       ensure
         Rune::Input.keys = []
+      end
+      check('gepacktes Spiel holt die XP-Defaults aus scripts.json (ohne XP-Defaultscript/)') do
+        # Das Paket enthält nur game/ - keine XP-Defaultscript/ im Repo. Die
+        # 90 Defaults müssen aus der Projekt-JSON kommen, sonst wäre ein
+        # ausgeliefertes Spiel ohne XP-Oberfläche. Erst der Spielstart ruft
+        # RGSS.setup -> XPBoot.load! (der Titel-Zweig kehrt vorher zurück).
+        !File.directory?(File.join(root, 'XP-Defaultscript')) &&
+          XPBoot.loaded? && XPBoot.scenes_loaded? && Scripts.main_code?
       end
       check('F4 im echten Spiel-Tick ändert weder Editorzustand noch Kartendatei') do
         map_path = File.join(Project.data_path('dorf'), 'maps', 'dorf.json')
