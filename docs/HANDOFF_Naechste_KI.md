@@ -4,9 +4,11 @@
 zuerst und vollständig. `ROADMAP.md`, `BACKLOG.md`, `architecture.md` und
 `XP_VERGLEICH.md` sind Nachschlagewerke, keine Lesepflicht.
 
-Stand: Branch `arena/40646a51-game-engine-v2`, Commit `3a4a490`. B9 ist fertig,
-CI **4/4 grün** (Windows-Build, Windows-Tests, WARP, Artefakt-Start + UI-Smoke).
-Working Tree sauber, `HEAD = origin`.
+Stand: Branch `arena/40646a51-game-engine-v2`, Commit `660131b` (mkxp-z-Eintrag,
+Abschnitt 8). B9 ist fertig. CI **4/4 grün** für `660131b` und für `6247263`:
+*C++-Logik (JSON-Schicht)*, *Windows-Build (Rune3D + RuneEditor)*,
+*Repo-Hygiene*, *Ruby-Engine (Tests + Karten)*. Working Tree sauber,
+`HEAD = origin`.
 
 ---
 
