@@ -2170,6 +2170,7 @@ void open_problems_dialog() {
     pb_control(L"Button", L"Regeln && Hinweise", BS_PUSHBUTTON, 160, 360, 180, 28, IDPB_REGELN);
     pb_control(L"Button", L"Schließen", BS_PUSHBUTTON, 616, 360, 140, 28, IDPB_CLOSE);
     pb_refresh();
+    tooltip_attach(g_pb.win);   // B9
     ShowWindow(g_pb.win, SW_SHOW);
     SetForegroundWindow(g_pb.win);
 }
@@ -2277,6 +2278,7 @@ void open_log_dialog() {
     log_control(L"Button", L"Aktualisieren", BS_PUSHBUTTON, 12, 360, 140, 28, IDLOG_REFRESH);
     log_control(L"Button", L"Schließen", BS_PUSHBUTTON, 616, 360, 140, 28, IDLOG_CLOSE);
     log_refresh();
+    tooltip_attach(g_log.win);   // B9
     ShowWindow(g_log.win, SW_SHOW);
     SetForegroundWindow(g_log.win);
 }
@@ -3918,6 +3920,7 @@ void open_project_dialog() {
     prj_label(L"Hinweis: Der Editor startet mit dem zuletzt geöffneten Projekt.",
               16, 344, 330);
 
+    tooltip_attach(g_prj.win);   // B9
     ShowWindow(g_prj.win, SW_SHOW);
     SetFocus(g_prj.list);
 }
@@ -9915,6 +9918,7 @@ void open_map_props() {
     if (g.map_tree) EnableWindow(g.map_tree, FALSE);
     maptree_update_buttons();
     event_view_update(g_dlg_view, g_dlg);   // B5: Scrollleisten stellen
+    tooltip_attach(g_dlg);   // B9
     ShowWindow(g_dlg, SW_SHOW);
     SetFocus(GetDlgItem(g_dlg, IDLG_NAME));
 }
@@ -10128,6 +10132,7 @@ void open_map_new(const std::string& parent_file) {
     if (g.map_tree) EnableWindow(g.map_tree, FALSE);
     maptree_update_buttons();
     event_view_update(g_dlg_view, g_dlg);   // B5: Scrollleisten stellen
+    tooltip_attach(g_dlg);   // B9
     ShowWindow(g_dlg, SW_SHOW);
     SetFocus(GetDlgItem(g_dlg, IDLG_NAME));
 }
@@ -13532,6 +13537,7 @@ void open_material_dialog() {
     if (g_md.sel.empty() && !g.tex_names.empty()) g_md.sel = g.tex_names.front();
     ma_refresh_list();
     if (!g_material_error.empty()) ma_status(g_material_error);
+    tooltip_attach(g_md.win);   // B9
     ShowWindow(g_md.win, SW_SHOW);
     SetForegroundWindow(g_md.win);
 }
@@ -14804,6 +14810,7 @@ void open_soundtest_dialog() {
     snd_status("Sound-Engine: " +
                std::string(core::sound::ready() ? "bereit" : "NICHT verfügbar"));
 
+    tooltip_attach(g_snd.win);   // B9
     ShowWindow(g_snd.win, SW_SHOW);
     SetForegroundWindow(g_snd.win);
 }
@@ -14981,6 +14988,7 @@ bool open_playtest_window(HANDLE process, const std::string& project, const std:
     ctl(L"Static", L"Der Editor ist gesperrt, bis der Playtest endet.", 0, 12, 130, 376, 18, 0);
     ctl(L"Button", L"Playtest beenden", BS_PUSHBUTTON, 12, 156, 170, 30, IDPLAY_STOP);
 
+    tooltip_attach(g_play.win);   // B9
     ShowWindow(g_play.win, SW_SHOW);
     SetForegroundWindow(g_play.win);
     SetTimer(g_play.win, IDT_PLAYTEST, 250, nullptr);

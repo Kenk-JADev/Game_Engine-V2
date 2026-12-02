@@ -170,6 +170,7 @@ static bool ec_browse_asset(HWND owner, const char* collection, std::string& out
 
     EnableWindow(owner, FALSE);
     ShowWindow(g_eab.win, SW_SHOW);
+    tooltip_attach(g_eab.win);   // B9
     SetForegroundWindow(g_eab.win);
     MSG m{};
     while (!g_eab.done && GetMessageW(&m, nullptr, 0, 0) > 0) {

@@ -46,12 +46,14 @@ static void tooltip_add(HWND tip, HWND control, const char* text) {
 
 struct TooltipAttach {
     HWND tip = nullptr;
+    std::string window_class;   // Kennungen gelten nur in diesem Fenster
 };
 
 static BOOL CALLBACK tooltip_attach_child(HWND child, LPARAM param) {
     TooltipAttach* ctx = reinterpret_cast<TooltipAttach*>(param);
     if (!ctx || !child) return TRUE;
-    const char* text = tooltip_text(static_cast<int>(GetDlgCtrlID(child)));
+    const char* text = tooltip_text(ctx->window_class,
+                                    static_cast<int>(GetDlgCtrlID(child)));
     if (!text) return TRUE;                       // unbekannt: kein Ratespiel
     if (!ctx->tip) ctx->tip = tooltip_host_create(GetAncestor(child, GA_ROOT));
     if (!ctx->tip) return FALSE;                  // kein Speicher: nichts tun
@@ -61,9 +63,14 @@ static BOOL CALLBACK tooltip_attach_child(HWND child, LPARAM param) {
 
 // Hängt die bekannten Texte an alle Nachkommen des Fensters - auch an die in
 // den Scroll-Panels, darum EnumChildWindows statt nur direkte Kinder.
-// Einmal je Fenster aufrufen, nachdem die Controls stehen.
+// Einmal je Fenster aufrufen, nachdem die Controls stehen. Die Klasse des
+// Fensters entscheidet, welche Texte gelten (8401 heißt im Platzier-Dialog
+// etwas anderes als im Asset-Browser).
 static void tooltip_attach(HWND win) {
     if (!win) return;
+    wchar_t name[128] = {};
+    if (GetClassNameW(win, name, 127) <= 0) return;
     TooltipAttach ctx;
+    ctx.window_class = wide_to_utf8(std::wstring(name));
     EnumChildWindows(win, tooltip_attach_child, reinterpret_cast<LPARAM>(&ctx));
 }

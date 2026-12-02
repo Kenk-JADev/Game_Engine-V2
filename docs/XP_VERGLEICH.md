@@ -339,7 +339,7 @@ meldet jede vergessene Stelle.
 - Kontextsensitives F1 (B9): F1 erklärt das Fenster, das vorne ist — 25
   Abschnitte, einer je Dialog. XPs Hilfe war ein eigenes Programm ohne Bezug
   zum geöffneten Editorfenster.
-- Tooltips an den Controls von Palette, Inspektor und acht Dialogen (B9). XP
+- Tooltips an den Controls von Palette, Inspektor und 24 Dialogen (B9). XP
   beschriftete die Werkzeugleiste, ließ Felder wie „Terrain-Tag" oder
   „Anzahl ändern" aber unkommentiert.
 - Playtest-Optionen wie XPs Testlauf, aber mit 3D-Startpunkt (B8): Startkarte,

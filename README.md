@@ -230,7 +230,7 @@ ruby tools\lint_repo.rb                        # Repo-Hygiene
 | Editor-Farben | 14 Marker-Farben, Standard = bisheriges Bild, Hex, COLORREF, nur Änderungen speichern | `tools/editor_colors_test.cpp` |
 | Geführter Erststart | Vier Schritte aus echten Daten erkannt, Öffnen nur wenn offen | `tools/first_run_test.cpp` |
 | Windows-Build-Wächter | Liest `editor_main.cpp` mit allen Repo-Headern wie der Compiler: Aufruf vor Deklaration, `static` nach `extern` | `tools/editor_linkage_test.cpp` |
-| Tooltips | Kurze Erklärung je Control, Kennungen als Vertrag gegen die Quellen, jedes Fenster hängt sie an | `tools/tooltip_test.cpp` |
+| Tooltips | 177 Erklärungen je Control und Fensterklasse, Kennungen als Vertrag gegen die Quellen, jedes Fenster hängt sie an | `tools/tooltip_test.cpp` |
 | Kontexthilfe (F1) | Je Fensterklasse ein Abschnitt, Vertrag: keine registrierte Klasse ohne Hilfe | `tools/help_context_test.cpp` |
 | Materialien/Dateien | Verlustfreier JSON-Baum, unter Windows Handle-Konflikte, Junctions und Hardlinks | `tools/material_test.cpp` |
 | Windows-Projektpfade | UTF-8/UTF-16, Projekt-/Kartenscan, F9-Datei-I/O, F4-Kindprozess, Playtest-CLI (B8) | `tools/windows_path_test.cpp` (`-Test`) |

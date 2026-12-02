@@ -487,6 +487,7 @@ static bool gb_browse_graphic(HWND owner, const char* collection, std::string& o
 
     EnableWindow(owner, FALSE);
     ShowWindow(g_gb.win, SW_SHOW);
+    tooltip_attach(g_gb.win);   // B9
     SetForegroundWindow(g_gb.win);
     MSG m{};
     while (!g_gb.done && GetMessageW(&m, nullptr, 0, 0) > 0) {

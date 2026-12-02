@@ -1369,9 +1369,12 @@ Hauptfenster und bleibt bewusst beim allgemeinen Text. Reine Hilfsklassen
 ausgenommen — der Vertragstest verlangt für jede andere registrierte Klasse
 einen Abschnitt.
 
-`editor/tooltip_catalog.h` hält 94 kurze Texte zu Control-Kennungen, jeweils
-mit dem Namen der Kennung: die Zahlen liegen als `enum` in `editor_main.cpp`
-und den Fenster-Headern, der Test prüft sie gegen die Quellen.
+`editor/tooltip_catalog.h` hält 177 kurze Texte zu Control-Kennungen, jeweils
+mit dem Namen der Kennung **und der Fensterklasse**: die Zahlen liegen als
+`enum` in `editor_main.cpp` und den Fenster-Headern, der Test prüft sie gegen
+die Quellen. Die Klasse ist Teil des Schlüssels, weil Kennungen nur je Fenster
+eindeutig sind — 8401 bedeutet im Platzier-Dialog „Art", im Asset-Browser
+„Ordner".
 `editor/tooltip_win.h` erzeugt **ein** Tooltip-Control je Fenster und hängt die
 Texte mit `TTF_IDISHWND | TTF_SUBCLASS` an alle Nachkommen (`EnumChildWindows`,
 damit auch die Controls in den Scroll-Panels). Durch `TTF_SUBCLASS` meldet das

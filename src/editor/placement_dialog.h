@@ -712,6 +712,7 @@ void open_placement_dialog(int npc_index) {
     EnumThreadWindows(GetCurrentThreadId(), pl_collect_windows, reinterpret_cast<LPARAM>(&disabled));
     for (HWND window : disabled) EnableWindow(window, FALSE);
     HWND dialog = g_pl.win;
+    tooltip_attach(dialog);   // B9
     ShowWindow(dialog, SW_SHOW);
     SetForegroundWindow(dialog);
     SetFocus(kind);

@@ -552,29 +552,38 @@ Bereiche: `Engine`, `Editor`, `Ruby`, `Tests`, `Werkzeuge`, `Doku`.
     `GetForegroundWindow`, ordnet über den Klassennamen zu und springt auf den
     Abschnitt. Hauptfenster und unbekannte Fenster bleiben beim Überblick.
     Hilfe → „Dialoge..." öffnet die Liste von Hand.
-  * `tooltip_catalog.h` + `tooltip_win.h`: 94 kurze Erklärungen in neun
-    Bereichen. Ein Tooltip-Control je Fenster, `TTF_SUBCLASS` — die
+  * `tooltip_catalog.h` + `tooltip_win.h`: 177 kurze Erklärungen in 24
+    Fenstern. Ein Tooltip-Control je Fenster, `TTF_SUBCLASS` — die
     Nachrichtenschleifen müssen nichts nachreichen. Angehängt werden sie über
     `EnumChildWindows`, also auch in den Scroll-Panels; unbekannte Kennungen
     bleiben ohne Text statt mit Ratespiel.
+  * **Die Fensterklasse ist Teil des Schlüssels.** Beim Ausbauen fiel auf, dass
+    Control-Kennungen nur je Fenster eindeutig sind: 8401 ist im Platzier-Dialog
+    die Art und im Asset-Browser der Ordner, 8420 die Übernehmen-Taste bzw. die
+    Bilderliste, 8500 ein Befehlsfeld bzw. der dritte Erststart-Knopf. Ohne die
+    Klasse hätte ein Fenster den Text des anderen gezeigt.
 - Betroffene Stellen: `src/editor/help_context.h`, `src/editor/tooltip_catalog.h`,
   `src/editor/tooltip_win.h`, `src/editor/help_dialog_win.h`,
   `src/editor/help_layout.h`, `src/editor/help_text.h`,
   `src/editor/shortcut_catalog.h`, `src/editor/editor_main.cpp`,
   `src/editor/script_dialog_win.h`, `src/editor/playtest_dialog_win.h`,
   `src/editor/undo_history_win.h`, `src/editor/colors_dialog_win.h`,
-  `src/editor/first_run_dialog_win.h`.
-- Tests: `tools/help_context_test.cpp` (21) und `tools/tooltip_test.cpp` (15).
+  `src/editor/first_run_dialog_win.h`, `src/editor/placement_dialog.h`,
+  `src/editor/graphic_browser_win.h`, `src/editor/event_asset_browser_win.h`,
+  `src/editor/event_command_dialog_win.h`,
+  `src/editor/event_command_settings_win.h`, `src/editor/script_search_win.h`,
+  `src/editor/script_backtrace_win.h`.
+- Tests: `tools/help_context_test.cpp` (21) und `tools/tooltip_test.cpp` (19).
   Beide prüfen nicht nur den Katalog, sondern als **Vertrag gegen die Quellen**:
   jede registrierte Fensterklasse braucht einen Abschnitt (Ausnahmen:
   Scroll-Panel, Zeilenrand, 3D-Ansicht), jede Tooltip-Kennung muss mit genau
-  dem Wert definiert sein, und jedes der zehn Fenster muss `tooltip_attach`
-  aufrufen.
-- Gegenprobe: ein entfernte Hilfe-Abschnitt wird als „ohne Hilfe:
+  dem Wert definiert sein, jede Katalog-Klasse muss registriert sein, und
+  jedes der 25 Fenster muss `tooltip_attach` aufrufen.
+- Gegenprobe: ein entfernter Hilfe-Abschnitt wird als „ohne Hilfe:
   RuneEditorColorsDlg" gemeldet; eine verschobene Kennung als „Katalog 8057,
-  Quelle 8056"; ein entfernter `tooltip_attach`-Aufruf als „fehlt: …".
-- Offen: Tooltips in den übrigen Dialogen (F2, F3, F5, Projekt, Sound,
-  Befehlsauswahl, Grafik-/Asset-Browser); Windows-Pixel-Sichtprüfung.
+  Quelle 8056"; ein entfernter `tooltip_attach`-Aufruf als „fehlt: …"; eine
+  falsch zugeordnete Fensterklasse als doppelte Kennung innerhalb der Klasse.
+- Offen: Windows-Pixel-Sichtprüfung der neuen Fenster und Reiter.
 
 ### [Editor] B9 Teil 2 brach den Windows-Build — erledigt (B9, Nachtrag)
 - Symptom: CI-Lauf zu `d0f33ed` — „Windows-Build (Rune3D + RuneEditor)" scheitert

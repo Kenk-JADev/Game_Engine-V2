@@ -128,5 +128,6 @@ void sc_open_backtrace(const std::vector<ScriptBacktraceFrame>& frames) {
     bt(L"Button", L"Springen", BS_DEFPUSHBUTTON, 12, 344, 140, 28, IDBT_JUMP);
     bt(L"Button", L"Schließen", BS_PUSHBUTTON, 468, 344, 140, 28, IDBT_CLOSE);
     ShowWindow(g_scbt.win, SW_SHOW);
+    tooltip_attach(g_scbt.win);   // B9
     SetForegroundWindow(g_scbt.win);
 }

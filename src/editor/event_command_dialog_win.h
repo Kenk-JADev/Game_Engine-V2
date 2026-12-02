@@ -244,5 +244,6 @@ void open_event_command_picker() {
                layout.cancel.x, layout.cancel.y, layout.cancel.w, layout.cancel.h, IDEC_CANCEL);
     ec_build_tab();
     ShowWindow(g_ec.win, SW_SHOW);
+    tooltip_attach(g_ec.win);   // B9
     SetForegroundWindow(g_ec.win);
 }

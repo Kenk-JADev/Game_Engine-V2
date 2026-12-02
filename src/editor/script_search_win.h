@@ -332,6 +332,7 @@ void sc_open_search() {
     g_srch.needle = needle;
     g_srch.result = script_search_all(g_sc.root, needle, SCRIPT_SEARCH_MAX_HITS, g_srch.match_case);
     srch_fill();
+    tooltip_attach(g_srch.win);   // B9
     SetForegroundWindow(g_srch.win);
     if (g_srch.list) SetFocus(g_srch.list);
     sc_status(std::to_string(g_srch.result.total) + " Treffer in allen Scripts");

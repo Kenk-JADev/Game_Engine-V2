@@ -1161,16 +1161,19 @@ Blend-Formular).
   Fensterklasse). `tools/help_context_test.cpp` (21) prüft als Vertrag, dass
   **jede registrierte Fensterklasse** einen Abschnitt hat — nur Scroll-Panels,
   Zeilenrand und 3D-Ansicht sind ausgenommen.
-- ✅ **Tooltips** (B9, Teil 3): kurze Erklärungen an Palette, Inspektor,
-  Kartenbaum und in den Fenstern F6, F7, F9, F11, Farben, Erste Schritte,
-  Verlauf, Playtest-Optionen und Hilfe (94 Einträge in
-  `editor/tooltip_catalog.h`). Die Werkzeugleiste brachte ihre Texte schon mit.
+- ✅ **Tooltips** (B9, Teil 3): **177 kurze Erklärungen** an Palette, Inspektor
+  und Kartenbaum sowie in 24 Fenstern — F2, Neue Karte, F3, F5, F6, F7, F9,
+  F11, Projekt, Sound, Probleme, Log, Playtest-Status und -Optionen,
+  Befehlsauswahl und -Einstellungen, Grafik-/Asset-Browser, Script-Suche,
+  Script-Fehler, Verlauf, Farben, Erste Schritte und Hilfe
+  (`editor/tooltip_catalog.h`). Die Werkzeugleiste brachte ihre Texte schon mit.
   Ein Tooltip-Control je Fenster, `TTF_SUBCLASS` — keine Nachrichtenschleife
-  muss etwas nachreichen. Der Katalog nennt zu jeder Kennung auch ihren Namen;
-  `tools/tooltip_test.cpp` (15) prüft gegen die Quellen, dass jede Kennung mit
-  genau diesem Wert definiert ist und jedes Fenster `tooltip_attach` aufruft.
-  **Offen:** Tooltips in den übrigen Dialogen (F2, F3, F5, Projekt, Sound,
-  Befehlsauswahl, Grafik-/Asset-Browser).
+  muss etwas nachreichen. **Die Fensterklasse gehört zum Schlüssel:**
+  Kennungen sind nur je Fenster eindeutig (8401 ist im Platzier-Dialog die Art,
+  im Asset-Browser der Ordner). Der Katalog nennt zu jeder Kennung auch ihren
+  Namen; `tools/tooltip_test.cpp` (19) prüft gegen die Quellen, dass jede
+  Kennung mit genau diesem Wert definiert ist, jede Klasse registriert ist und
+  jedes Fenster `tooltip_attach` aufruft.
 - **Sprache:** durchgehend Deutsch, klare Begriffe (Ereignis/Schalter/Variable/
   Self-Switch wie XP), keine technischen Rohbegriffe in der Oberfläche.
 - **Moderne Controls:** Manifest für aktuelle Windows-Optik (✅), konsistente

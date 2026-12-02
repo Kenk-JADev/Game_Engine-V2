@@ -510,5 +510,6 @@ void open_event_command_settings(int type, const EventCommandForm& initial, bool
     if (!g_ecs.win) return;
     ecs_build();
     ShowWindow(g_ecs.win, SW_SHOW);
+    tooltip_attach(g_ecs.win);   // B9
     SetForegroundWindow(g_ecs.win);
 }
