@@ -104,6 +104,8 @@
 #include "editor/object_props_form.h"
 #include "editor/placement_form.h"
 #include "editor/playtest_guard.h"
+#include "editor/playtest_layout.h"
+#include "editor/playtest_options.h"
 #include "editor/playtest_win.h"
 #include "editor/project_scan_win.h"
 #include "editor/terrain_preview.h"
@@ -158,6 +160,7 @@ enum {
     ID_MENU_EDIT_PASTE    = 134,
     ID_MENU_EDIT_DELETE   = 135,
     ID_MENU_LOG       = 136,   // B8: Log-Ansicht (letzte Logzeilen, Schwere-Filter)
+    ID_MENU_PLAYTEST_OPTIONS = 137, // B8: Playtest-Optionen (Umschalt+F4)
     ID_MENU_MAP_BASE  = 200,   // dynamische Karten-Einträge danach
 
     IDC_PREFAB_LIST   = 3001,
@@ -892,6 +895,7 @@ bool database_request_close();
 void open_soundtest_dialog();
 bool soundtest_focused();
 void start_playtest();
+void open_playtest_options();   // B8: Optionen-Dialog (Umschalt+F4)
 // Etappe 49: Playtest-Wächter - Editor gesperrt, solange Rune3D.exe läuft.
 bool playtest_running();
 void playtest_stop();
@@ -7724,7 +7728,12 @@ void handle_shortcuts() {
                         if (g.cur_map >= 0) PostMessageW(g.main, WM_COMMAND, ID_MENU_MAPPROPS, 0);
                         break;
                     case VK_F3:  PostMessageW(g.main, WM_COMMAND, ID_MENU_MATERIALS, 0); break;
-                    case VK_F4:  PostMessageW(g.main, WM_COMMAND, ID_MENU_PLAYTEST, 0); break;
+                    case VK_F4:
+                        // B8: Umschalt+F4 stellt die Optionen ein, F4 startet sofort.
+                        PostMessageW(g.main, WM_COMMAND,
+                                     (GetKeyState(VK_SHIFT) & 0x8000) ? ID_MENU_PLAYTEST_OPTIONS
+                                                                      : ID_MENU_PLAYTEST, 0);
+                        break;
                     case VK_F5:  PostMessageW(g.main, WM_COMMAND, ID_MENU_PLACEMENT, 0); break;
                     case VK_F6:  PostMessageW(g.main, WM_COMMAND, ID_MENU_EVENTS, 0); break;
                     case VK_F7:  PostMessageW(g.main, WM_COMMAND, ID_MENU_TILESET, 0); break;
@@ -8327,6 +8336,9 @@ LRESULT CALLBACK main_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
                 case ID_MENU_PLAYTEST:
                     start_playtest();
                     return 0;
+                case ID_MENU_PLAYTEST_OPTIONS:
+                    open_playtest_options();
+                    return 0;
                 case ID_MENU_PROJECT:
                     open_project_dialog();
                     return 0;
@@ -8368,6 +8380,8 @@ LRESULT CALLBACK main_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
                                 L"Werkzeugleiste (F-Tasten):\n"
                                 L"  F2 Karten-Eigenschaften (Wetter, Musik, Zufallskämpfe)\n"
                                 L"  F3 Materialbase    F4 Playtest starten\n"
+                                L"  Umschalt+F4 Playtest-Optionen (Startkarte, Position,\n"
+                                L"     Titelbild, Debug, Kampf-Test)\n"
                                 L"  F5 NPCs, Schilder und Objekte platzieren\n"
                                 L"  F6 Event-Editor    F7 Tileset    F8 Sound-Test\n"
                                 L"  F9 Datenbank (13 Register wie RPG Maker XP)\n"
@@ -14519,6 +14533,9 @@ bool database_editor_focused() {
 // ============================================================================
 #include "editor/event_command_dialog_win.h"
 #include "editor/event_command_settings_win.h"
+// B8: Playtest-Optionen. Braucht g/ui_px/control_text/map_props_number und die
+// portablen playtest_options.h/playtest_layout.h (oben auf Dateiebene).
+#include "editor/playtest_dialog_win.h"
 
 // ============================================================================
 //  Etappe 17h: Sound-Test + Playtest
@@ -14814,7 +14831,7 @@ bool open_playtest_window(HANDLE process, const std::string& project, const std:
 
     RECT mr{};
     GetWindowRect(g.main, &mr);
-    const int width = ui_px(400), height = ui_px(200);
+    const int width = ui_px(400), height = ui_px(226);
     g_play.win = CreateWindowExW(WS_EX_DLGMODALFRAME, L"RuneEditorPlaytestDlg",
                                  L"Playtest läuft", WS_POPUP | WS_CAPTION | WS_SYSMENU,
                                  mr.left + (mr.right - mr.left - width) / 2,
@@ -14847,8 +14864,13 @@ bool open_playtest_window(HANDLE process, const std::string& project, const std:
     const std::wstring karte = L"Karte: " + utf8_to_wide(playtest_map_label(map));
     ctl(L"Static", karte.c_str(), 0, 12, 50, 376, 18, 0);
     g_play.lbl_time = ctl(L"Static", L"Laufzeit: 0:00", 0, 12, 70, 376, 18, IDPLAY_TIME);
-    ctl(L"Static", L"Der Editor ist gesperrt, bis der Playtest endet.", 0, 12, 96, 376, 18, 0);
-    ctl(L"Button", L"Playtest beenden", BS_PUSHBUTTON, 12, 128, 170, 30, IDPLAY_STOP);
+    // B8: Die aktiven Optionen stehen sichtbar im Fenster - sonst ist beim
+    // Kampf-Test ohne Titelbild unklar, warum das Spiel anders startet.
+    const std::wstring optionen = L"Optionen: " +
+        utf8_to_wide(playtest_options_summary(g.settings.playtest, map));
+    ctl(L"Static", optionen.c_str(), 0, 12, 94, 376, 34, 0);
+    ctl(L"Static", L"Der Editor ist gesperrt, bis der Playtest endet.", 0, 12, 130, 376, 18, 0);
+    ctl(L"Button", L"Playtest beenden", BS_PUSHBUTTON, 12, 156, 170, 30, IDPLAY_STOP);
 
     ShowWindow(g_play.win, SW_SHOW);
     SetForegroundWindow(g_play.win);
@@ -14864,10 +14886,30 @@ void start_playtest() {
         if (g_play.win) SetForegroundWindow(g_play.win);
         return;
     }
+    // B8: Die Optionen entscheiden, welche Karte geprüft/gespeichert wird.
+    // CurrentMap ist der bisherige Weg (aktuelle Editor-Karte speichern).
+    const PlaytestOptions options = g.settings.playtest;
+    const PlaytestCheck option_check = playtest_options_check(options);
+    if (!option_check.ok) {
+        data_prompt(g.main, utf8_to_wide(option_check.error).c_str(),
+                    L"Playtest-Optionen", MB_OK | MB_ICONWARNING);
+        return;
+    }
+    // Die aktuelle Editor-Karte wird gespeichert, wenn sie die Zielkarte ist -
+    // auch bei ausdrücklich gewählter Karte. Nur eine FREMDE Karte wird nicht
+    // gespeichert: sie hat keine ungesicherten Änderungen im Editor.
+    std::string current_id;
+    if (g.cur_map >= 0 && static_cast<std::size_t>(g.cur_map) < g.map_files.size())
+        playtest_map_id(g.map_files[static_cast<std::size_t>(g.cur_map)], current_id);
     std::string map_id;
-    if (g.cur_map >= 0) {
+    if (options.map_choice == PlaytestMapChoice::Named) map_id = options.map;
+    else if (options.map_choice == PlaytestMapChoice::ProjectStart) map_id.clear();
+    else map_id = current_id;
+    const bool ziel_ist_geladen = options.map_choice != PlaytestMapChoice::ProjectStart &&
+                                  !current_id.empty() && map_id == current_id;
+    if (ziel_ist_geladen) {
         const int map_index = g.cur_map;
-        if (map_index >= static_cast<int>(g.map_files.size()) ||
+        if (map_index < 0 || map_index >= static_cast<int>(g.map_files.size()) ||
             !playtest_map_id(g.map_files[map_index], map_id)) {
             data_prompt(g.main, L"Die ausgewählte Karte hat keine gültige Karten-ID. "
                                 L"Playtest abgebrochen.",
@@ -14895,7 +14937,7 @@ void start_playtest() {
     }
 
     std::wstring exe, args, cwd;
-    if (!playtest_command(g.root, g.project_name, map_id, exe, args, cwd)) {
+    if (!playtest_command_options(g.root, g.project_name, map_id, options, exe, args, cwd)) {
         data_prompt(g.main, L"Rune3D.exe wurde nicht gefunden oder Projekt-/Kartenname ist ungültig. "
                             L"Bitte den Build und die Auswahl prüfen.",
                     L"RuneEditor", MB_OK | MB_ICONERROR);
@@ -14918,7 +14960,28 @@ void start_playtest() {
     if (!open_playtest_window(pi.hProcess, g.project_name, map_id))
         CloseHandle(pi.hProcess);
     core::log_info("Playtest gestartet: Projekt " + g.project_name +
-                   (map_id.empty() ? " (Projekt-Startkarte)" : ", Karte " + map_id));
+                   (map_id.empty() ? " (Projekt-Startkarte)" : ", Karte " + map_id) +
+                   " | " + playtest_options_summary(options, map_id));
+}
+
+// B8: Optionen einstellen (Umschalt+F4). "Starten" übernimmt und startet,
+// "Nur speichern" übernimmt ohne Start. Gespeichert wird in editor_settings.json.
+void open_playtest_options() {
+    if (playtest_running()) {
+        if (g_play.win) SetForegroundWindow(g_play.win);
+        return;
+    }
+    std::string current_map;
+    if (g.cur_map >= 0 && static_cast<std::size_t>(g.cur_map) < g.map_files.size())
+        playtest_map_id(g.map_files[static_cast<std::size_t>(g.cur_map)], current_map);
+    PlaytestOptions options = g.settings.playtest;
+    bool start = false;
+    if (!open_playtest_options_dialog(options, start, current_map)) return;
+    g.settings.playtest = options;
+    settings_save();
+    status_mode(utf8_to_wide("Playtest-Optionen: " +
+                             playtest_options_summary(options, current_map)).c_str());
+    if (start) start_playtest();
 }
 
 } // namespace rune::editor
@@ -15022,6 +15085,11 @@ int main(int argc, char** argv) {
     AppendMenuW(file_menu, MF_STRING, ID_MENU_SAVE, L"Karte speichern\tStrg+S");
     AppendMenuW(file_menu, MF_SEPARATOR, 0, nullptr);
     AppendMenuW(file_menu, MF_STRING, ID_MENU_PROJECT, L"Projekt wechseln...");
+    AppendMenuW(file_menu, MF_SEPARATOR, 0, nullptr);
+    // B8: F4 war nur in der Werkzeugleiste; im Menü steht es jetzt samt Optionen.
+    AppendMenuW(file_menu, MF_STRING, ID_MENU_PLAYTEST, L"Playtest starten\tF4");
+    AppendMenuW(file_menu, MF_STRING, ID_MENU_PLAYTEST_OPTIONS,
+                L"Playtest-Optionen...\tUmschalt+F4");
     AppendMenuW(file_menu, MF_SEPARATOR, 0, nullptr);
     AppendMenuW(file_menu, MF_STRING, ID_MENU_EXIT, L"Beenden");
     HMENU map_menu = CreatePopupMenu();     // Karten werden dynamisch angehängt

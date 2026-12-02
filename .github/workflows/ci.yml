@@ -123,6 +123,13 @@ jobs:
             -Isrc tools/tileset_test.cpp -o tileset_test
           ./tileset_test
 
+      - name: Playtest-Optionen portabel prüfen (B8)
+        run: |
+          g++ -std=c++20 -O2 -Wall -Wextra -Werror \
+            -Wno-unused-parameter -Wno-missing-field-initializers \
+            -Isrc src/editor/json.cpp tools/playtest_options_test.cpp -o playtest_options_test
+          ./playtest_options_test
+
       - name: XP-Befehlskatalog portabel prüfen (Etappe 44)
         run: |
           g++ -std=c++20 -O2 -Wall -Wextra -Werror \

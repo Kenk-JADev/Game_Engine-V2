@@ -1010,17 +1010,37 @@ genau die Knöpfe, die man erreichen will. Tests: `tools/json_test.cpp`
 `world/terrain_blend.h`, `tile_form.h`, `terrain_preview.h`, `tileset_layout.h`,
 `database_catalog.h`, `game/engine/tilesets.rb`, `src/gfx/mesh_vertex.h`,
 `src/gfx/renderer.cpp`, `src/world/terrain.cpp`, `src/ruby/vm.cpp`.
-**Tests:** `tools/tileset_test.cpp` (50), `tools/terrain_test.cpp` (68),
+**Tests:** `tools/tileset_test.cpp` (50), `tools/terrain_test.cpp` (70),
 `tools/tilesets_test.rb`, `tools/json_test.cpp` (F7-Layout, Blend-Vorschau,
 Blend-Formular).
 
 ## B8. Playtest & Diagnose (F4/F10) — Priorität: Mittel
 
 - **Heute:** Playtest sperrt den Editor mit Fenster „Playtest läuft" + Beenden
-  (✅ neu); F10 Issue-Scan; Fehlerindicator oben rechts.
+  (✅ neu); ✅ Playtest-Optionen (Umschalt+F4); F10 Issue-Scan; Fehlerindicator
+  oben rechts.
 - **Ausbau:**
-  - **Playtest-Optionen:** Startkarte/Startposition wählen, mit/ohne Titel,
-    Debug-Modus, Battle-Test direkt.
+  - ✅ **Playtest-Optionen** (Umschalt+F4 oder Datei → „Playtest-Optionen..."):
+    Startkarte (aktuelle Editor-Karte / Projekt-Startkarte / feste Karte),
+    Startposition X/Z, Blickrichtung in Grad, Titelbild zeigen, Debug-Modus
+    (`$DEBUG`), Kampf-Test mit Truppe (Auswahl aus `database.json`, frei
+    ergänzbar). „Starten" übernimmt und startet, „Nur speichern" übernimmt
+    ohne Start; **F4 startet weiter sofort** mit den gespeicherten Werten.
+    Die Optionen liegen in `editor_settings.json` (`playtest`, nur geschrieben
+    wenn geändert) und werden als Spielargumente übergeben
+    (`--start-x/--start-z/--start-yaw/--title/--debug/--battle`), vom
+    Spielprozess in ENV-Variablen umgesetzt (`RUNE_PLAYTEST_*`) und dort von
+    `game/engine/playtest.rb` **einmalig** gelesen und gelöscht — ein
+    Neustart im Spiel (F5) wiederholt die Optionen nicht. Der Kampf-Test
+    läuft über `Game.battle_start` (XP-Szenenwechsel bleibt intact) und ist
+    ohne Titelbild möglich; Titel + Kampf schließen sich aus. Das Fenster
+    „Playtest läuft" zeigt die aktiven Optionen in einer Zeile.
+    **Portabel geprüft:** `tools/playtest_options_test.cpp` (43: Prüfung,
+    Argumentbau, Kurzfassung, JSON-Roundtrip, Dialogfläche, Einstellungen),
+    `tools/playtest_test.rb` (ENV-Lesen, UTF-8, Startüberschreibung, Debug,
+    Kampf, Reset), `tools/windows_path_test.cpp` (10 neue CLI-Verträge:
+    Position nur paarweise, Zusatzoptionen brauchen `--project`, Duplikate,
+    Unicode-Truppen, Kampf vs. Titel, Altregeln unverändert).
   - **F10 als Live-Problemliste:** ✅ Severity-Filter (Combo „Alle Probleme /
     Nur Fehler / Nur Warnungen" im Probleme-Dialog, Auswahl bleibt über einen
     Neu-Scan erhalten, Kopfzeile zeigt „X von Y"). ✅ **Doppelklick springt zum
@@ -1061,9 +1081,13 @@ Blend-Formular).
     Kopflos geprüft (`tools/log_buffer_test.cpp`: Kapazitätsgrenze, Filter,
     Reihenfolge, Schwere-Klemmen, clear).
 
-**Dateien:** `editor_main.cpp` (`start_playtest`, `playtest_proc`, Issues,
-`open_log_dialog`), `core/log.cpp` + `core/log_buffer.h`,
-`game/engine/issues.rb`, `game/engine/mapcheck.rb`.
+**Dateien:** `editor_main.cpp` (`start_playtest`, `open_playtest_options`,
+`playtest_proc`, Issues, `open_log_dialog`), `editor/playtest_options.h`,
+`editor/playtest_layout.h`, `editor/playtest_dialog_win.h`,
+`editor/playtest_win.h` (`playtest_command_options`), `core/win_project_cli.h`,
+`editor/editor_settings.h`, `core/log.cpp` + `core/log_buffer.h`,
+`game/engine/playtest.rb`, `game/main.rb`, `game/engine/issues.rb`,
+`game/engine/mapcheck.rb`.
 
 ## B9. Übergreifende UX — Priorität: Hoch
 

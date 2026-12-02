@@ -188,7 +188,7 @@ Maximum" für die Listengröße gibt es nicht — Neu/Löschen bleibt der Weg.
 | Scene_Shop | — | ✅ `XP::Scene_Shop` aus den Defaults; `XPDialogBridge` bindet das Rechenmodul `Shop` an (A10: Engine-Dialog statt 2D-Fenster) |
 | Scene_Name (Namenseingabe) | — | ✅ `XP::Scene_Name` aus den Defaults; `XPDialogBridge` bindet `NameInput` an (A10: Engine-Dialog statt 2D-Fenster) |
 | Scene_Gameover | eigene Szene `Scene_Gameover` (Game-Over-Panel, Taste → Titel) | ✅ |
-| Scene_Debug | — | ❌ |
+| Scene_Debug | — | ❌ (kein Debug-Fenster; B8 setzt im Playtest nur `$DEBUG`, eigene Skripte können darauf reagieren) |
 
 **Standardtexte (`$data_system.words`).** XP hatte einen Teil der
 Beschriftungen fest in den Defaultscripts („New Game", „Play Time", „Buy",
@@ -326,3 +326,7 @@ meldet jede vergessene Stelle.
 - Block-Zonen als 3D-Wände (Kachel-Logik nicht nötig)
 - Hot-reloadbare echte Ruby-Skripte (F5), eigene Projektverwaltung
 - Zufallskämpfe pro Karte mit XP-Würfel, gezielte Kampf-Items mit KO-Reanimierung
+- Playtest-Optionen wie XPs Testlauf, aber mit 3D-Startpunkt (B8): Startkarte,
+  Startposition X/Z und Blickrichtung in Grad, mit/ohne Titelbild, Debug-Modus
+  und Kampf-Test mit gewählter Truppe. XP kannte nur „Testlauf" (mit Titel) und
+  „Kampf-Test" (Truppenauswahl); die freie Startposition im 3D-Raum ist neu.

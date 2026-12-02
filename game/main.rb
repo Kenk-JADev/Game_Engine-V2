@@ -17,6 +17,7 @@ require 'image_loader' unless defined?(ImageLoader)
 require 'pictures' unless defined?(Pictures)
 # B5: Boden-Vorlagen aus dem F9-Register Tilesets.
 require 'tilesets' unless defined?(Tilesets)
+require 'playtest' unless defined?(Playtest)   # B8: Playtest-Optionen (F4)
 
 module Game
   # ---------------------------------------------------------------- Aufbau
@@ -1231,6 +1232,10 @@ end
     @debug_timer = 0.0
     @prompt = nil
     Issues.clear!   # Etappe 18h: Backlog startet pro Session/F5 neu
+    # B8: Playtest-Vorgaben EINMAL lesen und aus der Umgebung nehmen - vor
+    # jeder Verzweigung, damit sie kein Kindprozess erbt und ein F5 sie nicht
+    # wiederholt. Ohne die Variablen bleibt jeder Wert leer/false.
+    Playtest.read_environment! if defined?(Playtest)
 
     # F5 auf dem Titelbildschirm: Szene neu aufbauen, nicht ins Spiel
     # springen (der Modus überlebt das Neuladen von main.rb).
@@ -1271,6 +1276,14 @@ end
                        "direkt geladen (#{Database.map_ids.size} Karten)")
         Rune::Window.title = "#{sys['name'] || env_project} - Rune3D"
         Rune::Input.capture = true
+        # B8: "Titelbild zeigen" nimmt den Titelweg (Neues Spiel/Laden),
+        # aber im gebundenen Projekt. Ohne die Option bleibt der Direktstart.
+        if defined?(Playtest) && Playtest.title?
+          Playtest.apply_debug!
+          enter_title!
+          Scripts.start_main if Scripts.respond_to?(:start_main)
+          return
+        end
       elsif !requested_map.nil?
         playtest_failed("Projekt '#{env_project}' wurde nicht gefunden.")
         return
@@ -1333,7 +1346,11 @@ end
     Textures.register_project
     # Etappe 18l: Terrain-Bau ist nach enter_map gewandert (Kartenwechsel
     # baut es ebenfalls auf, damit Kartengrenze und gemalte Berge stimmen).
-    enter_map(map_id, loaded_map: selected_map, start_override: project_start_for(map_id))
+    # B8: Eine F4-Startposition schlägt den Projektstart; ohne sie bleibt
+    # project_start_for(map_id) unverändert maßgeblich.
+    startvorgabe = project_start_for(map_id)
+    startvorgabe = Playtest.start_override(startvorgabe) if defined?(Playtest)
+    enter_map(map_id, loaded_map: selected_map, start_override: startvorgabe)
     RGSS.setup   # Etappe 19e: $game_*-Globale (RPG-Maker-XP-Schicht)
     ensure_main_scene!   # Etappe 39: $scene für die Main-Fiber-Schleife
     # enter_map läuft beim Kaltstart vor RGSS.setup; dieses ersetzt den
@@ -1345,6 +1362,13 @@ end
     # Opt-in-RGSS-Projektscripte: nach Aufbau von Karte und $game_*-Globalen,
     # vor dem ersten Spielframe, in der Reihenfolge des Script-Editors.
     Scripts.run_startup
+    # B8: Debug-Modus setzt nur $DEBUG (für eigene Skripte) und meldet sich
+    # einmal im Log. Der Kampf-Test startet nach dem Aufbau von Karte und
+    # $game_*, damit Party und Karte vorhanden sind - wie ein Zufallskampf.
+    if defined?(Playtest)
+      Rune::Log.info('Playtest: Debug-Modus aktiv ($DEBUG)') if Playtest.apply_debug!
+      Playtest.start_battle!
+    end
 
     # Intro-Text als Event am Kartenstart (auto-Trigger desselben Effekts).
     @intro = ['Willkommen in Rune3D.  WASD = laufen, Shift = rennen, E = reden.',

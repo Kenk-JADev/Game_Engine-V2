@@ -18,6 +18,7 @@
 // ============================================================================
 
 #include "editor/json.h"
+#include "editor/playtest_options.h"
 
 #include <algorithm>
 #include <string>
@@ -61,6 +62,9 @@ struct EditorSettings {
     int scale = 1;               // Maßstab-Menü: 0 nah, 1 mittel, 2 weit
     int shape = 0;               // B2: 0 Stift, 1 Rechteck, 2 Ellipse
     double grid_step = 1.0;
+
+    // B8: Playtest-Optionen (F4). Ohne Änderung bleibt der Start wie bisher.
+    PlaytestOptions playtest;
 
     // Projektverlauf (neuestes zuerst).
     std::string last_project;
@@ -210,11 +214,14 @@ inline EditorSettings editor_settings_from_json(const JsonValue& root) {
     const std::string last = editor_settings_str(root, "last_project", "");
     if (!last.empty()) editor_settings_note_project(s, last);
 
+    // B8: Playtest-Optionen. Unbrauchbare Angaben ergeben die Vorgabe.
+    s.playtest = playtest_options_from_json(root.find("playtest"));
+
     // Unbekannte Schlüssel mitschreiben, damit nichts verloren geht.
     for (const auto& kv : root.obj) {
         const std::string& k = kv.first;
         if (k == "version" || k == "window" || k == "layout" || k == "view" ||
-            k == "recent_projects" || k == "last_project") {
+            k == "recent_projects" || k == "last_project" || k == "playtest") {
             continue;
         }
         s.extra.push_back(kv);
@@ -259,6 +266,10 @@ inline JsonValue editor_settings_to_json(const EditorSettings& s) {
     view.set("shape", JsonValue::make_num(s.shape, true));
     view.set("grid_step", JsonValue::make_num(s.grid_step));
     root.set("view", std::move(view));
+
+    // B8: nur schreiben, wenn wirklich etwas verstellt ist - eine alte
+    // Einstellungsdatei bleibt dann unverändert.
+    if (s.playtest.changed()) root.set("playtest", playtest_options_to_json(s.playtest));
 
     root.set("last_project", JsonValue::make_str(s.last_project));
     JsonValue recent = JsonValue::make_arr();

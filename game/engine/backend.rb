@@ -55,6 +55,7 @@ module Backend
     'sounds'            => :backend, # prozedurale Sounds
     'state'             => :backend, # GameState (Schalter/Variablen/Self-Switches)
     'system_settings'   => :backend, # B5: F9-Systemdaten -> Startparty/Ton
+    'playtest'          => :backend, # B8: Editor-Startoptionen (ENV) -> Spielstart
     'terrain_api'       => :backend, # Terrain-API (3D)
     'textures'          => :backend, # Textur-Verwaltung
     'tilesets'          => :backend, # B5: F9-Bodenvorlagen -> Terrain

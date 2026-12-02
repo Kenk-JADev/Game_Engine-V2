@@ -1246,7 +1246,8 @@ log/live17h.ps1).
 Datenbank, Sound-Test, Playtest). Die Icons zeichnet der Editor zur
 Laufzeit in GDI (16x16, keine Ressourcen-Datei - wie Texturen/Sounds
 komplett prozedural). Buttons senden dieselben IDs wie das Menü.
-F-Tasten: F1 Hilfe, F2 Eigenschaften, F3 Materialbase, F4 Playtest,
+F-Tasten: F1 Hilfe, F2 Eigenschaften, F3 Materialbase, F4 Playtest
+(Umschalt+F4: Playtest-Optionen, B8),
 F6 Events, F8 Sound-Test, F9 Datenbank, F11 Scripts.
 
 **Zoom:** Mausrad im Viewport = Dolly entlang der Blickrichtung
@@ -1267,6 +1268,39 @@ Projekt-Startkarte. Projekt und Karte werden unverändert über die Wide-CLI
 unbekanntes Projekt mit `--project`-Karte bricht den Playtest ab (F4);
 ohne F4 wählt die Engine das Projekt intern (last_played → erstes) und
 startet auf dem `Scene_Title`.
+
+**Playtest-Optionen (B8):** Umschalt+F4 (oder Datei → „Playtest-Optionen...")
+öffnet `playtest_dialog_win.h`. Rechnung, Prüfung, Argumentbau, Kurzfassung und
+Persistenz stehen portabel in `editor/playtest_options.h`, die Control-Kanten in
+`editor/playtest_layout.h`. Gespeichert wird in `editor_settings.json` unter
+`playtest` — der Schlüssel erscheint nur, wenn etwas vom Standard abweicht, alte
+Dateien bleiben also bytegleich.
+
+Der Editor baut daraus die Spielargumente (`playtest_command_options` in
+`playtest_win.h`): `--project`, `--map`, `--start-x`, `--start-z`,
+`--start-yaw`, `--title`, `--debug`, `--battle <truppe>`. Ohne Optionen ist die
+Kommandozeile bytegleich zum alten Ablauf. `core/win_project_cli.h` verlangt für
+jede Zusatzoption ein `--project`, eine Position immer paarweise (X **und** Z),
+lehnt Duplikate und die Kombination Titel+Kampf ab und reicht Zahlen als Text
+durch (keine Rundung im Editor). Der Spielprozess setzt daraus
+`RUNE_PLAYTEST_MAP/_START_X/_START_Z/_YAW/_TITLE/_DEBUG/_BATTLE` und löscht sie
+wieder, damit ein Kindprozess sie nicht erbt.
+
+`game/engine/playtest.rb` liest diese Variablen **einmal** in `Game.setup` und
+löscht sie sofort: ein Neustart im Spiel (F5) wiederholt die Optionen nicht.
+`Playtest.start_override` überschreibt nur die Startkoordinaten der Karte
+(ohne Position wird dasselbe Objekt zurückgegeben), `apply_debug!` setzt nur
+`$DEBUG` für eigene Skripte, `start_battle!` geht über `Game.battle_start`
+(damit der XP-Szenenwechsel aus S8 erhalten bleibt; ohne `Game` fällt es auf
+`Battle.start` zurück). Der Titelweg läuft nur im gebundenen Projekt und nur
+ohne Kampf-Test. Ein nacktes `game/` ohne Editor-ENV startet unverändert.
+
+Ist die Zielkarte die geladene Editor-Karte, wird sie vorher gespeichert
+(auch bei ausdrücklich gewählter Karte); eine fremde Karte wird nicht
+geschrieben. Das Fenster „Playtest läuft" nennt die aktiven Optionen.
+
+**Geprüft (B8):** `tools/playtest_options_test.cpp` (43),
+`tools/playtest_test.rb`, 10 neue CLI-Verträge in `tools/windows_path_test.cpp`.
 
 **Geprüft:** `ruby -I game/engine tools/weather_test.rb` (22 Checks),
 alle 13 Tests grün, Live-Test log/live17h.ps1 (Toolbar, Zoom,

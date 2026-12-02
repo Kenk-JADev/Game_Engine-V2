@@ -459,6 +459,19 @@ if ($Test) {
     & $TilesetTestExe
     if ($LASTEXITCODE -ne 0) { throw 'C++-Tileset-/Asset-Test fehlgeschlagen' }
 
+    Write-Step 'Playtest-Optionen prüfen (B8) ...'
+    $PlaytestOptExe = Join-Path $BuildDir 'playtest_options_test.exe'
+    $PlaytestOptFlags = @(
+        '-std=c++20', '-O1', '-Wall', '-Wextra', '-Werror', '-Wno-unused-parameter',
+        "-I$ProjectRoot\src", "$ProjectRoot\src\editor\json.cpp",
+        "$ProjectRoot\tools\playtest_options_test.cpp",
+        '-o', $PlaytestOptExe
+    )
+    & $Gcc @PlaytestOptFlags
+    if ($LASTEXITCODE -ne 0) { throw 'playtest_options_test.exe konnte nicht gebaut werden' }
+    & $PlaytestOptExe
+    if ($LASTEXITCODE -ne 0) { throw 'C++-Playtest-Optionen-Test fehlgeschlagen' }
+
     Write-Step 'WAV-Leser und Pitch prüfen (Etappe 21) ...'
     $WavTestExe = Join-Path $BuildDir 'wav_test.exe'
     $WavTestFlags = @(

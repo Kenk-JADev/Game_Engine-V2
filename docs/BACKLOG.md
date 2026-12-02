@@ -538,6 +538,46 @@ Bereiche: `Engine`, `Editor`, `Ruby`, `Tests`, `Werkzeuge`, `Doku`.
 - Gefunden in: Runde 12 (Y4-Nachgang).
 
 ## Erledigt
+### [Editor] Playtest ohne Optionen (nur aktuelle Karte, immer mit Titel) — erledigt (B8)
+- Symptom: F4 startete immer die aktuelle Editor-Karte von deren Startpunkt aus
+  und immer über den Titel. Eine bestimmte Stelle testen hieß hinlaufen; einen
+  Kampf testen hieß Zufallskämpfe provozieren. Debug-Modus gab es nicht.
+- Fix:
+  * `playtest_options.h` (portabel): Kartenwahl (aktuell / Projektstart / feste
+    Karte), Position X/Z, Blick in Grad, Titel, Debug, Kampf-Test mit Truppe;
+    Prüfung (endlich, ±1e6, Position paarweise, Kampf braucht Truppe, Kampf
+    schließt Titel aus), Argumentbau, Klartext-Kurzfassung, JSON-Roundtrip.
+  * `playtest_dialog_win.h` + `playtest_layout.h`: Dialog auf Umschalt+F4 und
+    Datei → „Playtest-Optionen...". Häkchen grauen ihre Felder aus; „Starten"
+    übernimmt und startet, „Nur speichern" übernimmt ohne Start. **F4 bleibt
+    ein Tastendruck** und startet mit den gespeicherten Werten. Eigene
+    Fensterklasse (`...OptionsDlg`), weil `RuneEditorPlaytestDlg` dem
+    Statusfenster mit anderer WndProc gehört.
+  * `win_project_cli.h`: `--start-x/--start-z/--start-yaw/--title/--debug/
+    --battle`, Umsetzung in `RUNE_PLAYTEST_*`. Ohne Optionen bytegleich zum
+    alten Aufruf; Zusatzoptionen brauchen `--project`, Position nur paarweise,
+    keine Duplikate, Titel+Kampf abgewiesen.
+  * `game/engine/playtest.rb` + `game/main.rb`: ENV einmal lesen und löschen
+    (F5 im Spiel wiederholt die Optionen nicht), Startkoordinaten überschreiben,
+    `$DEBUG` setzen, Kampf über `Game.battle_start` (XP-Szenenwechsel S8 bleibt
+    intact). Ein nacktes `game/` ohne ENV startet unverändert.
+  * `editor_settings.h`: Feld `playtest`, geschrieben nur wenn geändert —
+    alte Einstellungsdateien bleiben unverändert.
+  * Statusfenster „Playtest läuft" zeigt die aktiven Optionen; F1 nennt
+    Umschalt+F4.
+- Betroffene Stellen: `src/editor/playtest_options.h`,
+  `src/editor/playtest_layout.h`, `src/editor/playtest_dialog_win.h`,
+  `src/editor/playtest_win.h`, `src/editor/editor_settings.h`,
+  `src/editor/editor_main.cpp`, `src/core/win_project_cli.h`,
+  `game/engine/playtest.rb`, `game/engine/boot.rb`, `game/engine/backend.rb`,
+  `game/main.rb`.
+- Tests: `tools/playtest_options_test.cpp` (43), `tools/playtest_test.rb`,
+  `tools/windows_path_test.cpp` (+10 CLI-Verträge). Neue portable Stufe in
+  `build.ps1` und `.github/workflows/ci.yml`. `backend_test.rb` verlangt die
+  Klassifikation des neuen Moduls (`:backend`) samt `require` in `boot.rb`.
+- Offen: Windows-Pixel-Sichtprüfung des Dialogs und ein echter Kampf-Testlauf
+  (kopflos ist die Rechnung geprüft, nicht die Pixel).
+
 ### [Editor] Tileset ohne Grafikvorschau, Asset-Browser ohne Bild, harte Boden-Kanten — erledigt (B7)
 - Symptom: F7 zeigte nur eine Texturliste und eine quadratische Einzelvorschau —
   kein XP-Kachelraster, keine Terrain-Tags. Der Asset-Browser
@@ -573,7 +613,7 @@ Bereiche: `Engine`, `Editor`, `Ruby`, `Tests`, `Werkzeuge`, `Doku`.
   `src/editor/editor_main.cpp`, `src/gfx/mesh_vertex.h`, `src/gfx/renderer.cpp`,
   `src/world/terrain.cpp`, `src/app.h`, `src/ruby/vm.cpp`,
   `game/engine/tilesets.rb`, `game/main.rb`.
-- Tests: `tools/tileset_test.cpp` (50), `tools/terrain_test.cpp` (68),
+- Tests: `tools/tileset_test.cpp` (50), `tools/terrain_test.cpp` (70),
   `tools/tilesets_test.rb`, `tools/json_test.cpp` (1702). Neue portable Stufe
   in `build.ps1` und `.github/workflows/ci.yml`.
 - Offen: Windows-Pixel-Sichtprüfung von Raster, Vorschau und Drag&Drop (kopflos
