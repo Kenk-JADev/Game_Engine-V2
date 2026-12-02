@@ -1165,7 +1165,9 @@ Blend-Formular).
 `editor/help_dialog_win.h`, `editor/help_layout.h`; B9 Teil 2:
 `editor/document_snapshot.h`, `editor/editor_colors.h`, `editor/colors_layout.h`,
 `editor/colors_dialog_win.h`, `editor/first_run.h`, `editor/first_run_layout.h`,
-`editor/first_run_dialog_win.h`, `editor/script_dialog_win.h`.
+`editor/first_run_dialog_win.h`, `editor/script_dialog_win.h`; Wächter gegen
+Windows-Build-Fehler: `tools/editor_linkage_test.cpp` (liest die echte
+Übersetzungseinheit: Aufruf vor Deklaration, `static` nach `extern`).
 
 ---
 

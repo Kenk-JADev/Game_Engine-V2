@@ -499,7 +499,8 @@ if ($Test) {
     foreach ($case in @(
         @{ Name = 'document_snapshot_test'; Args = @($ProjectRoot) },
         @{ Name = 'editor_colors_test';     Args = @($ProjectRoot) },
-        @{ Name = 'first_run_test';         Args = @() }
+        @{ Name = 'first_run_test';         Args = @() },
+        @{ Name = 'editor_linkage_test';    Args = @($ProjectRoot) }
     )) {
         $exe = Join-Path $BuildDir ($case.Name + '.exe')
         $flags = @(

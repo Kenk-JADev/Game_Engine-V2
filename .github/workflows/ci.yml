@@ -153,6 +153,9 @@ jobs:
             -Wno-missing-field-initializers -Isrc src/editor/json.cpp \
             tools/first_run_test.cpp -o first_run_test
           ./first_run_test
+          g++ -std=c++20 -O2 -Wall -Wextra -Werror -Wno-unused-parameter \
+            -Isrc tools/editor_linkage_test.cpp -o editor_linkage_test
+          ./editor_linkage_test "$GITHUB_WORKSPACE"
 
       - name: XP-Befehlskatalog portabel prüfen (Etappe 44)
         run: |

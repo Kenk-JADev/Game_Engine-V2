@@ -1355,7 +1355,21 @@ leitet den Stand aus Daten ab (`FirstRunFacts`: Projekt, Kartenanzahl,
 Events+NPCs der aktuellen Karte). Nur der Playtest wird gemerkt, weil ein Lauf
 keine Datei hinterlässt. `first_run_auto_open` öffnet das Fenster nach
 `ShowWindow(g.main)`, solange etwas offen und nicht abgestellt ist;
-`first_run_refresh` zieht die Häkchen beim Karten-/Projektwechsel nach.
+`first_run_refresh` zieht die Häkchen beim Karten-/Projektwechsel nach. Die
+Funktion ist **nicht** `static`: `editor_main.cpp` deklariert sie vorwärts, und
+eine `static`-Definition nach einer nicht-statischen Deklaration ist ein
+Compile-Fehler.
+
+**Windows-Build-Wächter (B9):** `tools/editor_linkage_test.cpp` liest
+`editor_main.cpp` so wie der Compiler — mit allen Repo-Headern in der Reihenfolge
+der Einbindung, jede Datei einmal (`#pragma once`) — und prüft zwei Regeln, die
+kein portabler Kerntest und keine Win32-Attrappe sieht: (A) jede freie Funktion
+ist deklariert oder definiert, bevor sie zum ersten Mal aufgerufen wird,
+(B) keine `static`-Definition folgt auf eine nicht-statische Deklaration.
+Klassenmitglieder, Lambdas und qualifizierte Aufrufe bleiben außen vor; der
+Scanner prüft sich selbst gegen kurze Beispielquellen. Anlass waren zwei
+Build-Brüche in B9 Teil 2 (`sc_snapshot`/`sc_push_undo` zu spät deklariert,
+`first_run_refresh` fälschlich `static`).
 
 **Geprüft:** `ruby -I game/engine tools/weather_test.rb` (22 Checks),
 alle 13 Tests grün, Live-Test log/live17h.ps1 (Toolbar, Zoom,

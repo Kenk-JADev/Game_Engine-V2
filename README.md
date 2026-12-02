@@ -229,6 +229,7 @@ ruby tools\lint_repo.rb                        # Repo-Hygiene
 | Undo in F9/F11 | Schnappschuss mit Nebenteilen (Schalter/Variablen), Vertrag gegen beide Quellen | `tools/document_snapshot_test.cpp` |
 | Editor-Farben | 14 Marker-Farben, Standard = bisheriges Bild, Hex, COLORREF, nur Änderungen speichern | `tools/editor_colors_test.cpp` |
 | Geführter Erststart | Vier Schritte aus echten Daten erkannt, Öffnen nur wenn offen | `tools/first_run_test.cpp` |
+| Windows-Build-Wächter | Liest `editor_main.cpp` mit allen Repo-Headern wie der Compiler: Aufruf vor Deklaration, `static` nach `extern` | `tools/editor_linkage_test.cpp` |
 | Materialien/Dateien | Verlustfreier JSON-Baum, unter Windows Handle-Konflikte, Junctions und Hardlinks | `tools/material_test.cpp` |
 | Windows-Projektpfade | UTF-8/UTF-16, Projekt-/Kartenscan, F9-Datei-I/O, F4-Kindprozess, Playtest-CLI (B8) | `tools/windows_path_test.cpp` (`-Test`) |
 | Windows-Karten/F9 | Echte Dateihandles, simulierte Bestätigungen, Konkurrenz, Unicode, Hardlinks und Junctions | `tools/document_store_test.cpp` (`-Test`) |

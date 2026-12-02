@@ -58,7 +58,10 @@ static FirstRunFacts first_run_facts() {
     return facts;
 }
 
-static void first_run_refresh() {
+// Nicht static: editor_main.cpp deklariert die Funktion vorwärts (Karten laden,
+// Kartenbaum, Playtest ziehen die Häkchen nach). Eine static-Definition nach
+// einer nicht-statischen Deklaration ist ein Compile-Fehler.
+void first_run_refresh() {
     if (!g_fr.win) return;
     const FirstRunFacts facts = first_run_facts();
     const FirstRunState& state = g.settings.first_run;

@@ -54,7 +54,7 @@ static const char* slot_name(int i) {
 int main(int argc, char** argv) {
     const std::string root = argc > 1 ? argv[1] : ".";
     std::printf("== Standard = bisheriges Bild ==\n");
-    check("alle 13 Farben haben die bisherigen Konstanten",
+    check("alle 14 Farben haben die bisherigen Konstanten",
           [] {
               const EditorColors frisch;
               const std::uint32_t erwartet[EDITOR_COLOR_COUNT] = {

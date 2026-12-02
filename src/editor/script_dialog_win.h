@@ -65,6 +65,12 @@ void sc_cursor_update();
 bool sc_apply();
 bool sc_save();
 bool sc_reconcile_selection();
+// B9: Die Undo-Helfer stehen weiter unten bei den Struktur-Operationen, werden
+// aber schon von sc_paste/sc_duplicate/sc_move_to benutzt. C++ verlangt die
+// Deklaration VOR dem ersten Aufruf - ohne diese beiden Zeilen baut der
+// Windows-Editor nicht (kopflos geprüft in tools/editor_linkage_test.cpp).
+std::string sc_snapshot();
+void sc_push_undo(const std::string& label, const std::string& before);
 
 void sc_status(const std::string& text) {
     if (g_sc.status) ev_set_text(g_sc.status, text);

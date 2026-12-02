@@ -538,6 +538,41 @@ Bereiche: `Engine`, `Editor`, `Ruby`, `Tests`, `Werkzeuge`, `Doku`.
 - Gefunden in: Runde 12 (Y4-Nachgang).
 
 ## Erledigt
+### [Editor] B9 Teil 2 brach den Windows-Build — erledigt (B9, Nachtrag)
+- Symptom: CI-Lauf zu `d0f33ed` — „Windows-Build (Rune3D + RuneEditor)" scheitert
+  im Schritt „Bauen", die anderen drei Stufen sind grün. Alle portablen Tests
+  liefen durch, die Win32-Attrappen auch: der Fehler steckt erst in der echten
+  Übersetzungseinheit `editor_main.cpp` mit ihren eingebundenen Headern.
+- Ursache (zwei Fehler, beide nur im Windows-Build sichtbar):
+  * `sc_snapshot`/`sc_push_undo` wurden in `script_dialog_win.h` von
+    `sc_paste`/`sc_duplicate`/`sc_move_to` aufgerufen, aber erst 70 Zeilen
+    tiefer definiert — C++ verlangt die Deklaration vor dem ersten Aufruf.
+  * `first_run_refresh` war in `editor_main.cpp` nicht-statisch
+    vorwärtsdeklariert und im Fenster-Header `static` definiert — „was
+    declared 'extern' and later 'static'".
+- Fix: zwei Vorwärtsdeklarationen direkt bei den übrigen `sc_*`-Deklarationen;
+  `first_run_refresh` ist wie `undo_history_refresh` nicht mehr `static`.
+- Neuer Wächter: `tools/editor_linkage_test.cpp` (18) liest `editor_main.cpp`
+  **so wie der Compiler** — mit allen Repo-Headern in der richtigen Reihenfolge,
+  jede Datei einmal — und prüft zwei Regeln: (A) jede freie Funktion ist vor
+  dem ersten Aufruf deklariert, (B) keine `static`-Definition nach einer
+  nicht-statischen Deklaration. Klassenmitglieder, Lambdas und Aufrufe über
+  Objekt/Pfeil/Namensraum bleiben außen vor; der Scanner prüft sich zuerst
+  selbst (neun Prüfungen gegen kurze Beispielquellen).
+- Gegenprobe: beide Fehler einzeln zurückgebaut — der Wächter meldet sie mit
+  Datei und Zeile („erster Aufruf …, Deklaration/Definition erst …" bzw.
+  „static-Definition … nach nicht-statischer Deklaration …").
+- Stolpersteine beim Bau des Wächters (für künftige Scans dieser Art):
+  Include-Zeilen müssen VOR dem Entfernen von Literalen gelesen werden;
+  ein nackter Block `{ … }` braucht einen Rahmen, sonst hebt sein `}` eine
+  Ebene zu viel auf; `std::string s(n, '\0');` im Funktionsrumpf sieht aus wie
+  eine Funktionsdeklaration (most vexing parse) und darf keinen Anker setzen.
+- Betroffene Stellen: `src/editor/script_dialog_win.h`,
+  `src/editor/first_run_dialog_win.h`, `tools/editor_linkage_test.cpp`,
+  `build.ps1`, `.github/workflows/ci.yml`, `README.md`.
+- Offen: unverändert — kontextsensitives F1 je Dialog, Tooltips, Undo über
+  mehrere Dokumente hinweg, Windows-Pixel-Sichtprüfung der neuen Fenster.
+
 ### [Editor] Kein Undo in F9/F11, feste Marker-Farben, kein Einstieg für Neulinge — erledigt (B9, Teil 2)
 - Symptom: In der Datenbank und im Script-Editor gab es kein Strg+Z — ein
   versehentlich gelöschter Eintrag war vor dem Speichern nur durch Neuladen
