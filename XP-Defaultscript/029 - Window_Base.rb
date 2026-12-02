@@ -140,7 +140,7 @@ class Window_Base < Window
   #--------------------------------------------------------------------------
   def draw_actor_level(actor, x, y)
     self.contents.font.color = system_color
-    self.contents.draw_text(x, y, 32, 32, "Lv")
+    self.contents.draw_text(x, y, 32, 32, $data_system.words.level)
     self.contents.font.color = normal_color
     self.contents.draw_text(x + 32, y, 24, 32, actor.level.to_s, 2)
   end

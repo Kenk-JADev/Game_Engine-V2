@@ -216,15 +216,15 @@ class Scene_Battle
     end
     # If guard
     if @active_battler.current_action.basic == 1
-      # Display "Guard" in help window
+      # Display guard in help window
       @help_window.set_text($data_system.words.guard, 1)
       return
     end
     # If escape
     if @active_battler.is_a?(Game_Enemy) and
        @active_battler.current_action.basic == 2
-      # Display "Escape" in help window
-      @help_window.set_text("Escape", 1)
+      # Display escape in help window
+      @help_window.set_text($data_system.words.escape, 1)
       # Escape
       @active_battler.escape
       return
@@ -410,7 +410,7 @@ class Scene_Battle
     # Animation for target
     for target in @target_battlers
       target.animation_id = @animation2_id
-      target.animation_hit = (target.damage != "Miss")
+      target.animation_hit = (target.damage != $data_system.words.miss)
     end
     # Animation has at least 8 frames, regardless of its length
     @wait_count = 8

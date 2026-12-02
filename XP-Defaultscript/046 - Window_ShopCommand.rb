@@ -13,7 +13,8 @@ class Window_ShopCommand < Window_Selectable
     self.contents = Bitmap.new(width - 32, height - 32)
     @item_max = 3
     @column_max = 3
-    @commands = ["Buy", "Sell", "Exit"]
+    @commands = [$data_system.words.buy, $data_system.words.sell,
+                 $data_system.words.exit_shop]
     refresh
     self.index = 0
   end

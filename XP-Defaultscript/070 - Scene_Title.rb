@@ -34,9 +34,9 @@ class Scene_Title
     @sprite = Sprite.new
     @sprite.bitmap = RPG::Cache.title($data_system.title_name)
     # Make command window
-    s1 = "New Game"
-    s2 = "Continue"
-    s3 = "Shutdown"
+    s1 = $data_system.words.new_game
+    s2 = $data_system.words.continue_game
+    s3 = $data_system.words.shutdown
     @command_window = Window_Command.new(192, [s1, s2, s3])
     @command_window.back_opacity = 160
     @command_window.x = 320 - @command_window.width / 2

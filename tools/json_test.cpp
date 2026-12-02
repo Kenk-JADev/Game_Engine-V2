@@ -1428,6 +1428,14 @@ void database_catalog_tests(const std::string& wurzel) {
               hat_feld(12, "party") && hat_feld(12, "title_bgm") &&
               hat_feld(12, "battle_bgm") && hat_feld(12, "gameover_me") &&
               hat_feld(12, "cursor_se") && hat_feld(12, "cancel_se"));
+        {
+            // words ist ein JSON-Objekt (Schlüssel -> Text), keine Liste: die
+            // Defaultscripts lesen daraus $data_system.words.<schluessel>.
+            bool words_json = false;
+            for (const DatabaseFieldSpec& spec : database_area_fields(12))
+                if (std::string(spec.key) == "words") words_json = spec.kind == DatabaseFieldKind::Json;
+            check("Lokalisierung: System pflegt die Begriffe als JSON-Objekt", words_json);
+        }
         check("B5: Animationen sind verdrahtet und pflegen frames/duration/se",
               database_area(9).engine == DatabaseEngineState::Wired &&
               hat_feld(9, "frames") && hat_feld(9, "duration") &&

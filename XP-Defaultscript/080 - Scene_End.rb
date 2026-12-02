@@ -10,9 +10,9 @@ class Scene_End
   #--------------------------------------------------------------------------
   def main
     # Make command window
-    s1 = "To Title"
-    s2 = "Shutdown"
-    s3 = "Cancel"
+    s1 = $data_system.words.to_title
+    s2 = $data_system.words.shutdown
+    s3 = $data_system.words.cancel
     @command_window = Window_Command.new(192, [s1, s2, s3])
     @command_window.x = 320 - @command_window.width / 2
     @command_window.y = 240 - @command_window.height / 2

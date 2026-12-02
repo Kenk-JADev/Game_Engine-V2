@@ -33,8 +33,8 @@ class Window_BattleResult < Window_Base
     self.contents.draw_text(x, 0, cx, 32, @exp.to_s)
     x += cx + 4
     self.contents.font.color = system_color
-    cx = contents.text_size("EXP").width
-    self.contents.draw_text(x, 0, 64, 32, "EXP")
+    cx = contents.text_size($data_system.words.exp).width
+    self.contents.draw_text(x, 0, 64, 32, $data_system.words.exp)
     x += cx + 16
     self.contents.font.color = normal_color
     cx = contents.text_size(@gold.to_s).width

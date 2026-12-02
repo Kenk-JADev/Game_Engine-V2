@@ -731,11 +731,23 @@ module RPG
       @edit_map_id = 1
     end
 
+    # XP-Wortschatz ($data_system.words). Die 20 XP-Felder stehen zuerst;
+    # danach folgt die Rune3D-Erweiterung für die Beschriftungen, die XP in den
+    # Defaultscripts fest verdrahtet hatte ("New Game", "Play Time", "Buy"...).
+    # Sie sind jetzt genauso Daten: database.json -> system.words überschreibt
+    # sie, und die Defaultscripts lesen sie über $data_system.words. Damit ist
+    # die Oberfläche übersetzbar, ohne eine einzige Szene umzuschreiben -
+    # und der Text steht weiter im Script-Editor (F11), nicht in main.rb.
     class Words
       include Assignable
       attr_accessor :gold, :hp, :sp, :str, :dex, :agi, :int, :atk, :pdef,
                     :mdef, :weapon, :armor1, :armor2, :armor3, :armor4,
                     :attack, :skill, :guard, :item, :equip
+      # Rune3D-Erweiterung (kein RGSS1-Feld): Beschriftungen der XP-Fenster.
+      attr_accessor :level, :exp, :next_exp, :equipment, :playtime, :steps,
+                    :buy, :sell, :exit_shop, :possession, :fight, :escape,
+                    :miss, :new_game, :continue_game, :shutdown, :save,
+                    :status, :end_game, :cancel, :to_title
 
       def initialize
         @gold = 'G'
@@ -758,6 +770,28 @@ module RPG
         @guard = 'Verteidigung'
         @item = 'Item'
         @equip = 'Ausrüstung'
+        # Rune3D-Erweiterung: deutsche Vorgaben statt der englischen Originale.
+        @level = 'Lv'
+        @exp = 'EXP'
+        @next_exp = 'Nächste'
+        @equipment = 'Ausrüstung'
+        @playtime = 'Spielzeit'
+        @steps = 'Schritte'
+        @buy = 'Kaufen'
+        @sell = 'Verkaufen'
+        @exit_shop = 'Verlassen'
+        @possession = 'Im Besitz'
+        @fight = 'Kämpfen'
+        @escape = 'Flucht'
+        @miss = 'Daneben'
+        @new_game = 'Neues Spiel'
+        @continue_game = 'Fortsetzen'
+        @shutdown = 'Beenden'
+        @save = 'Speichern'
+        @status = 'Status'
+        @end_game = 'Spiel beenden'
+        @cancel = 'Abbrechen'
+        @to_title = 'Zum Titel'
       end
     end
 

@@ -369,6 +369,11 @@ inline const std::vector<DatabaseFieldSpec>& database_area_fields(int index) {
             database_text("gameover_me", "Game-Over-Klang (ME)"),
             database_text("cursor_se", "Cursor-Klang (SE)"),
             database_text("cancel_se", "Abbruch-Klang (SE)"),
+            // Lokalisierung: die XP-Beschriftungen stehen als Daten hier und
+            // werden von den Defaultscripts über $data_system.words gelesen.
+            // Objekt statt Liste, weil jeder Schlüssel ein Text ist. Der Platz
+            // am Ende lässt die bestehenden Feldreihenfolgen unangetastet.
+            database_json("words", "Begriffe (JSON-Objekt: Schlüssel -> Text)"),
         },
     };
     const int safe = index < 0 || index >= DATABASE_AREA_COUNT ? 0 : index;
