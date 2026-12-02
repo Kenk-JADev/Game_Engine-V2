@@ -299,14 +299,26 @@ class Interpreter
     end
 
     # Etappe 20e: der Laden blockiert, bis das Fenster schließt (XP 302).
+    # XP wartet auf das Ruf-Flag (shop_calling), nicht nur auf das offene
+    # Fenster: zwischen Befehl und Szenenwechsel ist noch kein Fenster offen.
     if @shop_wait
-      return if defined?(Shop) && Shop.active?
+      wartet = if defined?(XPDialogBridge) && XPDialogBridge.aktiv?
+                 XPDialogBridge.shop_wartet?
+               else
+                 defined?(Shop) && Shop.active?
+               end
+      return if wartet
       @shop_wait = false
     end
 
     # Etappe 20e: Namenseingabe blockiert wie der Laden (XP 303).
     if @name_wait
-      return if defined?(NameInput) && NameInput.active?
+      wartet = if defined?(XPDialogBridge) && XPDialogBridge.aktiv?
+                 XPDialogBridge.name_wartet?
+               else
+                 defined?(NameInput) && NameInput.active?
+               end
+      return if wartet
       @name_wait = false
     end
 
@@ -494,9 +506,24 @@ class Interpreter
       when 'name_input'   # Etappe 20e (XP 303): Held umbenennen
         max = cmd['max'] || NameInput::STANDARD_MAX
         abbruch = cmd['cancel'] != false
-        # A5: Steht Scene_Name, gehört ihr der Frame (Zeichenraster mit
-        # Umlauten). Sie öffnet/schließt NameInput selbst, das Warten bleibt.
-        if defined?(Scene_Name)
+        # XP-Weg: wie command_303 nur Game_Temp füllen. XP::Scene_Map#update
+        # ruft call_name und wechselt auf XP::Scene_Name, dessen Fenster aus
+        # dem Script-Editor kommen. Das Warten übernimmt name_wartet?.
+        if defined?(XPDialogBridge) && XPDialogBridge.aktiv?
+          held = RGSS.data_id(:actors, cmd['actor'] || cmd['name'])
+          if held
+            $game_temp.name_calling = true
+            $game_temp.name_actor_id = held
+            $game_temp.name_max_char = max
+            @name_wait = true
+            return
+          end
+          # Unbekannter Held: XP setzt die Flags dann auch nicht (command_303
+          # prüft $data_actors) - melden und weiterlaufen statt hängen.
+          Rune::Log.warn("Namenseingabe: Held '#{cmd['actor'] || cmd['name']}' unbekannt")
+        elsif defined?(Scene_Name)
+          # A5: Steht Scene_Name, gehört ihr der Frame (Zeichenraster mit
+          # Umlauten). Sie öffnet/schließt NameInput selbst, das Warten bleibt.
           szene = Scene_Name.new(cmd['actor'] || cmd['name'],
                                  max: max, cancel: abbruch)
           @name_wait = NameInput.active?
@@ -509,8 +536,21 @@ class Interpreter
         end
         return if @name_wait
       when 'shop'   # Etappe 20e (XP 302): Laden öffnen, blockiert bis Shop.close
-        # A5: Scene_Shop statt Fenster, wenn die Szene geladen ist.
-        if defined?(Scene_Shop)
+        # XP-Weg: wie command_302 nur Game_Temp füllen (Waren im XP-Format
+        # [typ, id, preisart, preis]). XP::Scene_Map#update ruft call_shop und
+        # wechselt auf XP::Scene_Shop - die Fenster kommen aus dem Script-Editor.
+        if defined?(XPDialogBridge) && XPDialogBridge.aktiv?
+          waren = Array(cmd['goods']).filter_map { |w| ware_als_xp(w) }
+          if waren.empty?
+            Rune::Log.warn('Laden: keine gültige Ware im Befehl')
+          else
+            $game_temp.shop_calling = true
+            $game_temp.shop_goods = waren
+            @shop_wait = true
+            return
+          end
+        elsif defined?(Scene_Shop)
+          # A5: Scene_Shop statt Fenster, wenn die Szene geladen ist.
           szene = Scene_Shop.new(cmd['goods'])
           @shop_wait = Shop.active?
           # Leere/ungültige Warenliste: Laden bleibt zu, Welt läuft weiter.
@@ -1222,6 +1262,32 @@ class Interpreter
   # Etappe 20d (XP 129, Kommando "Mitglieder ändern"): add/remove. XP kennt
   # nur add/remove; alles andere landet im Issue-Backlog, damit ein Tippfehler
   # im Karteneditor nicht still das Team umbaut.
+  # Eine Ware des JSON-Befehls in das XP-Format [typ, id, preisart, preis]
+  # (command_302). Der JSON-Befehl nennt Items beim Namen/bei der String-ID;
+  # XP braucht den Integer-Index. 'weapon'/'armor' wählen den Warentyp, ohne
+  # Angabe gilt Item (wie bisher). 'price' gesetzt = eigener Preis (preisart 1),
+  # sonst Datenbankpreis (preisart 0). Unbekannte Ware -> nil (fällt raus).
+  def ware_als_xp(ware)
+    return nil unless ware.is_a?(Hash)
+
+    typ = case ware['kind'].to_s.strip.downcase
+          when 'weapon' then 1
+          when 'armor'  then 2
+          else 0
+          end
+    sammlung = { 0 => :items, 1 => :weapons, 2 => :armors }[typ]
+    schluessel = ware['item'] || ware['id'] || ware['name']
+    index = RGSS.data_id(sammlung, schluessel)
+    if index.nil?
+      Rune::Log.warn("Interpreter: Laden-Ware '#{schluessel}' nicht in der Datenbank")
+      Issues.report('Interpreter', "Laden-Ware '#{schluessel}' nicht in der Datenbank")
+      return nil
+    end
+    preis = ware['price']
+    preisart = preis.nil? || preis.to_s.strip.empty? ? 0 : 1
+    [typ, index, preisart, preis.to_i]
+  end
+
   def mitglied(cmd)
     modus = cmd.key?('mode') ? cmd['mode'].to_s.strip.downcase : 'add'
     modus = 'add' if modus.empty?

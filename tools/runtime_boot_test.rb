@@ -674,12 +674,28 @@ Dir.mktmpdir('rune-laufzeit-') do |root|
           $project_name == 'dorf' && $scene.is_a?(Scene_Title) &&
           $scene.instance_variable_get(:@projekt) == 'dorf'
       end
+      check('gepacktes Spiel holt die XP-Defaults aus scripts.json (ohne XP-Defaultscript/)') do
+        # Das Paket enthält nur game/ - keine XP-Defaultscript/ im Repo. Die
+        # 90 Defaults müssen aus der Projekt-JSON kommen, sonst wäre ein
+        # ausgeliefertes Spiel ohne XP-Oberfläche.
+        !File.directory?(File.join(root, 'XP-Defaultscript')) &&
+          XPBoot.loaded? && XPBoot.scenes_loaded? && Scripts.main_code?
+      end
       check('Neues Spiel startet die Startkarte mit Hindernissen und Events') do
         Rune::Input.keys = [:enter]
         runtime_frame(0.016)
         Rune::Input.keys = []
         scene = Game.instance_variable_get(:@scene)
-        Game.instance_variable_get(:@mode) == :game && $scene.is_a?(Scene_Map) &&
+        # Die Vorlage scripts.json trägt alle 90 XP-Defaults. Damit lädt ein
+        # gepacktes Spiel (nur game/, kein XP-Defaultscript/) die XP-Szenen aus
+        # der Projekt-JSON - wie XP aus Scripts.rxdata. Die Startkarte ist dann
+        # XP::Scene_Map, ohne XP-Quelle bleibt es die Engine-Scene_Map.
+        karte_ok = if Game.xp_szene_quelle?
+                     defined?(XP::Scene_Map) && $scene.is_a?(XP::Scene_Map)
+                   else
+                     $scene.is_a?(Scene_Map)
+                   end
+        Game.instance_variable_get(:@mode) == :game && karte_ok &&
           Game.map_id == 'dorf' && scene.root.children.any? { |n| n.name.start_with?('ed_') } &&
           Rune::Physics.solid_count.positive? && Game.events.size == 6 && Rune::Input.captured?
       ensure

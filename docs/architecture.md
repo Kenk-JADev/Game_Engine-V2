@@ -1891,6 +1891,91 @@ CRuby gefahren — **CI (Ruby 3.4.13) fährt ihn grün**.
 Renderung nicht verifizierbar. Die XP-Untermenüs (Equip/Status) haben die
 Helden-API, ihre Vollständigkeit ist aber erst am Fenster geprüft.
 
+### Wem gehören die 90 Defaults? (`XPBoot`, nicht `run_startup`)
+
+**Eine Quelle, ein Ladevorgang.** `XPBoot.load!` liest die Defaults aus der
+besten Quelle — zuerst die `xp_default`-Einträge der Projekt-`scripts.json`
+(wie XP `Scripts.rxdata`, im F11-Editor editierbar und im gepackten Spiel
+vorhanden), sonst `XP-Defaultscript/` im Repo — und hängt **danach** seine
+Brücken an (`BlankMap`, `FigureSprite`, `XPActor`, `XPBattleBridge`,
+`XPDialogBridge`).
+
+`Scripts.run_startup` evaluiert darum **keine** `xp_default`-Einträge mehr.
+Der frühere zweite Durchlauf war ein echter Fehler: er überschrieb die
+gerade installierten Brücken mit dem XP-Original (gemessen:
+`XP::Scene_Battle#main` wechselte von `xp_scenes.rb:152` auf `Section043`)
+und erzeugte doppelte `XP::Game_*`-Klassen neben den top-level `Game_*`.
+Betroffen war **jedes neue Projekt**, denn der Editor legt alle 90 Defaults
+mit `autoload` an. `run_startup` fährt jetzt nur die Projekt-Scripts — die
+dürfen die Defaults bewusst überschreiben, weil sie danach laufen.
+
+**Import ist inkrementell (`tools/xp_scripts_import.rb`).** `merge` ergänzt
+nur **fehlende** Defaults und fasst vorhandene Einträge nie an (Code, Name,
+`autoload` bleiben bytegleich) — das ist der Custom-Code-Schutz für ein im
+F11-Editor überschriebenes Default. Ein Projekt mit nur `089 - Main` bekommt
+so die übrigen 89; früher brach der Import ab, sobald *ein* Default da war,
+weshalb er praktisch nie wirkte. Nur `000`–`089` zählen als Default (ein
+Projekt-Script `100 - Mein Zeug` behält seinen Platz), ein Default wird auch
+am Namen erkannt, `089 - Main` bleibt letzter Eintrag und wird nicht doppelt
+angelegt. Vorlage `game/data` und Demo `projekte/dorf` tragen jetzt alle 90
+(92 Einträge mit den zwei Projekt-Scripts).
+
+**Tests.** `tools/xp_default_owner_test.rb` (11 Checks an der echten Kette:
+Brücke überlebt `run_startup`, keine doppelten `XP::Game_*`, Blankwerte und
+Helden-API bleiben wirksam, Entwickler-Override gewinnt),
+`tools/xp_scripts_test.rb` (Import: inkrementell, idempotent, Custom-Code
+bytegleich), `tools/runtime_boot_test.rb` (gepacktes Spiel ohne
+`XP-Defaultscript/` lädt die Defaults aus der JSON).
+
+### Laden und Namenseingabe über die XP-Szenen (`XPDialogBridge`)
+
+XP trennt Befehl und Oberfläche, und genau dieser Weg wird jetzt benutzt:
+
+1. Der JSON-Befehl `shop`/`name_input` füllt nur `Game_Temp` — wie
+   `command_302/303`: `shop_calling` + `shop_goods` (XP-Form
+   `[typ, id, preisart, preis]`), `name_calling` + `name_actor_id` +
+   `name_max_char`. Keine Engine-Szene wird hart gesetzt.
+2. `XP::Scene_Map#update` (unverändertes Default) sieht das Flag und ruft
+   `call_shop`/`call_name`: Flag löschen, `$scene = Scene_Shop/Scene_Name.new`.
+   Die Kartenschleife endet über `break if $scene != self`.
+3. `XPDialogBridge` hängt an `XP::Scene_Shop#main`/`XP::Scene_Name#main` und
+   öffnet die Rechenmodule `Shop`/`NameInput`; danach zurück auf
+   `XP::Scene_Map`, wie in XP.
+
+**Warten auf das Flag, nicht auf das Fenster.** Zwischen Befehl und
+Szenenwechsel ist noch kein Fenster offen. XP hält den Interpreter am
+Ruf-Flag an (`Interpreter 1`), darum wartet der Engine-Interpreter über
+`XPDialogBridge.shop_wartet?`/`name_wartet?` auf *Flag gesetzt **oder**
+Dialog offen*. Nur auf `Shop.active?` zu warten ließe das Event zu früh
+weiterlaufen.
+
+**IDs und Preise.** Der JSON-Befehl nennt Waren beim Namen/bei der String-ID,
+XP beim Integer-Index: `ware_als_xp` übersetzt über `RGSS.data_id`, zurück
+löst `RGSS.data_key` auf. `price` gesetzt = eigener Preis (`preisart` 1),
+sonst Datenbankpreis (`preisart` 0) — die Datenbank bleibt die Wahrheit.
+`kind: 'weapon'/'armor'` wählt den XP-Warentyp 1/2. Beachte: das Rechenmodul
+`Shop` verkauft bislang nur Items; Waffen/Rüstungen im Laden sind ein
+eigener Backlog-Punkt.
+
+**Oberfläche.** `Game.shop_modal?`/`name_modal?` fragen jetzt beide Seiten:
+steht `XP::Scene_Shop`/`XP::Scene_Name` (auch eine Entwickler-Unterklasse),
+gehört der Frame der XP-Szene und die Engine zeichnet ihren Dialog nicht
+daneben. Bewusste Abweichung (A10): die 2D-Fenster werden nicht über die
+3D-Welt gezeichnet, der Engine-Dialog ist die Oberfläche — Ablauf, Warten
+und Rückkehr sind der XP-Ablauf.
+
+**Fallback und Custom-Code.** `XPDialogBridge.aktiv?` verlangt geladene
+Szenen **und** `XP::Scene_Map`; ohne XP-Quelle (nacktes `game/`) bleibt der
+bisherige Engine-Weg unverändert. `install!` läuft nach den Defaults und vor
+`Scripts.run_startup`, ein Projekt-Override von `Scene_Shop#main` gewinnt.
+Leere Warenliste oder unbekannter Held öffnen kein Fenster, sondern gehen
+zurück zur Karte — kein leeres Fenster, an dem niemand vorbeikommt.
+
+**Tests.** `tools/xp_dialog_test.rb` (27 Checks: Übersetzung beider
+Richtungen, Befehl setzt Flags, Warten vor/nach dem Szenenwechsel, echtes
+`call_shop`/`call_name`, Rückkehr zur Karte, Fallback, Override),
+`tools/xp_battle_test.rb` (Modal-Fragen gegen Engine- und XP-Szene).
+
 **$game_temp:** `message_text/message_proc/common_event_id/player_passable/
 transition_processing/...` - flüchtig pro `RGSS.reset!`, das jetzt
 `Game.enter_map` ruft (Kartenwechsel/F5/Playtest: Sprites, Fenster und

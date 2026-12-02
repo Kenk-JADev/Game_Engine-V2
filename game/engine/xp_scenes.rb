@@ -225,3 +225,126 @@ module XPBattleBridge
     true
   end
 end
+
+# ============================================================================
+#  Laden und Namenseingabe: Ablauf und Fenster aus den XP-Defaultscripts
+#
+#  XP trennt Befehl und Oberfläche: command_302/303 füllen nur Game_Temp
+#  (shop_calling/shop_goods, name_calling/name_actor_id/name_max_char),
+#  Scene_Map#update ruft call_shop/call_name und wechselt die Szene, und
+#  Scene_Shop/Scene_Name bauen die Fenster (Window_ShopBuy, Window_NameEdit).
+#  Genau dieser Weg wird hier benutzt - die Engine hängt sich an dieselben
+#  Stellen, statt eine eigene Szene hart zu verdrahten.
+#
+#  Rechenarbeit bleibt Engine: Shop (Gold, Preise, Inventar) und NameInput
+#  (Zeichen, Bestätigung). Sie sind die eine Wahrheit, die Fenster zeigen nur.
+#
+#  Bewusste Abweichung (A10): die 2D-Fenster werden nicht über die 3D-Welt
+#  gezeichnet; der Shop-/Namensdialog der Engine ist die Oberfläche. Ablauf,
+#  Warten und Rückkehr zur Karte sind der XP-Ablauf.
+#
+#  Custom-Code: install! läuft nach den Defaults und VOR Scripts.run_startup -
+#  ein Projekt, das Scene_Shop#main überschreibt, gewinnt wie in XP.
+# ============================================================================
+module XPDialogBridge
+  # XP-Warentyp -> Sammlung der Rune3D-Datenbank (0 Item, 1 Waffe, 2 Rüstung).
+  WARENTYP = { 0 => :items, 1 => :weapons, 2 => :armors }.freeze
+
+  module_function
+
+  # Steht der XP-Weg? Nur wenn die XP-Szenen geladen sind UND XP::Scene_Map
+  # da ist - dessen #update ruft call_shop/call_name und wechselt die Szene.
+  # Sonst (nacktes game/, XP-Quelle fehlt) bleibt der Engine-Weg zuständig.
+  def aktiv?
+    defined?(::XPBoot) && ::XPBoot.scenes_loaded? &&
+      defined?(::XP) && ::XP.const_defined?(:Scene_Map)
+  rescue StandardError
+    false
+  end
+
+  # Hängt die Engine an XP::Scene_Shop#main und XP::Scene_Name#main.
+  # Idempotent; ohne die Szenen passiert nichts (Engine-Fallback).
+  def install!
+    ok = false
+    if defined?(::XP) && ::XP.const_defined?(:Scene_Shop)
+      ::XP::Scene_Shop.class_eval { def main = XPDialogBridge.laden }
+      ok = true
+    end
+    if defined?(::XP) && ::XP.const_defined?(:Scene_Name)
+      ::XP::Scene_Name.class_eval { def main = XPDialogBridge.namenswahl }
+      ok = true
+    end
+    ok
+  end
+
+  # XP-Warenliste [[typ, id, preisart, preis], ...] in die Engine-Form
+  # [{'item' => String-ID, 'price' => n}]. preisart 0 = Datenbankpreis (dann
+  # kein 'price', Shop nimmt den DB-Preis), 1 = eigener Preis aus dem Befehl.
+  # Die Rune3D-Datenbank bleibt die Quelle der Wahrheit (RGSS.data_key löst
+  # den XP-Index auf die String-ID auf).
+  def waren_aus_xp(liste)
+    Array(liste).filter_map do |ware|
+      next nil unless ware.is_a?(Array) && ware.size >= 2
+
+      sammlung = WARENTYP[ware[0].to_i]
+      next nil unless sammlung
+
+      id = ::RGSS.data_key(sammlung, ware[1])
+      next nil if id.nil?
+
+      eintrag = { 'item' => id }
+      eintrag['price'] = ware[3].to_i if ware[2].to_i == 1 && ware[3]
+      eintrag
+    end
+  end
+
+  # XP::Scene_Shop#main. Der Befehl hat Game_Temp.shop_goods gefüllt; hier
+  # öffnet der Engine-Laden. Ist keine gültige Ware da, öffnet er nicht und
+  # die Karte läuft weiter (kein leeres Fenster, an dem niemand vorbeikommt).
+  def laden
+    waren = waren_aus_xp($game_temp.respond_to?(:shop_goods) ? $game_temp.shop_goods : [])
+    ::Shop.start(waren) if defined?(::Shop)
+    zurueck_zur_karte unless defined?(::Shop) && ::Shop.active?
+    nil
+  end
+
+  # XP::Scene_Name#main. Game_Temp.name_actor_id ist der XP-Index des Helden;
+  # NameInput braucht die Rune3D-ID. Unbekannter Held: kein Fenster, zurück.
+  def namenswahl
+    temp = $game_temp
+    held = ::RGSS.data_key(:actors, temp ? temp.name_actor_id : nil)
+    max = temp && temp.name_max_char.to_i.positive? ? temp.name_max_char : nil
+    ok = defined?(::NameInput) &&
+         ::NameInput.start(held, max: max || ::NameInput::STANDARD_MAX)
+    zurueck_zur_karte unless ok
+    nil
+  end
+
+  # Wie XP nach Scene_Shop/Scene_Name: zurück auf die Karte. Die Karte ist
+  # eine neue XP::Scene_Map (XP macht genau das), damit Spriteset und
+  # Nachrichtenfenster frisch aufgebaut werden.
+  def zurueck_zur_karte
+    return nil unless defined?(::XP) && ::XP.const_defined?(:Scene_Map)
+
+    $scene = ::XP::Scene_Map.new
+    nil
+  end
+
+  # Wartet der Befehl noch? XP hält den Interpreter an, solange das Ruf-Flag
+  # gesetzt ist (Interpreter 1) - erst Scene_Map#call_shop löscht es. Darum
+  # zählt hier beides: Flag gesetzt ODER Dialog offen. Ohne das würde das
+  # Event weiterlaufen, bevor die Szene überhaupt gewechselt hat.
+  def shop_wartet?
+    temp = $game_temp
+    return false unless temp
+
+    temp.shop_calling || (defined?(::Shop) && ::Shop.active?)
+  end
+
+  def name_wartet?
+    temp = $game_temp
+    return false unless temp
+
+    temp.name_calling || (defined?(::NameInput) && ::NameInput.active?)
+  end
+end

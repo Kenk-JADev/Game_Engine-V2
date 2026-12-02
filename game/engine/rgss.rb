@@ -259,6 +259,9 @@ module RGSS
     attr_accessor :battle_turn, :battle_event_flags, :battle_abort
     attr_accessor :battle_main_phase, :battleback_name, :forcing_battler
     attr_accessor :shop_calling, :shop_id
+    # XP 302: die Warenliste des Befehls. XP::Scene_Shop liest sie für
+    # Window_ShopBuy - ohne dieses Feld wäre der XP-Laden leer.
+    attr_accessor :shop_goods
     attr_accessor :name_calling, :name_actor_id, :name_max_char
     attr_accessor :menu_calling, :menu_beep, :save_calling, :debug_calling
     attr_accessor :player_transferring, :player_new_map_id
@@ -295,6 +298,7 @@ module RGSS
       @forcing_battler = nil
       @shop_calling = false
       @shop_id = 0
+      @shop_goods = []
       @name_calling = false
       @name_actor_id = 0
       @name_max_char = 0

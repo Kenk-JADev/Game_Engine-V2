@@ -126,6 +126,19 @@ ohne Doppelmenü, Begegnung → Kampfszene, ein Interpreter).
 3D-Welt, Kampfübergang). Details: `docs/architecture.md`
 („Default-Karte und Kampf: wer verarbeitet was").
 
+**Nachtrag — Defaults im Projekt und Laden/Namenseingabe über XP:** Alle 90
+Defaults stehen in der Projekt-`scripts.json` (Vorlage + Demo, 92 Einträge);
+`XPScriptsImport.merge` ergänzt nur fehlende und lässt überschriebene
+Defaults bytegleich (Custom-Code). `XPBoot` besitzt das Laden —
+`Scripts.run_startup` evaluiert keine Defaults mehr, denn der zweite
+Durchlauf überschrieb die installierten Brücken (`XP::Scene_Battle#main`)
+und erzeugte doppelte `XP::Game_*`-Klassen. Laden/Namenseingabe laufen jetzt
+den XP-Weg: `Game_Temp` → `Scene_Map#call_shop/call_name` →
+`XP::Scene_Shop`/`XP::Scene_Name` (`XPDialogBridge`), Warten am Ruf-Flag,
+Rückkehr zur Karte; ohne XP-Quelle bleibt der Engine-Weg. Geprüft:
+`xp_default_owner_test` (11), `xp_dialog_test` (27), `xp_scripts_test`,
+`xp_battle_test` (+6), `runtime_boot_test` (gepacktes Spiel).
+
 ## A1. Datenmodell `$data_*` und `RPG::*` — Priorität: Hoch — ✅ umgesetzt
 
 **Stand:** Das kanonische RGSS1-Datenmodell ist vorhanden

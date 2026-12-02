@@ -102,8 +102,8 @@ XP hat **92 Top-Level-Ereignis-Codes** (101–355 plus 601–603). Rune3D hat
 | XP | Code | Rune3D | Status |
 |---|---|---|---|
 | Kampf starten | 301 | `battle` | ✅ (ohne Ergebniszweige) |
-| Shop | 302 | `shop` (R30) mit `goods` (item/price) + Laden-Fenster (`UI.shop`) | ✅ Kaufen/Verkaufen, halber Preis beim Verkauf, Gold/Inventar wie XP; bewusst: unbegrenzter Bestand, Esc geht erst zurück zu den Waren |
-| Namenseingabe | 303 | `name_input` (R30) mit NameInput-Fenster (`UI.name_input`) | ⚠️ A-Z/a-z/0-9/Leerzeichen, `max` 1–16 (Default 8), Esc nur bei `cancel`; Umlaute fehlen (Tasten lesen Ein-Zeichen-Namen) |
+| Shop | 302 | `shop` (R30) mit `goods` (item/price/kind); mit XP-Quelle über `Game_Temp.shop_goods` → `XP::Scene_Shop` (`XPDialogBridge`), sonst Laden-Fenster (`UI.shop`) | ✅ Kaufen/Verkaufen, halber Preis beim Verkauf, Gold/Inventar wie XP; bewusst: unbegrenzter Bestand, Esc geht erst zurück zu den Waren |
+| Namenseingabe | 303 | `name_input` (R30); mit XP-Quelle über `Game_Temp.name_actor_id/name_max_char` → `XP::Scene_Name` (`XPDialogBridge`), sonst NameInput-Fenster (`UI.name_input`) | ⚠️ A-Z/a-z/0-9/Leerzeichen, `max` 1–16 (Default 8), Esc nur bei `cancel`; Umlaute fehlen (Tasten lesen Ein-Zeichen-Namen) |
 | HP ändern | 311 | `actor_hp` (R28) + `heal` | ✅ Ziel `alle` oder ein Actor, vorzeichenbehaftet (negativ = Schaden), geklemmt auf 0..Max; Operand const oder `source=variable` + `src` (R43) |
 | SP ändern | 312 | `actor_sp` (R28) | ✅ wie `actor_hp`, Rune3D nennt das Feld `mp` (XP: SP); Operand const/Variable (R43) |
 | Zustand ändern | 313 | `state` (R42) | ✅ Ziel `alle`/Held, Zustand per ID oder Name, `mode` add/remove, `turns` optional; Zustände hängen am Helden (Spielstand, Menü) und wandern in den Kampf |
@@ -185,8 +185,8 @@ Maximum" für die Listengröße gibt es nicht — Neu/Löschen bleibt der Weg.
 | Scene_File / Save / Load | Slots im Menü | ✅ sinngemäß |
 | Scene_End (Beenden) | — | ❌ |
 | Scene_Battle | `XP::Scene_Battle` besitzt den Szenen-Lebenszyklus (`XPBattleBridge`, S8): Kampf aus `$game_temp`-Flags starten, in Frames warten, `battle_proc` mit XP-Code 0/1/2, zurück zur Karte. Simulation/Zeichnung: `battle.rb` (3D, A6-Mathematik) | ⚠️ 3D-Kampf statt 2D-Spriteset_Battle/Kampffenster (bewusst, A10); Sichtprüfung Windows offen |
-| Scene_Shop | — | ❌ |
-| Scene_Name (Namenseingabe) | — | ⚠️ als Fenster `UI.name_input` (R30), keine eigene Szene |
+| Scene_Shop | — | ✅ `XP::Scene_Shop` aus den Defaults; `XPDialogBridge` bindet das Rechenmodul `Shop` an (A10: Engine-Dialog statt 2D-Fenster) |
+| Scene_Name (Namenseingabe) | — | ✅ `XP::Scene_Name` aus den Defaults; `XPDialogBridge` bindet `NameInput` an (A10: Engine-Dialog statt 2D-Fenster) |
 | Scene_Gameover | eigene Szene `Scene_Gameover` (Game-Over-Panel, Taste → Titel) | ✅ |
 | Scene_Debug | — | ❌ |
 
@@ -247,7 +247,7 @@ Maximum" für die Listengröße gibt es nicht — Neu/Löschen bleibt der Weg.
 | `Graphics/Input/Audio`, `Sprite/Window/Viewport/Bitmap` | ✅ | ⚠️ kein Bitmap-Dateiladen, kein freeze/transition, Audio ohne Pitch |
 | `$scene` + Szenen | ✅ (Scripts können Szenen stellen) | ⚠️ Engine-Takt statt eigener Hauptschleife |
 | Tilemap/Plane | — | ❌ bewusst (3D-Terrain ersetzt Kachel-Ebenen) |
-| XP-Defaultscripts (90 Dateien) direkt nutzbar | Manifest `game/engine/xp_manifest.rb` (S1): Reihenfolge, Stufen, Engine-Konflikte; 51 Klassenrümpfe laden isoliert, 38 brauchen RGSS-Grafik, 089 Main gesperrt; 000–004 durch Engine-Wrapper ersetzt, API-Vertrag in `tools/xp_contract_test.rb` (S2); Etappe 28: F11 zeigt alle 90 Defaults, Start lädt sie im Namensraum `XP`, Fehler im Backtrace-Fenster. **Der Spielablauf läuft jetzt aus den XP-Dateien**: `XP::Scene_Map` ist die Default-Karte, `XP::Scene_Battle` besitzt den Kampf-Lebenszyklus (`XPBattleBridge`), UI-Deferral für Menü/Titel/Text. Projekt-Overrides gewinnen (Defaults vor `Scripts.run_startup`) | ⚠️ Kern läuft (B-XP, S7/S8-Verzahnung); offen: alle 90 Defaults in `scripts.json` des Projekts (`XPScriptsImport` hat noch keine Aufrufer), Shop-/Namenseingabe-Text auf XP, Windows-Sichtprüfung |
+| XP-Defaultscripts (90 Dateien) direkt nutzbar | Manifest `game/engine/xp_manifest.rb` (S1): Reihenfolge, Stufen, Engine-Konflikte; 51 Klassenrümpfe laden isoliert, 38 brauchen RGSS-Grafik, 089 Main gesperrt; 000–004 durch Engine-Wrapper ersetzt, API-Vertrag in `tools/xp_contract_test.rb` (S2); Etappe 28: F11 zeigt alle 90 Defaults, Start lädt sie im Namensraum `XP`, Fehler im Backtrace-Fenster. **Der Spielablauf läuft jetzt aus den XP-Dateien**: `XP::Scene_Map` ist die Default-Karte, `XP::Scene_Battle` besitzt den Kampf-Lebenszyklus (`XPBattleBridge`), UI-Deferral für Menü/Titel/Text. Projekt-Overrides gewinnen (Defaults vor `Scripts.run_startup`) | ✅ Kern läuft (B-XP, S7/S8-Verzahnung). **Alle 90 Defaults stehen in der Projekt-`scripts.json`** (Vorlage + Demo, 92 Einträge); `XPScriptsImport.merge` ergänzt inkrementell und lässt vorhandene/überschriebene Defaults bytegleich. `XPBoot` besitzt das Laden, `Scripts.run_startup` evaluiert keine Defaults mehr (der zweite Durchlauf überschrieb die Brücken). Laden/Namenseingabe laufen über `Game_Temp` → `Scene_Map#call_shop/call_name` → `XP::Scene_Shop/Scene_Name` (`XPDialogBridge`). Offen: Windows-Sichtprüfung |
 
 ---
 

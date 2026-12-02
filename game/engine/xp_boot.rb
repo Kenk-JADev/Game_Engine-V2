@@ -62,6 +62,8 @@ module XPBoot
     # S8: die XP-Kampfszene auf den 3D-Kampf der Engine binden. Direkt nach den
     # Defaults und VOR Scripts.run_startup - Projekt-Overrides gewinnen danach.
     XPBattleBridge.install! if defined?(XPBattleBridge)
+    # Laden/Namenseingabe ebenso: Ablauf und Fenster aus den XP-Szenen.
+    XPDialogBridge.install! if defined?(XPDialogBridge)
     true
   end
 

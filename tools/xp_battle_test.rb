@@ -426,5 +426,61 @@ check('XP-Aufruf dreht, wenn die Engine den Frame nicht gefahren hat') do
   (warte_stand(i) - (1.0 - 1.0 / 40.0)).abs < 1e-9
 end
 
+# --- Laden/Namenseingabe: wem gehoert die Oberflaeche? ---------------------
+# shop_modal?/name_modal? entscheiden, ob die Engine ihren Dialog zeichnet.
+# Steht eine XP-Szene aus dem Script-Editor, gehoert ihr der Frame - sonst
+# kaeme der Engine-Dialog neben die XP-Szene.
+module XP
+  class Scene_Shop; end
+  class Scene_Name; end
+end
+# Shop/NameInput sind hier Attrappen: nur active? zaehlt fuer die Modal-Frage.
+module Shop
+  @offen = false
+  class << self
+    attr_accessor :offen
+    def active? = @offen
+  end
+end
+module NameInput
+  @offen = false
+  class << self
+    attr_accessor :offen
+    def active? = @offen
+  end
+end
+puts '== Laden/Namenseingabe: XP-Szene besitzt die Oberflaeche =='
+check('shop_modal? ist aus, solange kein Laden offen ist') do
+  Shop.offen = false
+  Game.shop_modal? == false
+end
+check('shop_modal? ist an, wenn die Engine den Laden zeigt') do
+  Shop.offen = true
+  $scene = nil
+  Game.shop_modal? == true
+end
+check('shop_modal? ist aus, wenn XP::Scene_Shop die Oberflaeche hat') do
+  Shop.offen = true
+  $scene = XP::Scene_Shop.new
+  Game.shop_modal? == false
+end
+check('name_modal? ist aus, wenn XP::Scene_Name die Oberflaeche hat') do
+  NameInput.offen = true
+  $scene = XP::Scene_Name.new
+  Game.name_modal? == false
+end
+check('name_modal? ist an, wenn die Engine die Namenseingabe zeigt') do
+  NameInput.offen = true
+  $scene = nil
+  Game.name_modal? == true
+end
+check('Engine-Szene behaelt die Oberflaeche (Fallback unveraendert)') do
+  Shop.offen = true
+  $scene = Object.new
+  Game.shop_modal? == true
+end
+Shop.offen = false
+NameInput.offen = false
+
 puts "XP-BATTLE: #{$fail} Fehler"
 exit($fail.zero? ? 0 : 1)

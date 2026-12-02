@@ -799,6 +799,56 @@ Bereiche: `Engine`, `Editor`, `Ruby`, `Tests`, `Werkzeuge`, `Doku`.
   `game/engine/graphics.rb` (`RPG::Cache`), `docs/architecture.md`
   („Default-Karte und Kampf: wer verarbeitet was").
 
+## XP-Defaults im Projekt + Laden/Namenseingabe über XP — ✅ erledigt
+
+- **Ownership-Fehler behoben:** `Scripts.run_startup` evaluierte Einträge mit
+  `xp_default` ein zweites Mal in den Namensraum `XP`. `XPBoot` hatte sie
+  schon geladen und seine Brücken angehängt — der zweite Durchlauf
+  überschrieb `XP::Scene_Battle#main` der `XPBattleBridge` mit dem Original
+  (Quelle wechselte von `xp_scenes.rb:152` auf `Section043`) und erzeugte
+  doppelte `XP::Game_*`-Klassen. Das betraf jedes neue Projekt, denn der
+  Editor legt alle 90 Defaults an. Defaults laufen jetzt nur in `XPBoot`,
+  `run_startup` fährt nur Projekt-Scripts (die danach bewusst überschreiben
+  dürfen); `XP_BLOCKED` und der tote `:xp`-Zweig sind weg.
+- **Import inkrementell:** `XPScriptsImport.merge` ergänzt nur fehlende
+  Defaults und lässt vorhandene bytegleich (Custom-Code-Schutz für ein im
+  F11-Editor überschriebenes Default). Ein Projekt mit nur `089 - Main`
+  bekommt die übrigen 89 — früher brach der Import ab, sobald ein Default da
+  war, weshalb er nie wirkte. Nur `000`–`089` zählen als Default, Erkennung
+  auch am Namen, kein Doppel-Main, Main bleibt letzter Eintrag.
+- **Vorlage + Demo** tragen alle 90 Defaults (92 Einträge); die drei
+  bisherigen Einträge sind bytegleich erhalten, `089` bleibt die eigene
+  Rune3D-Fassung. Damit zeigt F11 alle 90 und ein gepacktes Spiel (nur
+  `game/`) lädt die XP-Szenen aus der JSON — wie XP aus `Scripts.rxdata`.
+- **Laden/Namenseingabe auf XP:** Befehl füllt `Game_Temp`
+  (`shop_calling`/`shop_goods`, `name_calling`/`name_actor_id`/`name_max_char`),
+  `XP::Scene_Map#update` ruft `call_shop`/`call_name`, `XPDialogBridge` bindet
+  `Shop`/`NameInput` an `XP::Scene_Shop#main`/`XP::Scene_Name#main` und geht
+  zurück zur Karte. `Game_Temp.shop_goods` fehlte bisher ganz. Gewartet wird
+  auf das Ruf-Flag **oder** den offenen Dialog (XP hält am Flag an; nur auf
+  `Shop.active?` zu warten ließe das Event zu früh weiterlaufen).
+  `shop_modal?`/`name_modal?` erkennen jetzt auch die XP-Szenen, damit die
+  Engine ihren Dialog nicht danebenzeichnet. Warenübersetzung JSON ↔ XP
+  (`[typ, index, preisart, preis]`) über `RGSS.data_id`/`data_key`; `price`
+  gesetzt = eigener Preis, sonst Datenbankpreis.
+- **Fallback bleibt:** ohne XP-Quelle (`XPDialogBridge.aktiv?` falsch) läuft
+  der bisherige Engine-Weg unverändert; leere Warenliste/unbekannter Held
+  öffnen kein Fenster, sondern gehen zurück zur Karte.
+- Tests: `tools/xp_default_owner_test.rb` neu (11 Checks, echte Kette),
+  `tools/xp_dialog_test.rb` neu (27 Checks inkl. echtem `call_shop`/`call_name`),
+  `xp_scripts_test` (inkrementell/idempotent/Custom-Code), `xp_battle_test`
+  (+6 Modal-Checks), `runtime_boot_test` (gepacktes Spiel lädt Defaults aus
+  der JSON; Startkarte ist jetzt `XP::Scene_Map` statt Engine-`Scene_Map`).
+  WASI `--all` 76 OK/7 bekannte Grenzen.
+- Offen: `Shop` verkauft nur Items — Waffen/Rüstungen im Laden sind ein
+  eigener Punkt. Windows-Sichtprüfung der XP-Dialoge steht weiter aus.
+- Betroffene Stellen: `game/engine/scripts.rb` (Ownership),
+  `game/engine/xp_scenes.rb` (`XPDialogBridge`), `game/engine/xp_boot.rb`
+  (`install!`), `game/engine/interpreter.rb` (`ware_als_xp`, XP-Zweige,
+  Wartelogik), `game/engine/rgss.rb` (`shop_goods`), `game/main.rb`
+  (`shop_modal?`/`name_modal?`), `tools/xp_scripts_import.rb`,
+  `game/data/scripts.json`, `projekte/dorf/data/scripts.json`.
+
 ### [Engine] Spielstand ohne RGSS-Zustand, Slot-Vorschau ohne Gesichter, touch nicht atomar — erledigt (A9)
 - Symptom: Gespeichert wurden nur Karte/Position/Schalter/Variablen/Party;
   `$game_system`-Musik/Optionen, Bildschirmton, Wetter und Bilder (231-235)

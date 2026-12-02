@@ -727,16 +727,34 @@ end
   # A5: Die alten modalen Fenster (UI.shop/UI.name_input) bleiben der Fallback.
   # Steht die zugehörige Szene, gehört ihr der Frame - sonst würden beide
   # dieselben Tasten sehen und der Laden doppelt gezeichnet.
+  # Der eingebaute Shop-Dialog ist die Oberfläche (A10: keine 2D-Fenster über
+  # der 3D-Welt). Hat eine Szene die Oberfläche selbst, gehört ihr der Frame.
+  # Das gilt für die Engine-Szene UND für XP::Scene_Shop aus dem Script-Editor -
+  # sonst zeichnete die Engine ihren Dialog neben die XP-Szene.
   def self.shop_modal?
     return false unless defined?(Shop) && Shop.active?
 
-    !(defined?(Scene_Shop) && $scene.is_a?(Scene_Shop))
+    !szene_besitzt_shop?
+  end
+
+  def self.szene_besitzt_shop?
+    return true if defined?(Scene_Shop) && $scene.is_a?(Scene_Shop)
+    return true if defined?(XP) && XP.const_defined?(:Scene_Shop) && $scene.is_a?(XP::Scene_Shop)
+
+    false
   end
 
   def self.name_modal?
     return false unless defined?(NameInput) && NameInput.active?
 
-    !(defined?(Scene_Name) && $scene.is_a?(Scene_Name))
+    !szene_besitzt_name?
+  end
+
+  def self.szene_besitzt_name?
+    return true if defined?(Scene_Name) && $scene.is_a?(Scene_Name)
+    return true if defined?(XP) && XP.const_defined?(:Scene_Name) && $scene.is_a?(XP::Scene_Name)
+
+    false
   end
 
   def self.menu_items
