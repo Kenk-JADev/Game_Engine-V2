@@ -49,6 +49,7 @@
 #include "core/sound.h"
 #include "core/win_path.h"
 #include "core/win_project_cli.h"
+#include "editor/asset_catalog.h"
 #include "editor/atomic_file_win.h"
 #include "editor/json.h"
 #include "editor/database_form.h"

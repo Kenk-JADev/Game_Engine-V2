@@ -22,9 +22,16 @@
 //  decode_image_wic definiert sind (wie event_asset_browser_win.h).
 // ============================================================================
 
+// WICHTIG: Diese Datei wird INNERHALB von namespace rune::editor eingebunden.
+// asset_catalog.h und texture_preview.h öffnen selbst einen Namespace und
+// müssen deshalb schon auf Dateiebene eingebunden sein (editor_main.cpp tut
+// das oben bei den übrigen portabeln Headern). Hier stehen sie nur als
+// Erinnerung/Dokumentation - #pragma once macht den zweiten Include zum No-Op.
 #include "editor/asset_catalog.h"
 #include "editor/texture_preview.h"
 
+// Ebenso: shellapi.h/commdlg.h sind System-Header und gehören auf Dateiebene
+// (editor_main.cpp bindet sie ganz oben ein).
 #include <shellapi.h>
 #include <commdlg.h>
 

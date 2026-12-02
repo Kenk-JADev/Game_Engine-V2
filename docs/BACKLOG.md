@@ -578,6 +578,19 @@ Bereiche: `Engine`, `Editor`, `Ruby`, `Tests`, `Werkzeuge`, `Doku`.
   in `build.ps1` und `.github/workflows/ci.yml`.
 - Offen: Windows-Pixel-Sichtprüfung von Raster, Vorschau und Drag&Drop (kopflos
   ist die Rechnung geprüft, nicht die Pixel).
+- Nachtrag (Buildfehler, behoben): Der erste Windows-Lauf scheiterte, weil
+  `graphic_browser_win.h` INNERHALB von `namespace rune::editor` eingebunden
+  wird und sein `#include "editor/asset_catalog.h"` dort zum ersten Mal zog —
+  der Header öffnet selbst einen Namespace, also entstand
+  `rune::editor::rune::editor::AssetEntry` und alle Namen waren unsichtbar.
+  Fix: `asset_catalog.h` auf Dateiebene vorziehen (`#pragma once` macht den
+  zweiten Include zum No-Op). Damit das nicht erst nach einem 5-Minuten-
+  Windows-Lauf auffällt, prüft `tools/lint_repo.rb` jetzt portabel, ob ein
+  Header, der einen eigenen Namespace öffnet, zum ersten Mal innerhalb eines
+  Namespace-Blocks eingebunden wird (mittelbare Includes eingeschlossen,
+  bereits auf Dateiebene eingebundene Header zählen als abgedeckt).
+  Regel für neue Win32-Header: portable Header mit eigenem Namespace immer
+  oben in `editor_main.cpp` einbinden, nie nur im Win32-Header.
 
 ### [Editor] F9 konnte die XP-Lernliste einer Klasse nicht pflegen — erledigt (B5/B9)
 - Symptom: `classes[].learnings` wirkte zwar in der Engine (`Party.lernen_bei_stufe`,

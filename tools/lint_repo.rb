@@ -232,6 +232,78 @@ puts '== Grundausstattung =='
   end
 end
 
+# ------------------------------------- 7b. Includes innerhalb eines Namespace
+# Manche Editor-Header werden absichtlich INNERHALB von namespace rune::editor
+# eingebunden (sie definieren Funktionen darin, ohne den Namespace zu öffnen).
+# Gefährlich ist nur ein Header, der SELBST einen Namespace öffnet oder einen
+# System-Header einbindet: beim ersten Include innerhalb eines Blocks entsteht
+# rune::editor::rune::editor bzw. rune::editor::std und der Build scheitert.
+# #pragma once macht einen zweiten Include zum No-Op - deshalb gilt: ein
+# riskanter Header muss schon auf Dateiebene (auch mittelbar) eingebunden sein.
+puts '== Namespace-Header innerhalb eines Namespace (B7) =='
+
+# Alle mittelbar eingebundenen Projekt-Header einer Datei.
+def header_huelle(pfad, gesehen = {})
+  return gesehen if gesehen[pfad] || !File.file?(pfad)
+
+  gesehen[pfad] = true
+  File.readlines(pfad, encoding: 'utf-8').each do |zeile|
+    treffer = zeile.match(/^\s*#include\s+"([^"]+)"/)
+    header_huelle(File.join('src', treffer[1]), gesehen) if treffer
+  end
+  gesehen
+rescue StandardError
+  gesehen
+end
+
+# Öffnet die Datei auf Dateiebene einen eigenen Namespace? Genau das verschachtelt
+# sich zu rune::editor::rune::editor. System-Header werden hier nicht geprüft:
+# die mitgelieferten Win32-Header werden im Repo schon immer auch innerhalb des
+# Blocks eingebunden und vertragen das (Include-Guards, extern "C").
+def riskanter_header?(pfad)
+  return false unless File.file?(pfad)
+
+  File.readlines(pfad, encoding: 'utf-8').any? { |z| z.match?(/^namespace\s+[\w:]+\s*\{/) }
+rescue StandardError
+  false
+end
+
+namespace_include_fehler = 0
+Dir.glob('src/**/*.cpp').sort.each do |p|
+  zeilen = File.readlines(p, encoding: 'utf-8')
+  offen = 0
+  sicher = {}
+  gemeldet = {}
+  zeilen.each_with_index do |zeile, i|
+    if (treffer = zeile.match(/^\s*#include\s+"([^"]+)"/))
+      pfad = File.join('src', treffer[1])
+      if offen.zero?
+        header_huelle(pfad, sicher)
+      elsif !gemeldet[pfad]
+        neu_riskant = header_huelle(pfad).keys.select do |h|
+          riskanter_header?(h) && !sicher[h]
+        end
+        if neu_riskant.any?
+          gemeldet[pfad] = true
+          namespace_include_fehler += 1
+          fehler("#{p}:#{i + 1}: #{treffer[1]} zieht #{neu_riskant.first} herein " \
+                 '(öffnet einen eigenen Namespace), ' \
+                 'ist aber auf Dateiebene noch nicht eingebunden - bitte vorziehen')
+        end
+        header_huelle(pfad, sicher)
+      end
+    end
+    # Nur Namespaces auf Dateiebene zählen (Einrückung 0), nicht lokale Blöcke.
+    offen += 1 if zeile.match?(/^namespace\s+[\w:]+\s*\{/)
+    offen -= 1 if offen.positive? && zeile.match?(/^\}\s*\/\/\s*namespace/)
+  end
+rescue StandardError
+  next
+end
+if namespace_include_fehler.zero?
+  ok('kein Namespace-Header zum ersten Mal innerhalb eines Namespace eingebunden')
+end
+
 # ------------------------------------------------------------ 8. Auffälliges
 puts '== Auffälliges (Info) =='
 dateien.each do |p|
