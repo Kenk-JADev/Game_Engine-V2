@@ -130,6 +130,15 @@ jobs:
             -Isrc src/editor/json.cpp tools/playtest_options_test.cpp -o playtest_options_test
           ./playtest_options_test
 
+      - name: Undo-Verlauf und Kürzel-Übersicht portabel prüfen (B9)
+        run: |
+          g++ -std=c++20 -O2 -Wall -Wextra -Werror -Wno-unused-parameter \
+            -Isrc tools/undo_history_test.cpp -o undo_history_test
+          ./undo_history_test
+          g++ -std=c++20 -O2 -Wall -Wextra -Werror -Wno-unused-parameter \
+            -Isrc tools/shortcut_catalog_test.cpp -o shortcut_catalog_test
+          ./shortcut_catalog_test "$GITHUB_WORKSPACE"
+
       - name: XP-Befehlskatalog portabel prüfen (Etappe 44)
         run: |
           g++ -std=c++20 -O2 -Wall -Wextra -Werror \

@@ -538,6 +538,43 @@ Bereiche: `Engine`, `Editor`, `Ruby`, `Tests`, `Werkzeuge`, `Doku`.
 - Gefunden in: Runde 12 (Y4-Nachgang).
 
 ## Erledigt
+### [Editor] Undo ohne sichtbaren Verlauf, Kürzel nur teilweise dokumentiert — erledigt (B9, Teil 1)
+- Symptom: Strg+Z wirkte, aber niemand sah, WAS der nächste Schritt zurücknimmt —
+  die Stapel hielten anonyme Karten-Schnappschüsse. Mehrere Schritte zurück
+  hieß blind oft drücken. Die Kürzel standen verstreut: ein Teil im F1-Text,
+  ein Teil in Menüzeilen, ein Teil nur im Code; F1 war eine MessageBox ohne
+  Scrollen und ohne Suche.
+- Fix:
+  * `undo_history.h` (portabel): benannte Schritte, Limit 50, Redo-Zweig
+    verfällt bei neuer Änderung, gleicher Stand erzeugt keinen Schritt.
+    Zeilen (neueste zuerst, danach die wiederholbaren) und ein Plan je Zeile,
+    damit „bis hierhin" genau die richtige Anzahl Schritte ausführt.
+  * 22 Aufrufstellen benannt („Boden gemalt", „Event angelegt", „Objekt mit
+    Pfeiltaste verschoben" …); Statuszeile nennt den Namen.
+  * `undo_history_win.h`: modusloses Fenster (Strg+Umschalt+H, Ansicht-Menü),
+    Doppelklick springt bis zur Zeile. Bricht ab, wenn offene Eingaben erst
+    übernommen werden müssen - das Fenster zeigt dann den echten Stand.
+    Kartenwechsel leert auch ein offenes Fenster.
+  * `shortcut_catalog.h` (portabel): 45 Kürzel in 7 Gruppen mit Kontext
+    (Editor / 3D-Ansicht / F6 / F11 / Mal-Modus). `help_text.h` enthält den
+    bisherigen Bedienungstext wortgleich, `help_dialog_win.h` zeigt beides in
+    zwei Reitern; Umschalt+F1 öffnet direkt die Kürzel, Suchfeld filtert.
+  * Bewusst **Strg+Umschalt+H** für den Verlauf, nicht Strg+Umschalt+Z:
+    Letzteres erwarten viele als „Wiederholen".
+- Betroffene Stellen: `src/editor/undo_history.h`,
+  `src/editor/undo_history_win.h`, `src/editor/shortcut_catalog.h`,
+  `src/editor/help_text.h`, `src/editor/help_dialog_win.h`,
+  `src/editor/help_layout.h`, `src/editor/editor_main.cpp`.
+- Tests: `tools/undo_history_test.cpp` (26), `tools/shortcut_catalog_test.cpp`
+  (21, Vertrag gegen `editor_main.cpp`). Neue portable Stufe in `build.ps1`
+  und `.github/workflows/ci.yml`.
+- Gegenproben: erfundene Menü-Kennung und ein fehlender F7-Eintrag werden
+  gemeldet; die Alias-Falle (`current` und `out` dieselbe Variable) wurde erst
+  durch den Test sichtbar und ist behoben. Der F-Tasten-Vertrag prüfte anfangs
+  nur F12, weil F1..F11 in einer Tabelle stehen - jetzt zählt auch `case VK_Fn:`.
+- Offen: Undo in F9 (Datenbank) und F11 (Script-Editor); Windows-Pixel-
+  Sichtprüfung der beiden neuen Fenster.
+
 ### [Editor] Playtest ohne Optionen (nur aktuelle Karte, immer mit Titel) — erledigt (B8)
 - Symptom: F4 startete immer die aktuelle Editor-Karte von deren Startpunkt aus
   und immer über den Titel. Eine bestimmte Stelle testen hieß hinlaufen; einen

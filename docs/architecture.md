@@ -1302,6 +1302,29 @@ geschrieben. Das Fenster „Playtest läuft" nennt die aktiven Optionen.
 **Geprüft (B8):** `tools/playtest_options_test.cpp` (43),
 `tools/playtest_test.rb`, 10 neue CLI-Verträge in `tools/windows_path_test.cpp`.
 
+**Hilfe und Verlauf (B9):** F1 öffnet `help_dialog_win.h` — ein modusloses
+Fenster mit den Reitern „Bedienung" und „Tastenkürzel" (Umschalt+F1 springt
+direkt dorthin). Der Bedienungstext liegt jetzt portabel in `editor/help_text.h`
+(wortgleich aus dem früheren MessageBox-Aufruf übernommen), die Kürzel in
+`editor/shortcut_catalog.h`: 45 Einträge in 7 Gruppen, je mit Kontext und — wo
+vorhanden — der Menü-Kennung. `tools/shortcut_catalog_test.cpp` prüft den
+Katalog gegen `editor_main.cpp`: jede Kennung muss definiert und behandelt
+sein, jede ausgewertete F-Taste dokumentiert. Die Suche filtert über Kürzel,
+Wirkung und Kontext (ASCII-Faltung, Umlaute bytegleich).
+
+Undo/Redo hält jetzt benannte Schritte (`editor/undo_history.h`): Schnappschuss
+der ganzen Karte plus Klartext-Name, Limit 50, Redo-Zweig verfällt bei neuer
+Änderung, und ein Schnappschuss, der dem obersten gleicht, erzeugt keinen
+Schritt. `undo_history_rows` liefert die Anzeige (neueste zuerst, danach die
+wiederholbaren), `undo_history_plan` zu einer Zeile die genaue Anzahl Undo-
+bzw. Redo-Schritte. Das Fenster „Verlauf" (Strg+Umschalt+H, Ansicht-Menü) führt
+diese Schritte einzeln aus und bricht ab, sobald `undo_action` wegen offener
+Eingaben ablehnt. `current` und `out` dürfen dieselbe Variable sein — der Kern
+sichert den Ausgangszustand, bevor er das Ergebnis schreibt.
+
+**Geprüft (B9):** `tools/undo_history_test.cpp` (26),
+`tools/shortcut_catalog_test.cpp` (21).
+
 **Geprüft:** `ruby -I game/engine tools/weather_test.rb` (22 Checks),
 alle 13 Tests grün, Live-Test log/live17h.ps1 (Toolbar, Zoom,
 Wetter-Dialog schreibt JSON, Sound-Dialog, Playtest-Prozess +

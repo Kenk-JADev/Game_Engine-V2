@@ -1096,21 +1096,45 @@ Blend-Formular).
   (Mindestgröße, Scrollen, Fokus-Nachführung) — ✅ F2, F6, F7, F9, F11 und
   „Neue Karte" (F11 per Reflow statt Scrollleisten; alle portabel geprüft).
 - **Undo/Redo durchgängig:** über Splats/Höhe/NPCs/Events/Befehle/Datenbank
-  (heute Karte 50 Schritte); sichtbarer Verlauf, Strg+Z/Y überall.
+  (Karte 50 Schritte); sichtbarer Verlauf, Strg+Z/Y überall.
+  - ✅ **Sichtbarer Verlauf mit Namen** (Strg+Umschalt+H oder Ansicht →
+    „Verlauf (Rückgängig)…"): jeder Schritt heißt jetzt Klartext („Boden
+    gemalt", „Event angelegt", „Objekt mit Pfeiltaste verschoben" — 22
+    Aufrufstellen benannt). Das Fenster zeigt oben, was Strg+Z als Nächstes
+    zurücknimmt, darunter die wiederholbaren Schritte; Doppelklick oder
+    „Bis hierhin rückgängig" führt genau so viele Schritte aus, wie die Zeile
+    entfernt ist. Die Statuszeile nennt den Namen statt nur „Rückgängig".
+    Ein Schnappschuss, der dem obersten gleicht, erzeugt keinen Schritt mehr
+    (kein leeres Undo nach einem Klick ohne Wirkung). Portabel in
+    `editor/undo_history.h`, geprüft in `tools/undo_history_test.cpp` (26).
+  - ✅ Kartenbezogen vollständig (Splats, Höhe, Objekte, NPCs, Events, Seiten,
+    Befehle, Karten-Eigenschaften) — der Schnappschuss ist die ganze Karte.
+  - **Offen:** Undo in der Datenbank (F9) und im Script-Editor (F11); dort
+    gilt weiter nur das jeweilige Feld-eigene Rückgängig, nicht Strg+Z/Y.
 - **Benutzereinstellungen:** ✅ Layout, zuletzt geöffnetes Projekt (Verlauf mit
   8 Einträgen), Maßstab, Werkzeug und Raster persistieren (`editor_settings.json`,
   siehe B1); Farben offen.
-- **Tastenkürzel wie XP** wo möglich (ohne bestehende F-Belegung zu brechen);
-  Kürzel-Übersicht in F1.
+- ✅ **Tastenkürzel-Übersicht in F1:** F1 ist kein MessageBox-Klotz mehr,
+  sondern ein modusloses Fenster mit zwei Reitern — „Bedienung" (der bisherige
+  Text, jetzt scrollbar) und „Tastenkürzel" (45 Einträge in 7 Gruppen mit
+  Suchfeld über Kürzel, Wirkung und Kontext). Umschalt+F1 öffnet direkt die
+  Liste. Quelle ist `editor/shortcut_catalog.h`; `tools/shortcut_catalog_test.cpp`
+  (21) prüft den Katalog **gegen editor_main.cpp**: jede genannte Menü-Kennung
+  muss definiert und behandelt sein, und jede F-Taste, die der Editor
+  auswertet, muss dokumentiert sein (mit Gegenprobe belegt).
+- **Offen:** weitere XP-Kürzel, wo sie ohne Bruch der F-Belegung passen.
 - **Hilfen:** F1 kontextsensitiv, Tooltips, geführter Erststart (Projekt anlegen,
-  erste Karte, erstes Event, Playtest).
+  erste Karte, erstes Event, Playtest). ✅ F1 als Fenster mit Reitern und Suche
+  (siehe oben); Kontextbezug, Tooltips und Erststart offen.
 - **Sprache:** durchgehend Deutsch, klare Begriffe (Ereignis/Schalter/Variable/
   Self-Switch wie XP), keine technischen Rohbegriffe in der Oberfläche.
 - **Moderne Controls:** Manifest für aktuelle Windows-Optik (✅), konsistente
   Schriften/Abstände, Fokus-Rechtecke, Tastatur-Navigation in Listen.
 
 **Dateien:** `main_layout.h`, `event_layout.h`, `RuneEditor.exe.manifest`,
-`editor_main.cpp`, `document_store_win.h`.
+`editor_main.cpp`, `document_store_win.h`; B9 neu: `editor/undo_history.h`,
+`editor/undo_history_win.h`, `editor/shortcut_catalog.h`, `editor/help_text.h`,
+`editor/help_dialog_win.h`, `editor/help_layout.h`.
 
 ---
 

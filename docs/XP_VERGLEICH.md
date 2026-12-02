@@ -326,6 +326,10 @@ meldet jede vergessene Stelle.
 - Block-Zonen als 3D-Wände (Kachel-Logik nicht nötig)
 - Hot-reloadbare echte Ruby-Skripte (F5), eigene Projektverwaltung
 - Zufallskämpfe pro Karte mit XP-Würfel, gezielte Kampf-Items mit KO-Reanimierung
+- Sichtbarer Undo-Verlauf mit benannten Schritten und Sprung über mehrere
+  Schritte (B9). XP hatte Undo nur je Editor-Bereich und ohne Verlaufsliste.
+- Kürzel-Übersicht mit Suche in F1 (B9), gruppiert nach Kontext — XP zeigte
+  Kürzel nur verstreut in Menüs und der Hilfe.
 - Playtest-Optionen wie XPs Testlauf, aber mit 3D-Startpunkt (B8): Startkarte,
   Startposition X/Z und Blickrichtung in Grad, mit/ohne Titelbild, Debug-Modus
   und Kampf-Test mit gewählter Truppe. XP kannte nur „Testlauf" (mit Titel) und

@@ -104,8 +104,12 @@
 #include "editor/object_props_form.h"
 #include "editor/placement_form.h"
 #include "editor/playtest_guard.h"
+#include "editor/help_layout.h"
+#include "editor/help_text.h"
 #include "editor/playtest_layout.h"
 #include "editor/playtest_options.h"
+#include "editor/shortcut_catalog.h"
+#include "editor/undo_history.h"
 #include "editor/playtest_win.h"
 #include "editor/project_scan_win.h"
 #include "editor/terrain_preview.h"
@@ -161,6 +165,8 @@ enum {
     ID_MENU_EDIT_DELETE   = 135,
     ID_MENU_LOG       = 136,   // B8: Log-Ansicht (letzte Logzeilen, Schwere-Filter)
     ID_MENU_PLAYTEST_OPTIONS = 137, // B8: Playtest-Optionen (Umschalt+F4)
+    ID_MENU_SHORTCUTS = 138,   // B9: Kürzel-Übersicht (Umschalt+F1)
+    ID_MENU_UNDO_HISTORY = 139,// B9: sichtbarer Undo-Verlauf (Strg+Umschalt+Z)
     ID_MENU_MAP_BASE  = 200,   // dynamische Karten-Einträge danach
 
     IDC_PREFAB_LIST   = 3001,
@@ -486,8 +492,8 @@ struct Editor {
     double marker_start_x = 0.0, marker_start_z = 0.0;
     float marker_anchor_x = 0.0f, marker_anchor_z = 0.0f;
     // Z8: Schnappschüsse der GANZEN Karte (vor Aktion), nicht nur objects.
-    std::vector<std::string> undo_stack;
-    std::vector<std::string> redo_stack;
+    // B9: mit Klartext-Namen je Schritt (sichtbarer Verlauf, undo_history.h).
+    UndoHistory undo;
     float grid = 1.0f;
     bool dirty = false;
 
@@ -791,7 +797,12 @@ void maptree_new_group(int nach_zeile);       // B3: Gruppe (Ordner) anlegen
 bool apply_props_from_dlg();
 bool apply_new_from_dlg();
 void push_undo();
+void push_undo(const std::string& label);
 void push_undo_text(std::string text);
+void push_undo_text(const std::string& label, std::string text);
+void undo_history_refresh();          // B9: Verlaufs-Fenster nachziehen
+void open_undo_history_dialog();      // B9
+void open_help_dialog(int page);      // B9: 0 = Bedienung, 1 = Tastenkürzel
 void undo_action();
 void redo_action();
 void edit_cut_marker();    // B2: Bearbeiten-Menü (Definition bei den Marker-Aktionen)
@@ -2305,8 +2316,8 @@ bool load_map(int index, bool departure_checked = false) {
     g.map_disk_text = std::move(snapshot.bytes);
     // Schnappschüsse gehören zur vorherigen Karte und dürfen deren Objekte
     // niemals in die neu geladene Karte zurückschreiben.
-    g.undo_stack.clear();
-    g.redo_stack.clear();
+    undo_history_clear(g.undo);
+    undo_history_refresh();   // B9: offenes Verlaufs-Fenster zeigt keine alte Karte
 
     // Terrain neu erzeugen (rechteckige Karten: width/height, alt: size).
     // Etappe 18d: regen_terrain behandelt Ein-Textur- und Splat-Boden.
@@ -3062,7 +3073,7 @@ LRESULT CALLBACK tileset_dlg_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
                     const std::string vorher = json_write(g.map_root);
                     JsonValue* ter = writable_terrain();
                     if (!ter) return 0;
-                    push_undo_text(vorher);   // Z8: Bodenwechsel rückgängig
+                    push_undo_text("Boden gemalt", vorher);   // Z8: Bodenwechsel rückgängig
                     *ter = std::move(edit.value);
                     g_ts.texture_before = g_ts.sel;
                     g_ts.tile_before = tile_text;
@@ -3118,7 +3129,7 @@ LRESULT CALLBACK tileset_dlg_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
                     return 0;
                 }
                 if (!arr) arr = &ter->set("splats", JsonValue::make_arr());
-                push_undo_text(vorher);   // Z8: neue Fläche rückgängig
+                push_undo_text("Bodenfläche gemalt", vorher);   // Z8: neue Fläche rückgängig
                 JsonValue e = JsonValue::make_obj();
                 e.set("tex", JsonValue::make_str(g_ts.sel));
                 e.set("x", JsonValue::make_num(xd));
@@ -3695,8 +3706,8 @@ bool switch_project(const std::string& name, bool departure_checked) {
     g.sel_obj = -1;
     g.marker_selection = {};
     g.project_start_visible = false;
-    g.undo_stack.clear();
-    g.redo_stack.clear();
+    undo_history_clear(g.undo);
+    undo_history_refresh();   // B9: offenes Verlaufs-Fenster zeigt keine alte Karte
 
     // Objekt-/Eigenschaftsfelder, Dateischnappschuss und Terrain leeren.
     g.objects = nullptr;
@@ -4702,7 +4713,7 @@ bool maptree_apply_rename(int index, const std::string& new_name) {
         PostMessageW(g.main, WM_TREE_RENAME_WARNING, 2, 0);
         return false;
     }
-    push_undo();   // Z8: Umbenennen rückgängig (Name steht in der Karte)
+    push_undo("Karte umbenannt");   // Z8: Umbenennen rückgängig (Name steht in der Karte)
     g.map_root.set("name", JsonValue::make_str(new_name));
     // Ein fehlendes name kann die Wurzel-Paarliste umallozieren.
     g.objects = g.map_root.find("objects");
@@ -5140,19 +5151,23 @@ void open_marker_editor(EventNpcKind kind, std::size_t index) {
 //  den Schnappschuss nur bei Erfolg ablegen (push_undo_text) - ein
 //  fehlgeschlagener Klick soll kein leeres Undo hinterlassen.
 // ------------------------------------------------------------
-constexpr size_t UNDO_LIMIT = 50;
-
-void push_undo_text(std::string text) {
+// B9: Der Verlauf heißt jetzt undo_history.h (benannte Schritte, Limit 50,
+// gleicher Stand erzeugt keinen Schritt). Die Namen erscheinen im Fenster
+// "Verlauf" und in der Statuszeile, damit klar ist, WAS Strg+Z zurücknimmt.
+void push_undo_text(const std::string& label, std::string text) {
     if (!g.map_root.is_obj()) return;
-    g.undo_stack.push_back(std::move(text));
-    if (g.undo_stack.size() > UNDO_LIMIT) g.undo_stack.erase(g.undo_stack.begin());
-    g.redo_stack.clear();
+    if (!undo_history_push(g.undo, label, std::move(text))) return;
+    undo_history_refresh();
 }
 
-void push_undo() {
+void push_undo_text(std::string text) { push_undo_text(std::string(), std::move(text)); }
+
+void push_undo(const std::string& label) {
     if (!g.map_root.is_obj()) return;
-    push_undo_text(json_write(g.map_root));
+    push_undo_text(label, json_write(g.map_root));
 }
+
+void push_undo() { push_undo(std::string()); }
 
 // Nach einem Schnappschuss-Wechsel kann sich ALLES geändert haben: Zeiger neu
 // holen, Terrain neu bauen, offene Fenster neu befüllen. F6 behält seinen
@@ -5210,13 +5225,13 @@ void undo_action() {
         status_mode(L"Rückgängig: im Event-Editor zuerst Übernehmen oder Verwerfen");
         return;
     }
-    if (g.undo_stack.empty()) { status_mode(L"Nichts rückgängig"); return; }
+    if (g.undo.undo.empty()) { status_mode(L"Nichts rückgängig"); return; }
     if (!g.map_root.is_obj()) return;
-    g.redo_stack.push_back(json_write(g.map_root));
-    const std::string text = g.undo_stack.back();
-    g.undo_stack.pop_back();
+    std::string text, label;
+    if (!undo_history_undo(g.undo, json_write(g.map_root), text, label)) return;
     restore_map_snapshot(text);
-    status_mode(L"Rückgängig (Strg+Z)");
+    undo_history_refresh();
+    status_mode((L"Rückgängig: " + utf8_to_wide(label)).c_str());
 }
 
 void redo_action() {
@@ -5227,21 +5242,20 @@ void redo_action() {
         status_mode(L"Wiederholen: im Event-Editor zuerst Übernehmen oder Verwerfen");
         return;
     }
-    if (g.redo_stack.empty()) { status_mode(L"Nichts wiederholen"); return; }
+    if (g.undo.redo.empty()) { status_mode(L"Nichts wiederholen"); return; }
     if (!g.map_root.is_obj()) return;
-    g.undo_stack.push_back(json_write(g.map_root));
-    if (g.undo_stack.size() > UNDO_LIMIT) g.undo_stack.erase(g.undo_stack.begin());
-    const std::string text = g.redo_stack.back();
-    g.redo_stack.pop_back();
+    std::string text, label;
+    if (!undo_history_redo(g.undo, json_write(g.map_root), text, label)) return;
     restore_map_snapshot(text);
-    status_mode(L"Wiederholt (Strg+Y)");
+    undo_history_refresh();
+    status_mode((L"Wiederholt: " + utf8_to_wide(label)).c_str());
 }
 
 void place_object(float x, float z) {
     if (!g.objects || !g.objects->is_arr() || g.cur_map < 0 ||
         g.sel_prefab < 0 || g.sel_prefab >= static_cast<int>(g.prefabs.size())) return;
     cancel_object_drag();
-    push_undo();
+    push_undo("Objekt gesetzt");
     // Raster-Rasten (Shift-lose Standardbedienung, wie im alten Editor)
     x = std::round(x / g.grid) * g.grid;
     z = std::round(z / g.grid) * g.grid;
@@ -5266,7 +5280,7 @@ void delete_selected() {
     if (g.sel_obj < 0 || !g.objects || static_cast<size_t>(g.sel_obj) >= g.objects->arr.size()) return;
     if (!resolve_object_edits()) return;
     cancel_object_drag();
-    push_undo();
+    push_undo("Objekt gelöscht");
     g.objects->arr.erase(g.objects->arr.begin() + g.sel_obj);
     g.dirty = true;
     core::log_info("Objekt gelöscht");
@@ -5293,7 +5307,7 @@ void rotate_selected(float delta_rad) {
         return;
     }
     cancel_object_drag();
-    push_undo();
+    push_undo("Objekt gedreht");
     g.objects->arr[static_cast<size_t>(g.sel_obj)].set("rot", JsonValue::make_num(rot, false));
     g.dirty = true;
     sync_object_list();
@@ -5311,7 +5325,7 @@ void duplicate_selected() {
         return;
     }
     cancel_object_drag();
-    push_undo();
+    push_undo("Objekt dupliziert");
     JsonValue copy = original;
     JsonValue* x = copy.find("x");
     JsonValue* z = copy.find("z");
@@ -5350,7 +5364,7 @@ bool apply_property_fields(bool refresh_list) {
             L"Objekteigenschaften", MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2) != IDYES) return false;
     if (edit.changed) {
         cancel_object_drag();
-        push_undo();
+        push_undo("Objekt-Eigenschaften geändert");
         g.objects->arr[static_cast<size_t>(g.sel_obj)] = std::move(edit.value);
         g.dirty = true;
         if (refresh_list) sync_object_list();
@@ -6889,7 +6903,7 @@ void finish_brush_stroke() {
     }
     brush_regen_if_due(true);
     if (g.stroke_changed) {
-        push_undo_text(std::move(g.stroke_before));
+        push_undo_text(g.height_mode ? "Höhe gemalt" : "Boden gemalt", std::move(g.stroke_before));
         g.dirty = true;
         update_title();
         if (brush_shape_is_area(g.brush_shape)) {
@@ -6941,7 +6955,7 @@ void continue_marker_drag(const math::Vec3& dir) {
     MapMarker current;
     if (!map_marker_read(g.map_root, kind, g.marker_drag_index, current) ||
         (current.x == x && current.z == z)) return;
-    if (!g.marker_drag_undo) { push_undo(); g.marker_drag_undo = true; }
+    if (!g.marker_drag_undo) { push_undo("Event/NPC verschoben"); g.marker_drag_undo = true; }
     if (map_marker_move(g.map_root, kind, g.marker_drag_index, x, z)) {
         g.dirty = true;
         update_title();
@@ -7052,7 +7066,7 @@ LRESULT CALLBACK view_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
                             static_cast<double>(hit.x) - g.drag_anchor_x,
                             static_cast<double>(hit.z) - g.drag_anchor_z, g.drag_grid);
                         if (edit.ok && edit.changed) {
-                            if (!g.drag_undo_pushed) { push_undo(); g.drag_undo_pushed = true; }
+                            if (!g.drag_undo_pushed) { push_undo("Objekt verschoben"); g.drag_undo_pushed = true; }
                             object = std::move(edit.value);
                             g.dirty = true;
                             sync_property_fields();
@@ -7645,14 +7659,21 @@ void handle_shortcuts() {
     // Strg+Z / Strg+Y: Rückgängig und Wiederholen
     {
         const bool ctrl = (GetAsyncKeyState(VK_CONTROL) & 0x8000) != 0;
-        static bool z_was = false, y_was = false;
-        const bool z_now = ctrl && (GetAsyncKeyState('Z') & 0x8000) != 0;
+        const bool shift = (GetAsyncKeyState(VK_SHIFT) & 0x8000) != 0;
+        static bool z_was = false, y_was = false, h_was = false;
+        const bool z_down = (GetAsyncKeyState('Z') & 0x8000) != 0;
+        const bool z_now = ctrl && !shift && z_down;
         const bool y_now = ctrl && (GetAsyncKeyState('Y') & 0x8000) != 0;
+        // B9: Strg+Umschalt+H zeigt den benannten Verlauf. Bewusst nicht
+        // Strg+Umschalt+Z - das erwarten viele als "Wiederholen".
+        const bool h_now = ctrl && shift && (GetAsyncKeyState('H') & 0x8000) != 0;
         // Im Editfeld gehört Strg+Z/Y dem Text-Control, nicht der Karte.
         if (!object_editing && z_now && !z_was) undo_action();
         if (!object_editing && y_now && !y_was) redo_action();
+        if (h_now && !h_was) PostMessageW(g.main, WM_COMMAND, ID_MENU_UNDO_HISTORY, 0);
         z_was = z_now;
         y_was = y_now;
+        h_was = h_now;
     }
     // B2: Strg+X/C/V (Ausschneiden/Kopieren/Einfügen) und Entf für Marker.
     // Im Editfeld gehören die Kürzel dem Text-Control; Entf löscht nur dann
@@ -7723,7 +7744,12 @@ void handle_shortcuts() {
             const bool now = (GetAsyncKeyState(k.vk) & 0x8000) != 0;
             if (now && !*k.was) {
                 switch (k.vk) {
-                    case VK_F1:  PostMessageW(g.main, WM_COMMAND, ID_MENU_HELP, 0); break;
+                    case VK_F1:
+                        // B9: Umschalt+F1 springt direkt zur Kürzel-Übersicht.
+                        PostMessageW(g.main, WM_COMMAND,
+                                     (GetKeyState(VK_SHIFT) & 0x8000) ? ID_MENU_SHORTCUTS
+                                                                      : ID_MENU_HELP, 0);
+                        break;
                     case VK_F2:
                         if (g.cur_map >= 0) PostMessageW(g.main, WM_COMMAND, ID_MENU_MAPPROPS, 0);
                         break;
@@ -7794,7 +7820,7 @@ void handle_shortcuts() {
             const double grid = std::isfinite(g.grid) && g.grid > 0 ? g.grid : 1.0;
             ObjectDragEdit edit = object_drag_prepare(object, original, wx * grid, wz * grid, grid);
             if (edit.ok && edit.changed) {
-                push_undo();
+                push_undo("Objekt mit Pfeiltaste verschoben");
                 object = std::move(edit.value);
                 g.dirty = true;
                 sync_property_fields();
@@ -8357,67 +8383,15 @@ LRESULT CALLBACK main_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
                     open_log_dialog();
                     return 0;
                 case ID_MENU_HELP:
-                    MessageBoxW(h,
-                                L"Maus (rechts halten): Umsehen\n"
-                                L"W/A/S/D: Bewegen    Q/E: Runter/Hoch\n"
-                                L"Mausrad: Zoom (Dolly)    Shift+Rad: Höhe    Shift: schnell\n\n"
-                                L"Linksklick: Setzen (im Setzen-Modus) / Auswählen\n"
-                                L"NPC/Event: einmal wählen, Doppelklick öffnet Bearbeitung\n"
-                                L"Rechtsklick auf Gelände: Spieler-Startposition setzen\n"
-                                L"Verschieben-Modus: Objekt mit Linksklick greifen und ziehen\n"
-                                L"Boden malen: Linksklick = Fläche, Shift+Klick = Radierer\n"
-                                L"Höhe malen: Linksklick = Berg, Shift+Klick = Senke,\n"
-                                L"             mehrfach klicken stapelt, +/- = Pinselgröße\n"
-                                L"Doppelklick in Objektliste: Kamera aufs Objekt richten\n"
-                                 L"Event-/NPC-Liste: Klick = Kamera dorthin, Doppelklick = F6/F5\n"
-                                 L"Objektaktionen: Rechtsklick; Drehen bleibt als Knopf/R sichtbar\n"
-                                L"R: Auswahl drehen (+30 Grad)    Entf: löschen\n"
-                                L"Strg+Z: Rückgängig    Strg+Y: Wiederholen\n"
-                                L"Strg+S: Karte speichern\n"
-                                L"G: Raster umschalten    Esc: Auswahl aufheben\n"
-                                L"Enter: Eigenschaften übernehmen\n"
-                                L"PNG/BMP einfach ins Fenster ziehen = Textur importieren\n\n"
-                                L"Werkzeugleiste (F-Tasten):\n"
-                                L"  F2 Karten-Eigenschaften (Wetter, Musik, Zufallskämpfe)\n"
-                                L"  F3 Materialbase    F4 Playtest starten\n"
-                                L"  Umschalt+F4 Playtest-Optionen (Startkarte, Position,\n"
-                                L"     Titelbild, Debug, Kampf-Test)\n"
-                                L"  F5 NPCs, Schilder und Objekte platzieren\n"
-                                L"  F6 Event-Editor    F7 Tileset    F8 Sound-Test\n"
-                                L"  F9 Datenbank (13 Register wie RPG Maker XP)\n"
-                                L"  F10 Probleme (Fehler/Warnungen, Doppelklick = Sprung)\n"
-                                L"  F11 Script-Editor\n\n"
-                                L"Modus (wie XP-Ebenen): Gelände, Objekte, Events.\n"
-                                L"Maßstab (wie XP-Zoom): 1/1 nah, 1/2 mittel, 1/4 weit.\n\n"
-                                L"Kamera: Mausrad = Zoom, Shift+Rad = Höhe,\n"
-                                L"rechte Maustaste ziehen = Umsehen.\n"
-                                L"G = Raster | Esc = Auswahl frei | Entf = löschen\n"
-                                L"Pfeiltasten = gewähltes Objekt um eine Rasterzelle schieben.\n\n"
-                                L"Boden/Höhe malen: Maus gedrückt halten und ziehen = Strich\n"
-                                L"(ein Strg+Z pro Strich). +/- = Pinselgröße, Shift = Radierer\n"
-                                L"bzw. Senke. Ring/Rahmen zeigt die echte Pinselfläche.\n"
-                                L"Zeichnen (XP-Werkzeuge): Stift = freier Strich, Rechteck und\n"
-                                L"Ellipse spannen beim Ziehen eine Form auf und füllen sie beim\n"
-                                L"Loslassen - ein Strg+Z nimmt die ganze Form zurück.\n"
-                                L"Events/NPCs: im Modus Events oder mit Verschieben ziehen.\n\n"
-                                L"Links wie RPG Maker XP: Palette oben, Kartenbaum unten.\n"
-                                L"Ansicht: Bereiche vergrößern, Seitenleisten breiter/schmaler,\n"
-                                L"Inspektor ausblenden, Aufteilung zurücksetzen oder Log anzeigen.\n"
-                                L"Aufteilung, Fensterplatz, Werkzeug und das letzte Projekt\n"
-                                L"werden gemerkt (editor_settings.json neben dem Editor).\n"
-                                L"Karten: Rechtsklick im Kartenbaum (Neu, Eigenschaften,\n"
-                                L"Startkarte, Unterkarte, Kopieren/Einfügen, Löschen).\n"
-                                L"Doppelklick = Eigenschaften (F2). Ziehen = umhängen/umsortieren\n"
-                                L"(Reihenfolge und Tiefe werden gespeichert).\n"
-                                L"Rückgängig/Wiederholen: Toolbar-Pfeile oder Strg+Z / Strg+Y.\n"
-                                L"Bei wenig Platz lassen sich die Seitenleisten scrollen.\n"
-                                L"Playtest: speichert die gewählte Karte und startet\n"
-                                L"Rune3D.exe mit Projekt und Karte (ohne Titelbildschirm).\n"
-                                L"Solange der Playtest läuft, ist der Editor gesperrt; das\n"
-                                L"Fenster \"Playtest läuft\" beendet ihn auf Wunsch.\n\n"
-                                L"Karten, Projektstart und RGSS-Scripts werden in den "
-                                L"Projektdateien bearbeitet. Scripts sind keine Sandbox.",
-                                L"RuneEditor - Bedienung", MB_OK | MB_ICONINFORMATION);
+                    // B9: zwei Reiter (Bedienung / Tastenkürzel) statt einer
+                    // MessageBox - der Text ist scrollbar, die Kürzel suchbar.
+                    open_help_dialog(0);
+                    return 0;
+                case ID_MENU_SHORTCUTS:
+                    open_help_dialog(1);
+                    return 0;
+                case ID_MENU_UNDO_HISTORY:
+                    open_undo_history_dialog();
                     return 0;
                 case IDC_PREFAB_LIST:
                     if (code == LBN_SELCHANGE) {
@@ -10038,7 +10012,7 @@ bool apply_props_from_dlg() {
         // beim Ändern behält enc auch unbekannte Eigenschaften und Duplikate.
         if (enc.changed) root.set("encounters", std::move(enc.value));
         if (!general.changed && !enc.changed) return true;
-        push_undo_text(vorher);
+        push_undo_text("Karten-Eigenschaften geändert", vorher);
 
         // set()/erase() können die Wurzel-Vector-Einträge verschieben. Der
         // Objektzeiger muss vor dem nächsten Rendern neu geholt werden.
@@ -10331,8 +10305,8 @@ void delete_map_selection() {
         g.cur_map = -1;
         g.sel_obj = -1;
         g.dirty = false;
-        g.undo_stack.clear();
-        g.redo_stack.clear();
+        undo_history_clear(g.undo);
+        undo_history_refresh();   // B9: offenes Verlaufs-Fenster leeren
         g.objects = nullptr;
         g.map_root = JsonValue{};
         g.map_disk_present = false;
@@ -10396,8 +10370,8 @@ void delete_current_map() {
     g.cur_map = -1;
     g.sel_obj = -1;
     g.dirty = false;
-    g.undo_stack.clear();
-    g.redo_stack.clear();
+    undo_history_clear(g.undo);
+    undo_history_refresh();   // B9: offenes Verlaufs-Fenster zeigt keine alte Karte
     g.objects = nullptr;
     g.map_root = JsonValue{};
     g.map_disk_present = false;
@@ -11849,7 +11823,7 @@ bool ev_apply(bool event_fields, bool page_fields, EvCommandApply command_mode) 
     }
     if (edit.changed) {
         // Z8: ganze Karte in den Undo-Schnappschuss (Event, Seiten, Befehle).
-        push_undo();
+        push_undo("Event geändert");
         *current = std::move(edit.value);
         g.dirty = true;
     }
@@ -11891,7 +11865,7 @@ bool ev_commit_structural(EventEdit edit) {
     JsonValue* event = ev_selected_event();
     if (!event) return false;
     if (edit.changed) {
-        push_undo();   // Z8: Seiten/Befehle sind rückgängig zu machen
+        push_undo("Event-Seiten/Befehle geändert");   // Z8: Seiten/Befehle sind rückgängig zu machen
         *event = std::move(edit.value);
         g.dirty = true;
         update_title();
@@ -11958,7 +11932,7 @@ void ev_new_event() {
     page.set("commands", JsonValue::make_arr());
     JsonValue pages = JsonValue::make_arr(); pages.arr.push_back(std::move(page));
     e.set("pages", std::move(pages));
-    push_undo();   // Z8: neues Event rückgängig
+    push_undo("Event angelegt");   // Z8: neues Event rückgängig
     if (!events) {
         g_ev.refs.clear();
         events = &g.map_root.set("events", JsonValue::make_arr());
@@ -11976,7 +11950,7 @@ void ev_delete_event() {
     if (!ev_confirm_delete(L"Dieses Event")) return;
     JsonValue* events = ev_events();
     if (!events || g_ev.sel_event < 0 || static_cast<size_t>(g_ev.sel_event) >= events->arr.size()) return;
-    push_undo();   // Z8: gelöschtes Event samt Seiten/Befehlen zurückholen
+    push_undo("Event gelöscht");   // Z8: gelöschtes Event samt Seiten/Befehlen zurückholen
     events->arr.erase(events->arr.begin() + g_ev.sel_event);
     if (g_ev.sel_event >= static_cast<int>(events->arr.size())) g_ev.sel_event = static_cast<int>(events->arr.size()) - 1;
     g_ev.sel_page = 0; g_ev.sel_cmd = -1;
@@ -11997,7 +11971,7 @@ void ev_duplicate_event() {
             L"Event duplizieren", MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2) != IDYES) return;
     JsonValue* events = ev_events();
     if (!events || g_ev.sel_event < 0 || static_cast<size_t>(g_ev.sel_event) >= events->arr.size()) return;
-    push_undo();   // Z8: Duplikat rückgängig
+    push_undo("Event dupliziert");   // Z8: Duplikat rückgängig
     events->arr.push_back(std::move(edit.value));
     g_ev.sel_event = static_cast<int>(events->arr.size()) - 1;
     g_ev.sel_page = 0; g_ev.sel_cmd = -1;
@@ -12991,7 +12965,7 @@ void context_paste_event_at(const math::Vec3& hit) {
     if (id <= 0) { status_mode(L"Keine freie Event-ID gefunden"); return; }
     const EventEdit edit = event_paste_prepare(g.event_clipboard.event, id, &g.map_root, x, z);
     if (!edit.ok) { status_mode(L"Einfügen fehlgeschlagen — die Ablage ist ungültig"); return; }
-    push_undo();
+    push_undo("Event eingefügt");
     if (!events) {
         events = &g.map_root.set("events", JsonValue::make_arr());
         g.objects = g.map_root.find("objects");
@@ -13022,7 +12996,7 @@ void context_delete_marker(MapMarkerKind kind, std::size_t index) {
     if (event_editor_open()) close_event_editor();
     JsonValue* arr = g.map_root.find(kind == MapMarkerKind::Npc ? "npcs" : "events");
     if (!arr || !arr->is_arr() || index >= arr->arr.size()) return;
-    push_undo();
+    push_undo("Event/NPC gelöscht");
     arr->arr.erase(arr->arr.begin() + static_cast<std::ptrdiff_t>(index));
     g.marker_selection = {};
     g.dirty = true;
@@ -13078,8 +13052,8 @@ void edit_menu_update() {
     MapMarker m;
     const bool has_sel = edit_selected_marker(m);
     const bool has_clip = g.event_clipboard.has_value();
-    EnableMenuItem(g.menu_edit, ID_MENU_EDIT_UNDO, MF_BYCOMMAND | (g.undo_stack.empty() ? MF_GRAYED : MF_ENABLED));
-    EnableMenuItem(g.menu_edit, ID_MENU_EDIT_REDO, MF_BYCOMMAND | (g.redo_stack.empty() ? MF_GRAYED : MF_ENABLED));
+    EnableMenuItem(g.menu_edit, ID_MENU_EDIT_UNDO, MF_BYCOMMAND | (g.undo.undo.empty() ? MF_GRAYED : MF_ENABLED));
+    EnableMenuItem(g.menu_edit, ID_MENU_EDIT_REDO, MF_BYCOMMAND | (g.undo.redo.empty() ? MF_GRAYED : MF_ENABLED));
     EnableMenuItem(g.menu_edit, ID_MENU_EDIT_CUT, MF_BYCOMMAND | (has_sel ? MF_ENABLED : MF_GRAYED));
     EnableMenuItem(g.menu_edit, ID_MENU_EDIT_COPY, MF_BYCOMMAND | (has_sel ? MF_ENABLED : MF_GRAYED));
     EnableMenuItem(g.menu_edit, ID_MENU_EDIT_PASTE, MF_BYCOMMAND | (has_clip ? MF_ENABLED : MF_GRAYED));
@@ -13300,7 +13274,7 @@ void ma_set_object_material(std::string material) {
             L"Objekt-Material", MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2) != IDYES) return;
     if (edit.changed) {
         cancel_object_drag();
-        push_undo();
+        push_undo("Objekt-Material geändert");
         g.objects->arr[static_cast<size_t>(g.sel_obj)] = std::move(edit.value);
         g.dirty = true;
         sync_object_list();
@@ -14536,6 +14510,11 @@ bool database_editor_focused() {
 // B8: Playtest-Optionen. Braucht g/ui_px/control_text/map_props_number und die
 // portablen playtest_options.h/playtest_layout.h (oben auf Dateiebene).
 #include "editor/playtest_dialog_win.h"
+// B9: Hilfe mit Kürzel-Übersicht und sichtbarer Undo-Verlauf. Brauchen g,
+// ui_px, control_text, status_mode, undo_action/redo_action; die portablen
+// Kerne (help_text/shortcut_catalog/help_layout/undo_history) liegen oben.
+#include "editor/help_dialog_win.h"
+#include "editor/undo_history_win.h"
 
 // ============================================================================
 //  Etappe 17h: Sound-Test + Playtest
@@ -15119,6 +15098,8 @@ int main(int argc, char** argv) {
                   g.settings.inspector_visible ? MF_CHECKED : MF_UNCHECKED);
     AppendMenuW(view_menu, MF_SEPARATOR, 0, nullptr);
     AppendMenuW(view_menu, MF_STRING, ID_MENU_LOG, L"Log anzeigen...");   // B8
+    AppendMenuW(view_menu, MF_STRING, ID_MENU_UNDO_HISTORY,
+                L"Verlauf (Rückgängig)...\tStrg+Umschalt+H");   // B9
     // Etappe 30: Bedienhinweise stehen in Hilfe > Bedienung (F1), nicht als
     // ausgegraute Pseudo-Menüeinträge.
     // Etappe 30: „Modus“ und „Maßstab“ wie im RPG Maker XP (Ebenen 1-3 +
@@ -15147,6 +15128,7 @@ int main(int argc, char** argv) {
     CheckMenuRadioItem(scale_menu, ID_MENU_SCALE_NEAR, ID_MENU_SCALE_FAR, ID_MENU_SCALE_MID, MF_BYCOMMAND);
     HMENU help_menu = CreatePopupMenu();
     AppendMenuW(help_menu, MF_STRING, ID_MENU_HELP, L"Bedienung...\tF1");
+    AppendMenuW(help_menu, MF_STRING, ID_MENU_SHORTCUTS, L"Tastenkürzel...\tUmschalt+F1");
     // B2: Menü „Bearbeiten" (Undo/Redo + Cut/Copy/Paste/Delete auf Karten-Marker).
     HMENU edit_menu = CreatePopupMenu();
     g.menu_edit = edit_menu;
@@ -15528,6 +15510,14 @@ int main(int argc, char** argv) {
                 event_view_reveal_new_focus(g_db.view, g_db.win);
                 continue;
             }
+            // B9: Hilfe und Verlauf sind moduslos, sollen sich aber wie
+            // Dialoge bedienen lassen (Tabulator, Enter auf dem Knopf).
+            if (g_help.win && !g.data_prompt_active &&
+                (msg.hwnd == g_help.win || IsChild(g_help.win, msg.hwnd)) &&
+                IsDialogMessageW(g_help.win, &msg)) continue;
+            if (g_uh.win && !g.data_prompt_active &&
+                (msg.hwnd == g_uh.win || IsChild(g_uh.win, msg.hwnd)) &&
+                IsDialogMessageW(g_uh.win, &msg)) continue;
             // B5: F7 (Tileset) ebenso — Tabulator und Fokus-Nachführung im Ausschnitt.
             if (g_ts.win && !g.data_prompt_active && IsDialogMessageW(g_ts.win, &msg)) {
                 event_view_reveal_new_focus(g_ts.view, g_ts.win);

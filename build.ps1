@@ -472,6 +472,29 @@ if ($Test) {
     & $PlaytestOptExe
     if ($LASTEXITCODE -ne 0) { throw 'C++-Playtest-Optionen-Test fehlgeschlagen' }
 
+    Write-Step 'Undo-Verlauf und Kürzel-Übersicht prüfen (B9) ...'
+    $UndoHistExe = Join-Path $BuildDir 'undo_history_test.exe'
+    $UndoHistFlags = @(
+        '-std=c++20', '-O1', '-Wall', '-Wextra', '-Werror', '-Wno-unused-parameter',
+        "-I$ProjectRoot\src", "$ProjectRoot\tools\undo_history_test.cpp",
+        '-o', $UndoHistExe
+    )
+    & $Gcc @UndoHistFlags
+    if ($LASTEXITCODE -ne 0) { throw 'undo_history_test.exe konnte nicht gebaut werden' }
+    & $UndoHistExe
+    if ($LASTEXITCODE -ne 0) { throw 'C++-Undo-Verlauf-Test fehlgeschlagen' }
+
+    $ShortcutExe = Join-Path $BuildDir 'shortcut_catalog_test.exe'
+    $ShortcutFlags = @(
+        '-std=c++20', '-O1', '-Wall', '-Wextra', '-Werror', '-Wno-unused-parameter',
+        "-I$ProjectRoot\src", "$ProjectRoot\tools\shortcut_catalog_test.cpp",
+        '-o', $ShortcutExe
+    )
+    & $Gcc @ShortcutFlags
+    if ($LASTEXITCODE -ne 0) { throw 'shortcut_catalog_test.exe konnte nicht gebaut werden' }
+    & $ShortcutExe $ProjectRoot
+    if ($LASTEXITCODE -ne 0) { throw 'C++-Kürzel-Katalog-Test fehlgeschlagen' }
+
     Write-Step 'WAV-Leser und Pitch prüfen (Etappe 21) ...'
     $WavTestExe = Join-Path $BuildDir 'wav_test.exe'
     $WavTestFlags = @(

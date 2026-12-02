@@ -225,6 +225,7 @@ ruby tools\lint_repo.rb                        # Repo-Hygiene
 | Script-/Kartenmodell | RGSS-Dokumente, Einrückung, Markeridentität und Startposition | `tools/editor_workflow_test.cpp` |
 | C++-Terrain | Echte Geländegenerierung, Höhen-/Splat-Budgets, Atlasplan und Fehlerpfade ohne D3D | `tools/terrain_test.cpp` |
 | Playtest-Optionen | Kartenwahl, Position/Blick, Titel/Debug/Kampf, Argumentbau, JSON-Roundtrip, Dialogfläche; ENV-Lesen und Startüberschreibung der Engine | `tools/playtest_options_test.cpp`, `tools/playtest_test.rb` |
+| Undo-Verlauf & Kürzel | Benannte Schritte, Sprung über mehrere, Fensterflächen; Kürzel-Katalog als Vertrag gegen `editor_main.cpp` | `tools/undo_history_test.cpp`, `tools/shortcut_catalog_test.cpp` |
 | Materialien/Dateien | Verlustfreier JSON-Baum, unter Windows Handle-Konflikte, Junctions und Hardlinks | `tools/material_test.cpp` |
 | Windows-Projektpfade | UTF-8/UTF-16, Projekt-/Kartenscan, F9-Datei-I/O, F4-Kindprozess, Playtest-CLI (B8) | `tools/windows_path_test.cpp` (`-Test`) |
 | Windows-Karten/F9 | Echte Dateihandles, simulierte Bestätigungen, Konkurrenz, Unicode, Hardlinks und Junctions | `tools/document_store_test.cpp` (`-Test`) |
@@ -307,7 +308,9 @@ Eigenschaften, Umbenennen, Neu und Löschen. Auf der Projektwurzel sind nur
 passende Aktionen verfügbar. Beim Wechsel werden offene Objekt-/Event-
 Eingaben und ungespeicherte Änderungen wie bisher abgefragt; bei Abbruch
 bleibt die alte Karte aktiv. **Strg+S** speichert sie über den vorhandenen
-Dateischutz. Objekt-Undo/Redo umfasst weiterhin keine Events oder Böden.
+Dateischutz. Undo/Redo umfasst die ganze Karte — auch Events, Seiten, Befehle
+und Böden (seit Z8); seit B9 hat jeder Schritt einen Namen und ist im Fenster
+„Verlauf" sichtbar.
 
 **NPCs, Events und Spielerstart:** Braune NPCs, Schilder und violette
 Eventpunkte können einzeln angeklickt werden; erst ein schneller Doppelklick
@@ -345,6 +348,8 @@ geprüft werden: [Anleitung](docs/WINDOWS_MAIN_LIVE_TEST.md).
 | Höhe malen | Linksklick = Berg, Shift+Klick = Senke, `+`/`-` = Pinselgröße |
 | R, Entf | Auswahl drehen (+30°), löschen |
 | Strg+Z / Strg+Y, Strg+S | Undo / Redo, Karte speichern |
+| Strg+Umschalt+H | Verlauf: benannte Undo-Schritte, Doppelklick springt bis zur Zeile |
+| Umschalt+F1 | Direkt zur Kürzel-Übersicht (F1, Reiter 2, mit Suche) |
 | G, Esc, Enter | Raster umschalten, Auswahl aufheben, Eigenschaften übernehmen |
 | Doppelklick in der Objektliste | Kamera aufs Objekt richten |
 | PNG/BMP ins Fenster ziehen | Textur importieren |
