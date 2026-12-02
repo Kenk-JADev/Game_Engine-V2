@@ -552,6 +552,12 @@ Bereiche: `Engine`, `Editor`, `Ruby`, `Tests`, `Werkzeuge`, `Doku`.
     `GetForegroundWindow`, ordnet über den Klassennamen zu und springt auf den
     Abschnitt. Hauptfenster und unbekannte Fenster bleiben beim Überblick.
     Hilfe → „Dialoge..." öffnet die Liste von Hand.
+  * **Modale Dialoge fragen F1 selbst ab.** Platzieren (F5), Playtest-Optionen,
+    Grafik- und Asset-Browser sowie die gemeinsame `modal_loop` (F2, Neue Karte)
+    haben eine eigene Nachrichtenschleife — die F-Tasten-Abfrage der
+    Hauptschleife läuft dort nicht. `help_context_handle_f1` wird in jeder
+    dieser Schleifen vor `IsDialogMessageW` gefragt; Umschalt+F1 bleibt auch
+    dort die Kürzel-Übersicht.
   * `tooltip_catalog.h` + `tooltip_win.h`: 177 kurze Erklärungen in 24
     Fenstern. Ein Tooltip-Control je Fenster, `TTF_SUBCLASS` — die
     Nachrichtenschleifen müssen nichts nachreichen. Angehängt werden sie über
@@ -573,7 +579,7 @@ Bereiche: `Engine`, `Editor`, `Ruby`, `Tests`, `Werkzeuge`, `Doku`.
   `src/editor/event_command_dialog_win.h`,
   `src/editor/event_command_settings_win.h`, `src/editor/script_search_win.h`,
   `src/editor/script_backtrace_win.h`.
-- Tests: `tools/help_context_test.cpp` (21) und `tools/tooltip_test.cpp` (19).
+- Tests: `tools/help_context_test.cpp` (22) und `tools/tooltip_test.cpp` (19).
   Beide prüfen nicht nur den Katalog, sondern als **Vertrag gegen die Quellen**:
   jede registrierte Fensterklasse braucht einen Abschnitt (Ausnahmen:
   Scroll-Panel, Zeilenrand, 3D-Ansicht), jede Tooltip-Kennung muss mit genau
@@ -582,7 +588,8 @@ Bereiche: `Engine`, `Editor`, `Ruby`, `Tests`, `Werkzeuge`, `Doku`.
 - Gegenprobe: ein entfernter Hilfe-Abschnitt wird als „ohne Hilfe:
   RuneEditorColorsDlg" gemeldet; eine verschobene Kennung als „Katalog 8057,
   Quelle 8056"; ein entfernter `tooltip_attach`-Aufruf als „fehlt: …"; eine
-  falsch zugeordnete Fensterklasse als doppelte Kennung innerhalb der Klasse.
+  falsch zugeordnete Fensterklasse als doppelte Kennung innerhalb der Klasse;
+  eine entfernte F1-Abfrage in einer modalen Schleife als „fehlt: …".
 - Offen: Windows-Pixel-Sichtprüfung der neuen Fenster und Reiter.
 
 ### [Editor] B9 Teil 2 brach den Windows-Build — erledigt (B9, Nachtrag)

@@ -142,6 +142,18 @@ int help_context_for_window(HWND window) {
     return index > 0 ? index : -1;   // Platz 0 = Hauptfenster -> Reiter "Bedienung"
 }
 
+// B9: F1 in einem modalen Dialog. Diese Fenster haben eine eigene
+// Nachrichtenschleife - die F-Tasten-Abfrage der Hauptschleife läuft dort
+// nicht, darum fragen sie diese Funktion. true = Taste ist behandelt.
+bool help_context_handle_f1(const MSG& msg) {
+    if (msg.message != WM_KEYDOWN || msg.wParam != VK_F1) return false;
+    if (GetKeyState(VK_SHIFT) & 0x8000) { open_help_dialog(1); return true; }
+    const int index = help_context_for_window(GetAncestor(msg.hwnd, GA_ROOT));
+    if (index >= 0) open_help_context(index);
+    else open_help_dialog(0);
+    return true;
+}
+
 static LRESULT CALLBACK help_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
     switch (msg) {
         case WM_NOTIFY: {

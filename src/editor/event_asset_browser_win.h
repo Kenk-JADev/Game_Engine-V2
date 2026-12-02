@@ -174,6 +174,7 @@ static bool ec_browse_asset(HWND owner, const char* collection, std::string& out
     SetForegroundWindow(g_eab.win);
     MSG m{};
     while (!g_eab.done && GetMessageW(&m, nullptr, 0, 0) > 0) {
+        if (help_context_handle_f1(m)) continue;   // B9: eigene Schleife, eigenes F1
         if (!g_eab.win || !IsDialogMessageW(g_eab.win, &m)) {
             TranslateMessage(&m);
             DispatchMessageW(&m);

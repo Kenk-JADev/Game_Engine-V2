@@ -190,6 +190,27 @@ int main(int argc, char** argv) {
           help_win.find("for (int i = 0; i < HELP_PAGE_COUNT; ++i)") != std::string::npos &&
           help_win.find("IDHELP_CTX_LIST") != std::string::npos &&
           help_win.find("IDHELP_CTX_TEXT") != std::string::npos);
+    check("modale Dialoge fragen F1 selbst ab",
+          [&] {
+              // Diese Fenster haben eine eigene Nachrichtenschleife; die
+              // F-Tasten-Abfrage der Hauptschleife läuft dort nicht.
+              struct Ziel { const char* datei; const char* aufruf; };
+              const Ziel ziele[] = {
+                  {"editor_main.cpp", "if (help_context_handle_f1(msg)) continue;"},
+                  {"placement_dialog.h", "if (help_context_handle_f1(msg)) continue;"},
+                  {"playtest_dialog_win.h", "if (help_context_handle_f1(m)) continue;"},
+                  {"graphic_browser_win.h", "if (help_context_handle_f1(m)) continue;"},
+                  {"event_asset_browser_win.h", "if (help_context_handle_f1(m)) continue;"}};
+              for (const Ziel& z : ziele) {
+                  const std::string text = read_text(root + "/src/editor/" + z.datei);
+                  if (text.find(z.aufruf) == std::string::npos) {
+                      std::printf("      fehlt: %s in %s\n", z.aufruf, z.datei);
+                      return false;
+                  }
+              }
+              return help_win.find("bool help_context_handle_f1(const MSG& msg)") !=
+                     std::string::npos;
+          }());
     check("Kürzel-Katalog und Bedienungtext nennen die Kontexthilfe",
           shortcuts.find("ID_MENU_HELP_CONTEXT") != std::string::npos &&
           help_text.find("F1 erklärt das Fenster") != std::string::npos);

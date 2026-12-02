@@ -1158,7 +1158,10 @@ Blend-Formular).
   Dialog springt es im neuen Reiter **„Dialoge"** auf den passenden Abschnitt.
   Hilfe → „Dialoge..." öffnet die Liste von Hand; Umschalt+F1 bleibt die
   Kürzel-Übersicht. Quelle ist `editor/help_context.h` (25 Abschnitte, einer je
-  Fensterklasse). `tools/help_context_test.cpp` (21) prüft als Vertrag, dass
+  Fensterklasse). Auch in modalen Dialogen (F2, Neue Karte, F5,
+  Playtest-Optionen, Grafik- und Asset-Browser) funktioniert F1: deren eigene
+  Nachrichtenschleifen fragen `help_context_handle_f1` vor `IsDialogMessageW`.
+  `tools/help_context_test.cpp` (22) prüft als Vertrag, dass
   **jede registrierte Fensterklasse** einen Abschnitt hat — nur Scroll-Panels,
   Zeilenrand und 3D-Ansicht sind ausgenommen.
 - ✅ **Tooltips** (B9, Teil 3): **177 kurze Erklärungen** an Palette, Inspektor

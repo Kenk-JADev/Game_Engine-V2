@@ -813,6 +813,7 @@ void open_undo_history_dialog();      // B9
 void open_help_dialog(int page);      // B9: 0 = Bedienung, 1 = Tastenkürzel, 2 = Dialoge
 void open_help_context(int index);    // B9: Hilfe zum Fenster, das vorne ist
 int  help_context_for_window(HWND window);   // B9: -1 = allgemeiner Text
+bool help_context_handle_f1(const MSG& msg); // B9: F1 in modalen Schleifen
 void open_colors_dialog();            // B9: Farben der 3D-Marker
 void open_first_run_dialog();         // B9: geführter Erststart
 void first_run_auto_open();           // B9: beim Start, wenn noch etwas offen ist
@@ -9386,6 +9387,9 @@ void modal_loop(HWND dlg) {
     MSG msg;
     while (GetMessageW(&msg, nullptr, 0, 0) > 0) {
         if (msg.message == WM_QUIT) break;
+        // B9: Diese Schleife ersetzt die Hauptschleife - die F-Tasten-Abfrage
+        // dort läuft nicht. F1 gehört trotzdem zur Hilfe des Dialogs.
+        if (help_context_handle_f1(msg)) continue;
         if (IsDialogMessageW(dlg, &msg)) continue;
         TranslateMessage(&msg);
         DispatchMessageW(&msg);

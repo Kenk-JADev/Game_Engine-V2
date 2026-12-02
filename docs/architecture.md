@@ -1364,7 +1364,11 @@ Compile-Fehler.
 Fensterklasse einen Hilfeabschnitt zu (25 Einträge). F1 fragt
 `GetForegroundWindow`, liest den Klassennamen (`help_context_for_window`) und
 öffnet den Reiter „Dialoge" auf dem passenden Abschnitt; Platz 0 ist das
-Hauptfenster und bleibt bewusst beim allgemeinen Text. Reine Hilfsklassen
+Hauptfenster und bleibt bewusst beim allgemeinen Text. Modale Dialoge
+(Platzieren, Playtest-Optionen, Grafik-/Asset-Browser, `modal_loop` für F2 und
+Neue Karte) haben eigene Nachrichtenschleifen — sie fragen
+`help_context_handle_f1(msg)` vor `IsDialogMessageW`, sonst käme F1 dort nie
+an. Reine Hilfsklassen
 (Scroll-Panel, Zeilenrand, 3D-Ansicht) sind über `help_context_is_helper_class`
 ausgenommen — der Vertragstest verlangt für jede andere registrierte Klasse
 einen Abschnitt.

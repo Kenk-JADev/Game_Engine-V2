@@ -491,6 +491,7 @@ static bool gb_browse_graphic(HWND owner, const char* collection, std::string& o
     SetForegroundWindow(g_gb.win);
     MSG m{};
     while (!g_gb.done && GetMessageW(&m, nullptr, 0, 0) > 0) {
+        if (help_context_handle_f1(m)) continue;   // B9: eigene Schleife, eigenes F1
         if (!g_gb.win || !IsDialogMessageW(g_gb.win, &m)) {
             TranslateMessage(&m);
             DispatchMessageW(&m);

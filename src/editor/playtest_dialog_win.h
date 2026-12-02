@@ -318,6 +318,7 @@ static bool open_playtest_options_dialog(PlaytestOptions& options, bool& start,
     SetForegroundWindow(g_pt.win);
     MSG m{};
     while (!g_pt.done && GetMessageW(&m, nullptr, 0, 0) > 0) {
+        if (help_context_handle_f1(m)) continue;   // B9: eigene Schleife, eigenes F1
         if (!g_pt.win || !IsDialogMessageW(g_pt.win, &m)) {
             TranslateMessage(&m);
             DispatchMessageW(&m);
