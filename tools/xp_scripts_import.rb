@@ -17,7 +17,7 @@ require 'json'
 require 'fileutils'
 
 module Rune
-  ROOT = File.expand_path('..', __dir__)
+  ROOT = File.expand_path('..', __dir__) unless defined?(ROOT)
 end
 $LOAD_PATH.unshift(File.join(Rune::ROOT, 'game', 'engine'))
 require 'xp_manifest'
@@ -34,16 +34,52 @@ module XPScriptsImport
   end
 
   # Liefert [neues_dokument, Meldung]; neues_dokument nil = nichts zu tun.
+  #
+  # Ergänzt NUR fehlende Defaults. Ein vorhandener Eintrag wird nie angefasst -
+  # weder Code noch Name, autoload oder Reihenfolge. Das ist der Custom-Code-
+  # Schutz: hat ein Entwickler ein Defaultscript im F11-Editor überschrieben,
+  # bleibt seine Fassung stehen. Auch ein Projekt mit nur "089 - Main" bekommt
+  # so die übrigen 89 (früher brach der Import ab, sobald EIN Default da war).
   def merge(doc)
     list = doc.is_a?(Array) ? doc : doc['scripts']
     return [nil, 'scripts.json hat keine Scriptliste'] unless list.is_a?(Array)
-    return [nil, 'XP-Defaultscripts sind bereits eingetragen'] if list.any? { |h| h.is_a?(Hash) && h.key?('xp_default') }
-    # XP-Konvention: Defaults oben, eigene Scripts darunter, Main ganz unten.
-    defaults = entries
+
+    vorhanden = {}
+    liste = list.select { |h| h.is_a?(Hash) }
+    liste.each do |h|
+      nr = default_nummer(h)
+      vorhanden[nr] = h if nr
+    end
+    fehlend = entries.reject { |e| vorhanden.key?(e['xp_default'].to_i) }
+    return [nil, 'XP-Defaultscripts sind vollständig eingetragen'] if fehlend.empty?
+
+    # XP-Konvention: Defaults in Nummernreihenfolge oben, eigene Scripts
+    # darunter, 089 Main ganz unten. Vorhandene Defaults behalten ihren Platz
+    # in der Liste der Defaults (nach Nummer), nicht ihre alte Listenposition -
+    # die Reihenfolge der Defaults ist in XP die Nummernreihenfolge.
+    projekt = liste.reject { |h| default_nummer(h) }
+    defaults = entries.map { |e| vorhanden[e['xp_default'].to_i] || e }
     main = defaults.pop
-    neu = defaults + list + [main]
+    neu = defaults + projekt + [main]
     out = doc.is_a?(Array) ? neu : doc.merge('scripts' => neu)
-    [out, "#{entries.size} XP-Defaultscripts vor #{list.size} Projekt-Scripts eingetragen"]
+    [out, "#{fehlend.size} fehlende XP-Defaultscripts ergänzt " \
+          "(#{vorhanden.size} vorhandene unverändert, #{projekt.size} Projekt-Scripts)"]
+  end
+
+  # Nummer eines Default-Eintrags, sonst nil. XP-Schlüssel hat Vorrang vor dem
+  # Namen - ein umbenanntes Default bleibt damit dasselbe Default. Nur 000-089
+  # sind Defaults: ein Projekt-Script "100 - Mein Zeug" bleibt ein Projekt-
+  # Script und behält seinen Platz.
+  def default_nummer(eintrag)
+    return nil unless eintrag.is_a?(Hash)
+
+    nr = if eintrag.key?('xp_default')
+           eintrag['xp_default'].to_s.to_i
+         else
+           treffer = eintrag['name'].to_s.match(/\A(\d{3})\s*-/)
+           treffer && treffer[1].to_i
+         end
+    nr.is_a?(Integer) && nr.between?(0, 89) ? nr : nil
   end
 end
 
