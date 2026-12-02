@@ -36,8 +36,13 @@ class Scene_Shop < Scene_Selectable
 
   def listen_texte
     waren.map do |ware|
-      preis = @modus == :verkaufen ? Shop.verkaufspreis(ware[:id]) : Shop.kaufpreis(ware[:id])
-      menge = @modus == :verkaufen ? "  x#{Party.item_count(ware[:id])}" : ''
+      typ = ware[:typ] || :item
+      preis = if @modus == :verkaufen
+                Shop.verkaufspreis(ware[:id], typ: typ)
+              else
+                Shop.kaufpreis(ware[:id], typ: typ)
+              end
+      menge = @modus == :verkaufen ? "  x#{ware[:anzahl].to_i}" : ''
       "#{ware[:name]}#{menge}   #{preis} G"
     end
   end

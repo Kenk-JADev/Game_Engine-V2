@@ -85,6 +85,15 @@ DB = {
     { 'id' => 'heiltrank', 'name' => 'Heiltrank', 'kind' => 'heal', 'power' => 40, 'price' => 25 },
     { 'id' => 'apfel', 'name' => 'Apfel', 'kind' => 'heal', 'power' => 5, 'price' => 3 },
     { 'id' => 'ohne_preis', 'name' => 'Fundstueck', 'kind' => 'heal', 'power' => 1 }
+  ],
+  # XP 302 kennt auch Waffen/Rüstungen. Gleiche ID wie ein Item ist erlaubt -
+  # der Warentyp gehört zur Identität der Ware.
+  'weapons' => [
+    { 'id' => 'schwert', 'name' => 'Schwert', 'atk' => 12, 'price' => 180 },
+    { 'id' => 'apfel', 'name' => 'Apfelklinge', 'atk' => 3, 'price' => 10 }
+  ],
+  'armors' => [
+    { 'id' => 'umhang', 'name' => 'Umhang', 'slot' => 'body', 'def' => 8, 'price' => 140 }
   ]
 }.freeze
 
@@ -302,6 +311,93 @@ check('UI.shop schließt im Verkaufs-Reiter erst eine Ebene') do
   UI.shop(Shop) == true && !Shop.active?
 end
 Rune::Input.setze!([])
+
+puts '== Waffen und Rüstungen (XP 302: Warentyp 1/2) =='
+neu!
+check('Waffe mit kind weapon wird als Waffe geführt') do
+  Shop.start([{ 'item' => 'schwert', 'kind' => 'weapon' }]) &&
+    Shop.waren.first[:typ] == :weapon && Shop.waren.first[:name] == 'Schwert' &&
+    Shop.waren.first[:preis] == 180
+end
+check('Rüstung mit kind armor wird als Rüstung geführt') do
+  Shop.start([{ 'item' => 'umhang', 'kind' => 'armor' }]) &&
+    Shop.waren.first[:typ] == :armor && Shop.waren.first[:preis] == 140
+end
+check('eigener Preis gilt auch für Waffen') do
+  Shop.start([{ 'item' => 'schwert', 'kind' => 'weapon', 'price' => 90 }]) &&
+    Shop.kaufpreis('schwert', typ: :weapon) == 90
+end
+check('gleiche ID in zwei Sammlungen bleibt getrennt') do
+  Shop.start([{ 'item' => 'apfel' }, { 'item' => 'apfel', 'kind' => 'weapon' }]) &&
+    Shop.waren.size == 2 &&
+    Shop.kaufpreis('apfel') == 3 && Shop.kaufpreis('apfel', typ: :weapon) == 10
+end
+neu!
+Party.add_gold(500)
+Shop.start([{ 'item' => 'schwert', 'kind' => 'weapon' }])
+check('Waffenkauf: Gold und Bestand stimmen') do
+  Shop.kaufen('schwert', typ: :weapon) == :ok && Party.gold == 600 - 180 &&
+    Party.equipment_count('weapons', 'schwert') == 1 && Party.item_count('schwert').zero?
+end
+check('Waffe ohne Gold -> :kein_gold, Bestand bleibt unveraendert') do
+  Party.add_gold(-Party.gold) # Gold leeren, damit der Kauf scheitern muss
+  vorher = Party.equipment_count('weapons', 'schwert')
+  Shop.kaufen('schwert', typ: :weapon) == :kein_gold &&
+    Party.equipment_count('weapons', 'schwert') == vorher
+end
+check('unbekannte Waffe -> :unbekannt') do
+  Shop.kaufen('gibtsnicht', typ: :weapon) == :unbekannt
+end
+check('Item-ID trifft keine Waffe (Typ ist Teil der Identität)') do
+  Shop.kaufen('schwert') == :unbekannt
+end
+neu!
+Party.change_equipment_stock('weapons', 'schwert', 2, operation: 'add')
+Party.change_equipment_stock('armors', 'umhang', 1, operation: 'add')
+Party.add_item('apfel', 1)
+Shop.start([{ 'item' => 'schwert', 'kind' => 'weapon' }])
+check('Verkaufsliste nimmt Items, Waffen und Rüstungen (XP-Reihenfolge)') do
+  Shop.wechsle_modus!
+  Shop.liste.map { |w| [w[:typ], w[:id]] } ==
+    [[:item, 'apfel'], [:weapon, 'schwert'], [:armor, 'umhang']]
+end
+check('Verkaufspreis einer Waffe ist der halbe Datenbankpreis') do
+  Shop.verkaufspreis('schwert', typ: :weapon) == 90
+end
+check('Verkaufspreis wird vom Ladenpreis gedeckelt (Waffe)') do
+  Shop.start([{ 'item' => 'schwert', 'kind' => 'weapon', 'price' => 40 }])
+  Shop.wechsle_modus!
+  Shop.verkaufspreis('schwert', typ: :weapon) == 20
+end
+check('Waffenverkauf bringt Gold und nimmt aus dem Waffenbestand') do
+  vorher = Party.gold
+  Shop.verkaufen('schwert', 1, typ: :weapon) == :ok &&
+    Party.equipment_count('weapons', 'schwert') == 1 && Party.gold == vorher + 20
+end
+check('Rüstungsverkauf nimmt aus dem Rüstungsbestand') do
+  vorher = Party.gold
+  Shop.verkaufen('umhang', 1, typ: :armor) == :ok &&
+    Party.equipment_count('armors', 'umhang').zero? && Party.gold == vorher + 70
+end
+check('zu wenig Bestand -> :kein_item') do
+  Shop.verkaufen('umhang', 1, typ: :armor) == :kein_item
+end
+check('bestaetigen verkauft die markierte Waffe mit ihrem Typ') do
+  Party.change_equipment_stock('weapons', 'schwert', 1, operation: 'add')
+  Shop.wechsle_modus! if Shop.modus == :kaufen
+  idx = Shop.liste.index { |w| w[:typ] == :weapon }
+  idx.times { Shop.runter }
+  vorher_gold = Party.gold
+  vorher_stueck = Party.equipment_count('weapons', 'schwert')
+  Shop.bestaetigen == :ok && Party.gold > vorher_gold &&
+    Party.equipment_count('weapons', 'schwert') == vorher_stueck - 1
+end
+neu!
+check('unbekannte Waffe im Befehl fliegt raus und wird gemeldet') do
+  Shop.start([{ 'item' => 'gibtsnicht', 'kind' => 'weapon' },
+              { 'item' => 'schwert', 'kind' => 'weapon' }]) &&
+    Shop.waren.size == 1 && Issues.all.any? { |i| i.to_s.include?('gibtsnicht') }
+end
 
 check('alle 104 Befehlstypen im Register der Prüfung') { MapCheck::CMD_TYPES.size == 104 }
 

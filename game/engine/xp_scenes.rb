@@ -293,6 +293,9 @@ module XPDialogBridge
       next nil if id.nil?
 
       eintrag = { 'item' => id }
+      # Der Warentyp muss mit, sonst hält der Laden eine Waffe für ein Item.
+      eintrag['kind'] = 'weapon' if ware[0].to_i == 1
+      eintrag['kind'] = 'armor' if ware[0].to_i == 2
       eintrag['price'] = ware[3].to_i if ware[2].to_i == 1 && ware[3]
       eintrag
     end
