@@ -1193,6 +1193,12 @@ Blend-Formular).
 Wächter gegen Windows-Build-Fehler: `tools/editor_linkage_test.cpp` (liest die
 echte Übersetzungseinheit: Aufruf vor Deklaration, `static` nach `extern`).
 
+**Was als Nächstes zu tun ist und was nicht getestet werden konnte**, steht in
+einer Datei: [`HANDOFF_Naechste_KI.md`](HANDOFF_Naechste_KI.md). Sie führt die
+neuen Funde (Hilfe-Fenster ohne `WM_SIZE`-Layout, keine `WM_DPICHANGED`-Reaktion
+der neuen Fenster, statische Tooltips), die Lücke im Windows-UI-Smoke (er
+öffnet keinen B9-Dialog) und die Nachprüfliste für echtes Windows zusammen.
+
 ---
 
 # Teil C — Grafikpaket (Renderer-Erweiterungen)

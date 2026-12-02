@@ -18,6 +18,12 @@ Format pro Eintrag:
 
 Bereiche: `Engine`, `Editor`, `Ruby`, `Tests`, `Werkzeuge`, `Doku`.
 
+Die Arbeitsdatei für die nächste KI ist
+[`HANDOFF_Naechste_KI.md`](HANDOFF_Naechste_KI.md): Stand, priorisierte
+Auftragsliste, Testgrenzen und Windows-Nachprüfliste. Sie benennt auch drei
+Karteileichen dieser Liste (F9-Registerkarte und F9-Scrollleisten sind seit B5
+erledigt, der Splat-Weichübergang seit B7).
+
 ---
 
 ## Offen

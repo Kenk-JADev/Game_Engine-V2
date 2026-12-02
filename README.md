@@ -292,7 +292,7 @@ game/
   data/              Vorlage-Daten (Karten, Datenbank, Prefabs, Scripte)
 projekte/<name>/     ein Projekt: data/ (Karten, Datenbank, Texturen), saves/
 tools/               Tests, Prüfer, Einmal-Skripte der Etappen
-docs/                architecture.md, BACKLOG.md, HANDOFF_Naechste_KI.md
+docs/                HANDOFF_Naechste_KI.md (Arbeitsdatei), architecture.md, BACKLOG.md
 ```
 
 ## Bedienung
@@ -491,7 +491,7 @@ einen Dialog mit drei Registerkarten wie RPG Maker XP (je zwei Spalten und zwei
 Abschnitten, 90 Befehle). Ein Klick wählt den Befehl, „Übernehmen“ stellt die
 ComboBox auf den passenden Event-String. 60 Befehle sind ausführbar verdrahtet;
 30 sind als „vorbereitet“ markiert und melden ihre Grenze, statt still in eine
-Karte geschrieben zu werden. Siehe `docs/ETAPPE_44_EVENT_COMMAND_TABS_UI.md`.
+Karte geschrieben zu werden. Siehe [`docs/ROADMAP.md`](docs/ROADMAP.md) (A7).
 
 **XP-Einstellfenster & Bedienung (Etappe 45):** Jeder Befehl hat ein eigenes
 Einstellfenster mit genau seinen Feldern. Schalter und Variablen werden über eine
@@ -501,8 +501,7 @@ Truppen/… aus der Datenbank; Audio und Bilder über „Durchsuchen…“ aus e
 Klick = auswählen, Doppelklick = Bearbeiten, Rechtsklick = Menü
 (Bearbeiten…/Einfügen…/Löschen). Leere Zweige zeigen eine anklickbare Leer-Zeile;
 Doppelklick auf eine Zweig-Kopfzeile (Dann/Sonst/…) oder Leer-Zeile fügt in genau
-diesen Zweig ein (Etappe 46). Siehe `docs/ETAPPE_45_COMMAND_SETTINGS_UI.md` und
-`docs/ETAPPE_46_BRANCH_INSERT_SLOTS.md`.
+diesen Zweig ein (Etappe 46). Siehe [`docs/ROADMAP.md`](docs/ROADMAP.md) (A7).
 
 Nur geänderte Felder werden geschrieben. Unberührte Zahlen, fehlende Felder,
 Zusatzdaten und verschachtelte Zweige bleiben erhalten. Alte Events ohne
@@ -629,8 +628,8 @@ Nummer, Name, Auslöser, Schalter und ihre **Befehlsliste als JSON** direkt im
 Dialog; kaputtes JSON wird abgelehnt, ohne die Liste zu verändern.
 Auswahlfelder (Art, Ziel, Auslöser, Rüstungsplatz …) nennen ihre erlaubten
 Werte in der Beschriftung; ein unbekannter Altwert bleibt stehen und wird nur
-nach Rückfrage ersetzt. Details und Prüfanleitung:
-[`docs/ETAPPE_41_F9_DATENBANK.md`](docs/ETAPPE_41_F9_DATENBANK.md).
+nach Rückfrage ersetzt. Details und Prüfanleitung: [`docs/ROADMAP.md`](docs/ROADMAP.md)
+(Abschnitt F9/B5) und [`docs/HANDOFF_Naechste_KI.md`](docs/HANDOFF_Naechste_KI.md).
 
 F9 übernimmt beim Register- oder Eintragswechsel nur geänderte Felder;
 unveränderte Zahlen, optionale Felder und unbekannte Zusatzdaten bleiben
@@ -685,16 +684,14 @@ Spielstände liegen in `projekte/<name>/saves/slot1..3.json`.
 - [`docs/architecture.md`](docs/architecture.md) — Aufbau, Ruby-API, Etappen
 - [`docs/BACKLOG.md`](docs/BACKLOG.md) — offene Fehler und Grenzen, mit Symptom
   und betroffener Datei
-- [`docs/ETAPPE_41_F9_DATENBANK.md`](docs/ETAPPE_41_F9_DATENBANK.md) — F9 mit 13
-  XP-Registern: Recherche, Aufbau, Prüfungen und Live-Test-Anleitung
-- [`docs/ETAPPE_42_EVENT_COMMAND_TABS.md`](docs/ETAPPE_42_EVENT_COMMAND_TABS.md) —
-  Event-Command-Architektur nach den drei XP-Tabs: Bauplan, Typen, Handler,
-  Ports, Beispielwerte
-- [`docs/ETAPPE_43_ENGINE_PORTS.md`](docs/ETAPPE_43_ENGINE_PORTS.md) — die 90
-  Befehle an der echten Engine: 19 Adapter, blockierende Fenster, gemeldete
-  Grenzen
-- [`docs/HANDOFF_Naechste_KI.md`](docs/HANDOFF_Naechste_KI.md) — Arbeitsregeln,
-  Etappen-Tabelle, bekannte Fallstricke
+- [`docs/HANDOFF_Naechste_KI.md`](docs/HANDOFF_Naechste_KI.md) — **die eine
+  Arbeitsdatei**: Stand, Auftragsliste, was nicht getestet werden konnte,
+  Nachprüfliste für Windows, Fallstricke
+- [`docs/ROADMAP.md`](docs/ROADMAP.md) — Etappen A/B/C: F9 mit 13 XP-Registern,
+  Event-Befehle nach den drei XP-Tabs, Engine-Ports. Die früheren
+  Etappen-Notizen (41–49) sind hier aufgegangen.
+- [`docs/XP_VERGLEICH.md`](docs/XP_VERGLEICH.md) — was XP kann, was Rune3D kann,
+  und wo Rune3D bewusst abweicht
 
 ## Arbeitsweise
 
