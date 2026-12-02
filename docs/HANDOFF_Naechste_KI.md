@@ -132,6 +132,25 @@ Die 177 Tooltip-Texte und 25 Hilfeabschnitte sind **aus dem Code gelesen**,
 nicht aus der Bedienung. Die Tests prüfen Kennungen und Vollständigkeit, nicht
 die Wahrheit eines Satzes. Beim Windows-Durchgang mitlesen und berichtigen.
 
+**3.9 RGSS-Kompatibilität für Fremdscripts (Vorbild mkxp-z)**
+Siehe Abschnitt 8. Konkret und klein:
+- **`print` und `p` verhalten sich nicht wie XP.** In RGSS1 sind das
+  Meldungsfenster; mkxp-z setzt sie für RGSS1/2 auf `msgbox`. Bei uns bleiben
+  sie Ruby-Standard (stdout) — ein XP-Script, das den Spieler mit `print`
+  ansprechen will, sagt bei uns nichts Sichtbares. Entscheiden: Meldungsfenster
+  wie XP oder bewusst ins Log, dann dokumentieren und testen.
+- **`RGSS_VERSION` bewusst NICHT einführen.** mkxp-z definiert die Konstante
+  nur ab RGSS3 (VX Ace); echtes XP kennt sie nicht. Unser Fehlen ist richtig —
+  ein Test sollte verhindern, dass sie jemand „aus Versehen" ergänzt.
+- Die 1.8-Idiome (`TRUE`/`FALSE`/`NIL`, `Object#id`/`#type`, `Hash#index`,
+  `NilClass#id == 4`, `TrueClass#id == 2`) fehlen bei uns. Für die
+  mitgelieferten XP-Defaults **nicht nötig** (nachgeprüft), für Fremdscripts
+  schon. mkxp-z löst das in einer CC0-Datei, die man als Vorbild nehmen darf.
+- Ruby 3.4 gegen mkxp-z' Ruby 3.1 prüfen: `Object#taint` ist seit Ruby 3.2
+  **weg** (hier mit 3.2.4 nachgemessen), unter mkxp-z noch ein No-Op.
+*Abnahme:* kopfloser Test, der Konstanten, Aliasse und `print`/`p` nach dem
+Boot prüft, plus Gegenprobe.
+
 ### P3 — größere Brocken (nur mit Auftrag)
 
 - **`editor_main.cpp` hat ~15.800 Zeilen.** Fenster sind ausgelagert, der Kern
@@ -147,7 +166,13 @@ die Wahrheit eines Satzes. Beim Windows-Durchgang mitlesen und berichtigen.
   Autotiles fehlen weiter.
 - **UX-Reste:** Spaltenbreiten nicht per Maus verstellbar, Leerraum unter
   „Übernehmen", knappe Buttons bei 1024 px.
+- **Echten XP-Import (`.rxdata`)** gibt es nicht: unser `load_data` fängt die
+  Namen nur ab und liefert JSON (Abschnitt 8.4). Ein Marshal-Leser wäre ein
+  eigener Brocken.
+- **mkxp-z als Vergleichs-Laufzeit** für RGSS-Semantik aufsetzen (Abschnitt 8.5)
+  — braucht eine zweite Laufzeit und ist nichts für einen kleinen Batch.
 - **Keine Lizenz und kein Beitragshinweis im Repo** — offene Frage an den Nutzer.
+  Bevor irgendetwas aus mkxp-z übernommen wird: Lizenz klären (Abschnitt 8.2).
 
 ### Kleinigkeiten, bewusst ausgelassen
 
@@ -187,6 +212,8 @@ geöffnet.** Ungetestet zur Laufzeit:
 | Undo-Restore | `db_restore_snapshot`/`sc_restore_snapshot` laufen nirgends (nur Vertrag + Attrappe) |
 | Darstellung | Pixel, Lesbarkeit, Kontrast der Marker-Farben, DPI-Stufen, Monitorwechsel |
 | Bedienung | Tab-Reihenfolge, Fokusrechtecke, Esc/Enter, Screenreader, echte Tasten (`GetAsyncKeyState`), Mausziehen, Drag&Drop |
+| mkxp-z | nicht gebaut, nicht gestartet; kein Vergleichslauf zweier Laufzeiten (Abschnitt 8.6) |
+| Fremdscripts | nur die mitgelieferten XP-Defaults geprüft; kein Pokémon-Essentials- oder Fremdprojekt gefahren |
 
 ### 4.3 Ruby: die sieben WASI-Grenzen (erwartet, kein Fehler)
 
@@ -291,7 +318,120 @@ Vorbereitung: `.\build.ps1 -Clean`, `-Test`, `-WarpTest`, dann
 
 ---
 
-## 8. Wenn etwas fertig ist
+## 8. mkxp-z — der Maßstab für eine RMXP-`Game.exe`
+
+mkxp-z ist der freie Player, mit dem RPG-Maker-XP/VX/VX-Ace-Spiele heute auf
+Windows, Linux und macOS laufen. Wer wissen will, „wie XP wirklich ist", sollte
+dort nachsehen statt zu raten. Quellen (Stand: abgerufen für diesen Eintrag):
+
+- Repo: <https://github.com/mkxp-z/mkxp-z> (Branch `dev`)
+- Kompat-Shims: `scripts/preload/ruby_classic_wrap.rb`, `mkxp_wrap.rb`
+- Ruby-Fassung: `subprojects/packagefiles/ruby-3.1-*` (gepatchtes MRI 3.1)
+- Boot und Skriptladen: `binding/binding-mri.cpp`
+- Optionen: `src/config.h`
+
+### 8.1 Was mkxp-z ist — und was nicht
+
+Fork von Ancurios mkxp, stark erweitert (Ziel war ursprünglich Pokémon
+Essentials). **Nur MRI-Bindung** (mruby/null sind entfernt), SDL2 + OpenGL bzw.
+ANGLE, RGSS 1/2/3 umschaltbar (`rgssVersion`). Es ist ein **2D-Player**. Unser
+Rune3D ist eine 3D-Engine mit D3D11 — mkxp-z kann unsere Welt nicht darstellen,
+und wir stellen XP-Spiele nur mit den A10-Abweichungen dar (Abschnitt 6).
+
+### 8.2 Lizenz — zuerst klären, dann abschreiben
+
+mkxp-z ist **GPL-2.0+**; mit dem standardmäßig aktiven `openssl`-Build wird die
+Binärdatei praktisch **GPLv3**. Unser Repo hat bisher **keine Lizenz**.
+Deshalb: mkxp-z als **Referenz für Verhalten** nutzen, keinen Code kopieren.
+Ausnahme: die beiden Preload-Skripte sind ausdrücklich **CC0** (Public Domain)
+— sie dürfen als Vorbild dienen, mit Quellenangabe.
+
+### 8.3 Ruby: was XP-Scripts von heute unterscheiden
+
+mkxp-z fährt MRI **3.1**, wir betten **3.4** ein. Beide brauchen dieselben
+Rückübersetzungen für Ruby 1.8 (XP fuhr Ruby 1.8). Was mkxp-z in
+`ruby_classic_wrap.rb` setzt:
+
+| Alt (XP/Ruby 1.8) | Heute | mkxp-z |
+|---|---|---|
+| `TRUE`, `FALSE`, `NIL` | `true/false/nil` | Konstanten nachdefiniert |
+| `Object#id` | `object_id` | Alias |
+| `Object#type` | `class` | Alias |
+| `Hash#index` | `Hash#key` | Alias |
+| `nil.id == 4`, `true.id == 2` | andere Werte in 64-bit | eigene Methoden |
+| `BasicObject#initialize` mit Argumenten | arity 0 | Sonderfall für 1.9.2 |
+
+**Befund für uns (nachgeprüft):**
+
+- Die mitgelieferten `XP-Defaultscript/*.rb` nutzen **keines** dieser Idiome
+  (kein `TRUE/FALSE/NIL`, kein `Fixnum`, kein `$KCODE`, keine `?c`-Zeichenliteral-
+  Falle). Die `.id`- und `.type`-Treffer dort sind `RPG::BaseItem#id` und
+  `RPG::Weather#type`, also Datenfelder — keine Ruby-Altlasten.
+- Unsere Engine definiert **keine** dieser Konstanten/Aliasse. Fremdscripts
+  können daran scheitern → Aufgabe 3.9.
+- **`RGSS_VERSION` ist kein Fehler bei uns:** mkxp-z definiert sie nur im
+  Zweig `rgssVer >= 3` (VX Ace). Für XP gibt es sie nicht — so wie bei uns.
+  Stattdessen setzt mkxp-z für RGSS1/2 `print` und `p` auf Meldungsfenster und
+  wickelt `caller` um die Eval-Rahmen. **Beides fehlt bei uns** (`print` ist
+  Ruby-Standard, kein `caller`-Wrapper) → Aufgabe 3.9.
+- Gemessen mit Ruby 3.2.4 (WASI): `taint` weg, `Fixnum` weg, `TRUE` weg,
+  `Hash#index` weg, `Object#id`/`#type` weg, `$KCODE` ist `nil`. mkxp-z' 3.1 hat
+  `taint` noch als No-Op — ein echter Unterschied zwischen den Laufzeiten.
+- mkxp-z setzt beim Boot `$KCODE='U'` und lässt RGSS1-Skripte mit `self == nil`
+  auf oberster Ebene laufen (`topSelf = rgssVer == 1 ? Qnil : self`). Wir nutzen
+  `TOPLEVEL_BINDING.eval` (`game/engine/scripts.rb:120`, `xp_boot.rb:56`), also
+  `self == main`. Skriptcode, der auf oberster Ebene `self` prüft, sieht bei uns
+  etwas anderes.
+
+### 8.4 Datenformate: der echte Unterschied
+
+mkxp-z liest die **echten** XP-Dateien: `Data/*.rxdata` und `Scripts.rxdata`
+(Marshal, zlib-komprimiert), dazu `Game.ini`/`mkxp.json`, RTP-Suchpfade und
+verschlüsselte Archive (`src/crypto/rgssad.cpp`).
+
+Bei uns ist das anders: `load_data` in `game/engine/rgss.rb` fängt
+`Map###.rxdata` und die bekannten Datenbanknamen **namentlich** ab und liefert
+RPG-Objekte aus unserer JSON-Datenbank. Es gibt im Repo **keinen Marshal-Leser**
+(`Marshal.load` kommt in `game/engine` nicht vor). Ein echtes RMXP-Projekt
+lässt sich damit heute **nicht** öffnen. Wer das will, braucht einen
+Marshal-Leser oder einen Konverter — eigener Auftrag.
+
+Umgekehrt: mkxp-z kann unsere Scripts fahren, wenn man sie als Datei übergibt
+(`customScript` in der Konfiguration ersetzt das Skriptbündel, `preloadScripts`
+lädt Vorlauf, `rubyLoadpaths` erweitert den Suchpfad). Das ist der Hebel für
+Vergleichstests — die 3D-Welt fehlt dort natürlich.
+
+### 8.5 Wofür mkxp-z taugt: als Orakel, nicht als Ziel
+
+Sinnvoll ist ein Vergleich der **Ruby-/RGSS-Semantik**, nicht der Grafik:
+`Table`, `Color`, `Tone`, `Rect`, `Bitmap`-Blit, `Input`-Konstanten,
+`Audio`-Pitch, `Graphics.frame_rate` (XP: 40). Bei Abweichungen entscheidet
+mkxp-z, was XP-Scripts erwarten.
+
+Bekannte Unterschiede, die man nicht „wegprüfen" sollte:
+
+- **Fonts:** mkxp-z lädt Schriften aus einem `Fonts`-Ordner (VX-Ace-Verhalten,
+  auch für XP) und fällt auf Liberation Sans zurück. Wir zeichnen Gesichter
+  prozedural und nutzen Segoe UI.
+- **`Graphics.play_movie`:** mkxp-z hat eine Implementierung, wir melden eine
+  Warnung und liefern `false` (A10, bewusst).
+- **MIDI** braucht dort eine Soundfont-Datei; **wma** geht gar nicht; Bitmaps
+  über der Texturgröße der GPU gehen nur als „mega surface" für Tilesets.
+- **Framerate:** `fixedFramerate`, `frameSkip`, `syncToRefreshrate` sind dort
+  Konfigurationsoptionen; unsere 40 fps stehen fest im Kern.
+
+### 8.6 Was ich dazu **nicht** getestet habe
+
+mkxp-z wurde hier **nicht gebaut und nicht gestartet**. Es braucht SDL2,
+gepatchtes Ruby 3.1, ANGLE und eine Soundfont — die Umgebung hat kein Windows,
+keine GPU und keinen Paketzugang außer GitHub/npm/PyPI. Die Aussagen oben stammen
+aus dem **gelesenen Quelltext** des Repos und aus lokalen Messungen an unserer
+Seite (Ruby 3.2.4 in WASI, grep über `game/` und `XP-Defaultscript/`). Ein
+Vergleichslauf zweier Laufzeiten steht aus.
+
+---
+
+## 9. Wenn etwas fertig ist
 
 Commit mit klarer Beschreibung (Symptom, Fix, Tests, Gegenprobe, Offen),
 Push auf den aktuellen Branch, **CI 4/4 abwarten**, dann diese Datei
