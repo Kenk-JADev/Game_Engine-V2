@@ -160,7 +160,7 @@ Details: `docs/ETAPPE_41_F9_DATENBANK.md`.
 | Troops | Truppen (4 Felder) | liest | ✅ |
 | States | Zustände (6 Felder, 10 Arten) | liest | ✅ |
 | Animations | Animationen (8 Felder); Partikeleffekt aus frames/duration/position/se/color, `sheet` wartet auf Textur-Partikel | liest | ✅ |
-| Tilesets | Tilesets (6 Felder) als benannte Boden-Vorlage (`terrain.tileset`); Karten-Gelände weiter in F7 | liest | ✅ |
+| Tilesets | Tilesets (8 Felder) als benannte Boden-Vorlage (`terrain.tileset`); B7 ergänzt `blend` (weiche Boden-Übergänge) und optional `image` (Blatt für das 8-Spalten-Raster in F7); Karten-Gelände weiter in F7 | liest | ✅ |
 | Common Events | Gem. Events (5 Felder inkl. Befehlsliste als JSON) | liest | ✅ |
 | System | System als Einzeldatensatz (6 Felder): Startparty, Titel-/Kampfmusik, Game-Over-/Cursor-/Abbruch-Klang; Projektstart weiter in `system.json` | liest | ✅ |
 
@@ -190,6 +190,22 @@ Maximum" für die Listengröße gibt es nicht — Neu/Löschen bleibt der Weg.
 | Scene_Gameover | eigene Szene `Scene_Gameover` (Game-Over-Panel, Taste → Titel) | ✅ |
 | Scene_Debug | — | ❌ |
 
+**Standardtexte (`$data_system.words`).** XP hatte einen Teil der
+Beschriftungen fest in den Defaultscripts („New Game", „Play Time", „Buy",
+„number in possession" …). Sie sind jetzt Daten: `RPG::System::Words` hat
+41 Felder — die 20 XP-Namen plus 21 Rune3D-eigene (Menüpunkte, Laden/
+Speichern, Ausrüstung, Kampf, Dialoge) mit deutschen Vorgaben. Die 13
+betroffenen XP-Defaults lesen `$data_system.words` statt eines Literals
+(24 Ersetzungen), `database.json` → `system.words` überschreibt sie, und F9
+zeigt das Feld am Ende des Registers System. Damit ist die Oberfläche
+übersetzbar, ohne ein Skript anzufassen — wie in XP.
+
+Eigene Skripte bleiben geschützt: `tools/xp_defaults_ship.rb` frischt nur
+die mitgelieferten Defaults 000–088 auf, bewahrt Projekt-Skripte und ein
+projekt-eigenes 089, ist idempotent und legt eine `.bak` an;
+`XPScriptsImport.merge` überschreibt nie. Geprüft: `tools/xp_words_test.rb`
+(19 Prüfungen, inklusive „die Fenster zeichnen den Wortschatz wirklich").
+
 ---
 
 ## 4. Kampf im Detail
@@ -218,7 +234,7 @@ Maximum" für die Listengröße gibt es nicht — Neu/Löschen bleibt der Weg.
 |---|---|---|
 | Kartenformat | Kachel-Raster | rechteckige Karte mit **3D-Gelände** |
 | Passierbarkeit | pro Kachel 4 Richtungen + Terrain-Tags | `blocked`-Zonen + `solid`-Objekte (`Passage`) ⚠️ keine Kachel-4-Richtungen |
-| Boden-Darstellung | Tileset-Kacheln, Autotiles | Splat-Texturen (Atlas), harter Rand (kein Weich-Übergang) |
+| Boden-Darstellung | Tileset-Kacheln, Autotiles | Splat-Texturen (Atlas) mit **weichen Übergängen** (B7: `terrain.blend`, smoothstep je Vertex, 0 = harte Kanten); zusätzlich XP-Tileset-Raster in F7 (8 Spalten, Terrain-Tags, Autotile-Rechnung) |
 | Höhen | ❌ (flach) | ✅ Höhen-Malwerkzeug, Berge |
 | Nebel/Panorama/Battleback | pro Karte + Befehle | Karten-JSON (Nebel/Panorama) ⚠️, kein Battleback |
 | Wetter | ✅ | ✅ (3D-Partikel) |
@@ -226,7 +242,7 @@ Maximum" für die Listengröße gibt es nicht — Neu/Löschen bleibt der Weg.
 | Common Events | ✅ | ❌ |
 | Event-Seiten/Bedingungen | ✅ | ✅ (inkl. Self-Switches A–D) |
 | Event-Trigger | `auto` = Autorun (bis Seitenwechsel), `touch` = Wiederbetreten | ✅ (Z6/D1+D2, LOGIK Runde 17) |
-| Kartenbaum | Baum mit Gruppen/Elternkarten | ✅ (Z8: Einrücktiefe in `system.json` → `map_tree`) |
+| Kartenbaum | Baum mit Gruppen/Elternkarten | ✅ vollständig (B3: Einrücktiefe `map_tree`, **Gruppen/Ordner** `map_groups`, Reihenfolge `map_order`, **Icon je Karte** `map_icons`, **Mehrfachauswahl** für Löschen/Verschieben, Drag&Drop, Startkarte, Kopieren/Einfügen) |
 | Karte während einer Nachricht | Karte läuft weiter (Events/Parallel), Spieler steht | ✅ (Z8/D3, Runde 20) |
 | Nachrichtenfenster | Text + Wahl + Zahleneingabe in EINEM Fenster (Window_Message/Choice) | ✅ (Runde 21: Kombi-Fenster) |
 | Editor-Undo | XP hat keins | ✅ (Z8: ganze Karte, 50 Schritte) |
@@ -302,7 +318,10 @@ meldet jede vergessene Stelle.
 
 - 3D-Gelände mit Höhen, Malwerkzeug für Boden und Berge
 - Third-Person-Physik (Schwerkraft, Sprung, Hindernisse)
-- Splat-Texturen aus der Materialbasis (PNG/BMP-Import, Drag & Drop)
+- Splat-Texturen aus der Materialbasis (PNG/BMP-Import, Drag & Drop), jetzt
+  mit weichen Boden-Übergängen statt harter Kanten (B7)
+- Grafik-Asset-Browser mit Bildvorschau, Ordnerstruktur und Drag&Drop-Import
+  über 11 Sammlungen (B7); überschreibt nie eine vorhandene Datei
 - Wetter-Partikel in 3D, Prozedur-Sounds ohne Dateien
 - Block-Zonen als 3D-Wände (Kachel-Logik nicht nötig)
 - Hot-reloadbare echte Ruby-Skripte (F5), eigene Projektverwaltung

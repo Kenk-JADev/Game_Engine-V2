@@ -64,7 +64,7 @@ inline const DatabaseArea& database_area(int index) {
         { "animations", "Animationen", DatabaseAreaKind::List, DatabaseEngineState::Wired, "animation", false,
           "frames/duration/position/se/color steuern den Effekt in Kampf und Karte (XP 207/337). Gezeichnet wird der Partikeleffekt; 'sheet' pflegt das Bild für eine Textur-Animation." },
         { "tilesets", "Tilesets", DatabaseAreaKind::List, DatabaseEngineState::Wired, "tileset", false,
-          "texture/tile sind die Boden-Vorgabe für Karten ohne eigene Angabe (terrain.tileset nennt die Vorlage, sonst gilt die erste). 'splats' pflegt die Zusatz-Texturen für F7." },
+          "texture/tile sind die Boden-Vorgabe für Karten ohne eigene Angabe (terrain.tileset nennt die Vorlage, sonst gilt die erste). 'splats' pflegt die Zusatz-Texturen für F7. 'blend' ist die Breite weicher Boden-Übergänge in Metern (0 = harte Karten, leer = 0.75); 'image' nennt das Tileset-Bild für das 8-Spalten-Raster in F7." },
         { "common_events", "Gem. Events", DatabaseAreaKind::List, DatabaseEngineState::Wired, "ereignis", true,
           "trigger: none/autorun/parallel, 'switch' gibt autorun/parallel frei. Befehle als JSON-Liste." },
         { "system", "System", DatabaseAreaKind::Object, DatabaseEngineState::Wired, "system", false,
@@ -352,6 +352,12 @@ inline const std::vector<DatabaseFieldSpec>& database_area_fields(int index) {
             database_decimal("tile", "Kachelgröße (m)"),
             database_ids("splats", "Weitere Boden-Texturen"),
             database_text("desc", "Beschreibung"),
+            // B7: neue Felder werden ANGEHÄNGT, damit bestehende Feldindizes
+            // (und damit gespeicherte Auswahlzustände) unverändert bleiben.
+            database_decimal("blend", "Übergang (m)"),
+            // Ein Tileset braucht kein Bild: ohne Raster bleibt der Boden
+            // trotzdem spielbar (wie in XP ohne Tileset-Grafik).
+            database_optional(database_text("image", "Tileset-Bild")),
         },
         // 11 Gemeinsame Events
         {
@@ -478,6 +484,8 @@ inline JsonValue database_default_entry(int index, const JsonValue* array) {
             break;
         case 10:  // Tilesets
             entry.set("tile", JsonValue::make_num(1.0, false));
+            // B7: weiche Boden-Übergänge als Vorgabe der Vorlage.
+            entry.set("blend", JsonValue::make_num(0.75, false));
             break;
         default: break;
     }

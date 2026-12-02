@@ -799,6 +799,56 @@ void terrain_preview_tests(const std::string& wurzel) {
     const TerrainPreview bad_tile = terrain_preview_read(json_parse(R"({"terrain":{"tile":1e-300}})"));
     check("extreme Kachelgröße nur für Vorschau ersetzen und warnen", bad_tile.ok() &&
           bad_tile.tile == 2 && bad_tile.warnings.size() == 1);
+    // B7: weiche Boden-Übergänge in der Kartenvorschau.
+    {
+        const TerrainPreview ohne = terrain_preview_read(json_parse(R"({"terrain":{}})"));
+        check("ohne Angabe gilt der weiche Standard-Übergang", ohne.ok() &&
+              ohne.blend == rune::world::TERRAIN_BLEND_DEFAULT && ohne.warnings.empty());
+        const TerrainPreview hart = terrain_preview_read(json_parse(R"({"terrain":{"blend":0}})"));
+        check("Blend 0 heißt harte Kanten", hart.ok() && hart.blend == 0.0f && hart.warnings.empty());
+        const TerrainPreview weich = terrain_preview_read(json_parse(R"({"terrain":{"blend":2.5}})"));
+        check("gültige Übergangsbreite wird übernommen", weich.ok() && weich.blend == 2.5f);
+        const TerrainPreview geklemmt = terrain_preview_read(json_parse(R"({"terrain":{"blend":999}})"));
+        check("zu große Breite wird begrenzt und warnt", geklemmt.ok() &&
+              geklemmt.blend == rune::world::TERRAIN_BLEND_MAX && geklemmt.warnings.size() == 1);
+        const TerrainPreview negativ = terrain_preview_read(json_parse(R"({"terrain":{"blend":-3}})"));
+        check("negative Breite wird zu harten Kanten", negativ.ok() && negativ.blend == 0.0f);
+        const TerrainPreview unfug = terrain_preview_read(json_parse(R"({"terrain":{"blend":"breit"}})"));
+        check("unbrauchbare Breite warnt und nutzt den Standard", unfug.ok() &&
+              unfug.blend == rune::world::TERRAIN_BLEND_DEFAULT && unfug.warnings.size() == 1);
+        JsonValue dup_blend = json_parse(R"({"terrain":{"blend":1,"blend":2}})");
+        check("doppelte Blend-Angabe bleibt geschützt", !terrain_preview_read(dup_blend).ok() ||
+              terrain_preview_read(dup_blend).blend == rune::world::TERRAIN_BLEND_DEFAULT);
+    }
+    // B7: Übergangsbreite im F7-Formular.
+    {
+        const JsonValue alt = json_parse(R"({"texture":"gras","tile":2})");
+        const TileFormEdit unveraendert = tile_form_prepare(&alt, "gras", "gras", "2", "2");
+        check("ohne Blend-Angabe bleibt das Formular beim alten Verhalten",
+              unveraendert.ok && !unveraendert.changed);
+        const TileFormEdit neu = tile_form_prepare(&alt, "gras", "gras", "2", "2", "0.75", "2");
+        check("Blend-Änderung wird geschrieben", neu.ok && neu.changed &&
+              neu.value.find("blend") && neu.value.find("blend")->number() == 2.0 &&
+              neu.value.find("texture")->str == "gras");
+        const TileFormEdit hart = tile_form_prepare(&alt, "gras", "gras", "2", "2", "0.75", "0");
+        check("Blend 0 ist eine echte Änderung", hart.ok && hart.changed &&
+              hart.value.find("blend")->number() == 0.0);
+        const TileFormEdit gleich = tile_form_prepare(&alt, "gras", "gras", "2", "2", "2", "2");
+        check("gleiche Blend-Angabe ändert nichts", gleich.ok && !gleich.changed);
+        const TileFormEdit zu_gross = tile_form_prepare(&alt, "gras", "gras", "2", "2", "0.75", "999");
+        check("zu große Blend-Angabe wird abgelehnt", !zu_gross.ok && !zu_gross.error.empty());
+        const TileFormEdit negativ = tile_form_prepare(&alt, "gras", "gras", "2", "2", "0.75", "-1");
+        check("negative Blend-Angabe wird abgelehnt", !negativ.ok);
+        const TileFormEdit text = tile_form_prepare(&alt, "gras", "gras", "2", "2", "0.75", "breit");
+        check("unbrauchbare Blend-Angabe wird abgelehnt", !text.ok);
+        const JsonValue ungueltig = json_parse(R"({"blend":"kaputt"})");
+        const TileFormEdit ersetzt = tile_form_prepare(&ungueltig, "gras", "gras", "2", "2", "0.75", "1");
+        check("ungültige Alt-Blend wird nur nach Rückfrage ersetzt",
+              ersetzt.ok && ersetzt.replaces_invalid);
+        const JsonValue doppelt = json_parse(R"({"blend":1,"blend":2})");
+        const TileFormEdit mehrfach = tile_form_prepare(&doppelt, "gras", "gras", "2", "2", "0.75", "1");
+        check("mehrfache Blend-Schlüssel bleiben geschützt", !mehrfach.ok);
+    }
     const JsonValue nul_texture = json_parse(R"({"terrain":{"texture":"a\u0000b"}})");
     const TerrainPreview nul_view = terrain_preview_read(nul_texture);
     check("NUL im Basisnamen warnt, zeigt Ersatz und bewahrt JSON", nul_view.ok() &&
@@ -1743,7 +1793,8 @@ void database_numbered_tests() {
 void tileset_layout_tests() {
     using namespace rune::editor;
     std::printf("== Editor: F7 Tileset-Inhaltsfläche (scrollbar/resizable) ==\n");
-    check("Inhaltsfläche mit Rand", TILESET_CLIENT_WIDTH == 712 && TILESET_CLIENT_HEIGHT == 450);
+    // B7: Rechts steht jetzt die XP-Rasterspalte (endet bei x=988).
+    check("Inhaltsfläche mit Rand", TILESET_CLIENT_WIDTH == 1000 && TILESET_CLIENT_HEIGHT == 450);
     // Der alte feste Rahmen war zu schmal: die Flächenliste endet bei x=700.
     check("alter Rahmen hätte abgeschnitten", TILESET_CONTENT_RIGHT > TILESET_LEGACY_WINDOW_WIDTH);
     check("Flächenliste passt (540+160)", tileset_control_fits(540 + 160, 36 + 240));
@@ -1755,6 +1806,16 @@ void tileset_layout_tests() {
     check("außerhalb wird abgelehnt", !tileset_control_fits(TILESET_CLIENT_WIDTH + 1, 10));
     check("unterhalb wird abgelehnt", !tileset_control_fits(10, TILESET_CLIENT_HEIGHT + 1));
     check("negative Kanten abgelehnt", !tileset_control_fits(-1, 10) && !tileset_control_fits(10, -1));
+    // B7: jede Kante der neuen XP-Rasterspalte muss in die Inhaltsfläche passen.
+    check("B7 Raster-Vorschau passt (716+272)", tileset_control_fits(716 + 272, 62 + 224));
+    check("B7 Infozeile passt", tileset_control_fits(716 + 272, 290 + 32));
+    check("B7 Bildwahl passt", tileset_control_fits(716 + 160, 34 + 24));
+    check("B7 Kachelgröße passt", tileset_control_fits(790 + 60, 322 + 24));
+    check("B7 Terrain-Tag passt", tileset_control_fits(936 + 52, 322 + 24));
+    check("B7 Tag setzen passt", tileset_control_fits(716 + 100, 350 + 24));
+    check("B7 Tileset speichern passt", tileset_control_fits(824 + 164, 350 + 24));
+    check("B7 Übergangsfeld passt", tileset_control_fits(802 + 50, 380 + 24));
+    check("B7 Hinweistext passt", tileset_control_fits(858 + 130, 384 + 20));
 }
 
 void script_syntax_tests() {

@@ -22,6 +22,9 @@
 #include "editor/event_command_list_editor.h"
 #include "editor/event_numbered_registry.h"
 #include "editor/event_asset_browser_win.h"
+// B7: Bildsammlungen bekommen den Browser mit Vorschau/Ordnern/Drag&Drop,
+// Audio bleibt unverändert beim bisherigen ec_browse_asset.
+#include "editor/graphic_browser_win.h"
 
 enum {
     IDECS_FIELD_BASE = 8500,   // + feld*4: 0=control 1=name-edit 2=browse/name-button
@@ -412,7 +415,7 @@ static LRESULT CALLBACK ecs_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
                 EcsFieldCtl& fc = g_ecs.fields[i];
                 if (fc.button && id == IDECS_FIELD_BASE + i * 4 + 2 && fc.spec.control == EcSetControl::Asset) {
                     std::string key;
-                    if (ec_browse_asset(h, fc.spec.collection, key))
+                    if (ec_browse_asset_rich(h, fc.spec.collection, key))
                         SetWindowTextW(fc.control, utf8_to_wide(key).c_str());
                     return 0;
                 }

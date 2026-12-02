@@ -648,13 +648,12 @@ Viewport den echten Umriss. Toolbar und Menü „Zeichnen" rasten gemeinsam ein,
 die gewählte Form steht in `editor_settings.json`. Tests: `tools/json_test.cpp`
 (Formen) und `tools/editor_settings_test.cpp` (Persistenz).
 
-## B3. Kartenbaum — Priorität: Mittel
+## B3. Kartenbaum — ✅ umgesetzt
 
-- **Heute:** Neu/Umbenennen/Löschen, Doppelklick = Eigenschaften, Rechtsklick
-  wählt; Ein-/Ausrücken per Tab/Kontextmenü; ✅ **Drag&Drop-Umhängen**;
-  ✅ **Als Startkarte festlegen**; ✅ **Neue Karte als Unterkarte**;
-  ✅ **Kopieren/Einfügen**.
-- **Ausbau (XP-Verhalten):**
+- **Vorher:** Neu/Umbenennen/Löschen, Doppelklick = Eigenschaften, Rechtsklick
+  wählt; Ein-/Ausrücken per Tab/Kontextmenü; Drag&Drop-Umhängen; Startkarte
+  festlegen; Neue Karte als Unterkarte; Kopieren/Einfügen.
+- **Jetzt (XP-Verhalten):**
   - Rechtsklick: ✅ Neue Karte als Unterkarte, ✅ Kopieren/Einfügen, Löschen,
     Eigenschaften, ✅ Startkarte festlegen.
   - ✅ **Karten per Drag&Drop umhängen** (Elternkarte wechseln): Ziehen eines
@@ -682,11 +681,27 @@ die gewählte Form steht in `editor_settings.json`. Tests: `tools/json_test.cpp`
     (Inhalt der Quelle, Name + „ (Kopie)") und hängt sie als Geschwister auf
     gleicher Tiefe hinter den Quellen-Teilbaum (`maptree_move`, speichert Tiefen
     + Reihenfolge). Mehrfaches Einfügen möglich; die Kopie wird aktuell.
-  - Karten-Gruppen/Ordner, Startkarte fett (✅), Icon je Karte.
-  - Mehrfachauswahl für Löschen/Verschieben.
+  - ✅ **Karten-Gruppen (Ordner)**: „Neue Gruppe" legt einen Ordner an, „Gruppe
+    auflösen" entfernt ihn und rückt die Kinder eine Ebene aus. Gruppen stehen
+    als `map_groups` in `system.json`; die Baumreihenfolge (`map_order`) mischt
+    Karten und Gruppen über Schlüssel (`gruppe:<id>`), die Tiefen in `map_tree`.
+    Doppelklick auf das Label benennt um, Ordner-Icon klappt mit auf/zu.
+    Löschen eines Ordners nimmt seinen ganzen Teilbaum mit.
+  - ✅ **Icon je Karte**: 9 Icons (Wurzel, Ast, Blatt, Startkarte, Ordner,
+    Ordner offen, Dungeon, Stadt, Welt); frei wählbar sind Blatt/Dungeon/Stadt/
+    Welt über das Kontextmenü, gespeichert als `map_icons` in `system.json`.
+    Startkarte behält ihren Stern, Ordner ihr Ordner-Icon.
+  - ✅ **Mehrfachauswahl für Löschen/Verschieben**: Klick ersetzt (mit Anker),
+    Strg schaltet einzelne Zeilen, Shift nimmt den Bereich, Strg+Shift addiert
+    ihn; Strg+A wählt alles, Entf löscht die Auswahl. Ein-/Ausrücken, Drag&Drop
+    und Löschen arbeiten auf der ganzen Auswahl; überdeckte Kinder werden nicht
+    doppelt verschoben. Löschen fragt mit Zeilenzahl und Kartenliste und
+    entfernt die Dateien zuerst — bei Abbruch bleibt der Baum unverändert.
+    Kern portabel in `map_tree_document.h`/`map_tree_rows.h`, kopflos geprüft.
 
-**Dateien:** `main_tree_win.h`, `map_tree.h`, `map_tree_icons.h`,
-`editor_main.cpp` (Baum-Aktionen), `tools/editor_workflow_test.cpp`.
+**Dateien:** `main_tree_win.h`, `map_tree.h`, `map_tree_document.h`,
+`map_tree_rows.h`, `map_tree_icons.h`, `editor_main.cpp` (Baum-Aktionen),
+`tools/editor_workflow_test.cpp`.
 
 ## B4. Event-Editor (F6) & Befehls-Einstellfenster — Priorität: Hoch
 
@@ -951,20 +966,53 @@ genau die Knöpfe, die man erreichen will. Tests: `tools/json_test.cpp`
 
 **Dateien:** `script_dialog_win.h`, `script_document.h`, `scripts.rb`.
 
-## B7. Tileset/Grafik (F7) & Material (F3) — Priorität: Mittel
+## B7. Tileset/Grafik (F7) & Material (F3) — ✅ umgesetzt
 
-- **Heute:** F7 Boden-Textur/Kachelgröße/eigene Kacheln; F3 Materialbasis mit
-  Import; F5 zeigt 2D-Prefab-Silhouette.
-- **Ausbau:**
-  - **Tileset-Editor mit Grafikvorschau im 8-Spalten-Raster** (XP), eigene
-    Grafiken aus `Graphics/Tilesets`, Autotile-/Terrain-Felder sichtbar.
-  - **Grafik-Asset-Browser** (Pictures/Characters/Faces/Animations/Battlers/
-    Windowskins/Tilesets) mit Vorschau, Import per Drag&Drop, Ordnerstruktur.
-  - Weiche Boden-Übergänge im Terrain-Shader statt harter Splat-Ränder.
-  - Einheitliche Material-/Grafikverweise mit Projektordnern (✅ teilweise).
+- **Vorher:** F7 Boden-Textur/Kachelgröße/eigene Kacheln; F3 Materialbasis mit
+  Import; F5 zeigt 2D-Prefab-Silhouette. Der Asset-Browser war eine reine
+  Textliste ohne Bildvorschau; Boden-Flächen hatten harte Kanten.
+- **Jetzt:**
+  - ✅ **Tileset-Editor mit Grafikvorschau im 8-Spalten-Raster** (XP): eigene
+    Spalte rechts in F7 zeigt das Tileset-Bild aus `pictures/tilesets` im
+    8-Spalten-Raster mit Gitterlinien, Auswahlrahmen und Terrain-Ziffer je
+    Kachel. Kachelgröße 32/48/64 px umschaltbar, Klick wählt eine Kachel,
+    Infozeile nennt Kachel, Zeile/Spalte und die XP-Tilemap-ID (ab 384).
+    Rechnung portabel in `tileset_grid.h` (Bildprüfung, Ausschnitte,
+    Autotile-Plätze/Frames, Nachbarschaftsmaske, Terrain-Tags 0..7,
+    Vorschau-Skalierung und Trefferrechnung).
+  - ✅ **Terrain-Felder sichtbar und pflegbar:** Terrain-Tag je Kachel (0..7)
+    im Dialog setzbar; gespeichert wird im Projekt (`system.json` → `tileset`
+    mit `image`, `tile_size`, `columns`, `terrain_tags`) — wie in XP gehört das
+    Tileset zum System, die Karte verweist nur darauf.
+  - ✅ **Grafik-Asset-Browser** (`graphic_browser_win.h`) für alle 11 Bild-
+    sammlungen (Tilesets/Charaktere/Gesichter/Bilder/Animationen/Battler/
+    Fenster/Übergänge/Panoramen/Nebel/Kampfhintergründe): Sammlungs-Umschalter,
+    Ordnerstruktur (Unterordner betreten, „Hoch", „Neuer Ordner"), echte
+    Bildvorschau mit Transparenz-Schachbrett und Pixelmaßen, **Import per
+    Drag&Drop** aus dem Explorer sowie „Importieren...". Vorhandene Dateien
+    werden nie überschrieben (`asset_free_name` hängt `_2`, `_3` an).
+    Regeln portabel in `asset_catalog.h`.
+  - ✅ **Weiche Boden-Übergänge im Terrain-Shader** statt harter Splat-Ränder:
+    `terrain_blend.h` berechnet je Vertex zwei Atlas-Zellen und ein
+    smoothstep-Gewicht; `MeshVertex` trägt `uv2`/`blend`, der Pixel-Shader
+    mischt beide. Quad-Zahl und Splat-Reihenfolge bleiben unverändert, ohne
+    Übergangsbreite (0) ist der Aufbau bytegleich zum alten Stand.
+  - ✅ **Einheitliche Material-/Grafikverweise:** Übergangsbreite läuft durch
+    dieselbe Kette wie Textur/Kachelgröße (Karte → F9-Vorlage → Vorgabe):
+    `terrain.blend`, F9-Register Tilesets (`blend`, optional `image`),
+    `Tilesets.uebergang`/`Tilesets.bild`, F7-Feld „Übergang (m)".
+    Aus Ruby nutzbar über `Rune::Gfx.terrain_blend=` / `Rune::Gfx.terrain_blend`.
+- **Bewusst unverändert:** der bestehende `ec_browse_asset` bleibt für Audio
+  (`bgms`/`bgss`/`ses`) zuständig; `Rune::Gfx.terrain_splats` behält seine
+  2-stellige Signatur, damit eigene Aufrufe weiter gelten.
 
-**Dateien:** `tile_form.h`, `material_document.h`, `texture_preview.h`,
-`prefab_preview.h`, `event_asset_browser_win.h`, `src/gfx/` (Terrain-Shader).
+**Dateien:** `tileset_grid.h`, `asset_catalog.h`, `graphic_browser_win.h`,
+`world/terrain_blend.h`, `tile_form.h`, `terrain_preview.h`, `tileset_layout.h`,
+`database_catalog.h`, `game/engine/tilesets.rb`, `src/gfx/mesh_vertex.h`,
+`src/gfx/renderer.cpp`, `src/world/terrain.cpp`, `src/ruby/vm.cpp`.
+**Tests:** `tools/tileset_test.cpp` (50), `tools/terrain_test.cpp` (68),
+`tools/tilesets_test.rb`, `tools/json_test.cpp` (F7-Layout, Blend-Vorschau,
+Blend-Formular).
 
 ## B8. Playtest & Diagnose (F4/F10) — Priorität: Mittel
 

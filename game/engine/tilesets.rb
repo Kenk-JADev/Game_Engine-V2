@@ -19,6 +19,9 @@
 module Tilesets
   STANDARD_TEXTUR = 'gras'.freeze
   STANDARD_KACHEL = 2.0
+  # B7: Breite weicher Boden-Übergänge in Metern. 0 = harte Kanten (alter Stand).
+  STANDARD_UEBERGANG = 0.75
+  MAX_UEBERGANG = 8.0
 
   module_function
 
@@ -69,6 +72,42 @@ module Tilesets
     kachel = vorlage['tile'] if kachel.nil?
     kachel = STANDARD_KACHEL if kachel.nil?
     [textur, kachel]
+  end
+
+  # B7: Übergangsbreite weicher Boden-Kanten. Dieselbe Kette wie boden():
+  # Kartenwert vor Vorlage vor eingebauter Vorgabe. Unbrauchbare Angaben
+  # fallen auf die Vorgabe zurück, negative werden zu 0 (harte Kanten),
+  # zu große auf MAX_UEBERGANG begrenzt - genau wie world::terrain_blend_width.
+  def uebergang(map)
+    terrain = map.is_a?(Hash) && map['terrain'].is_a?(Hash) ? map['terrain'] : {}
+    vorlage = fuer(map) || {}
+    wert = terrain['blend']
+    wert = vorlage['blend'] if wert.nil?
+    wert = STANDARD_UEBERGANG if wert.nil?
+    return STANDARD_UEBERGANG unless wert.is_a?(Numeric)
+    return STANDARD_UEBERGANG if wert.respond_to?(:nan?) && (wert.nan? || wert.infinite?)
+    return 0.0 if wert.negative?
+
+    wert > MAX_UEBERGANG ? MAX_UEBERGANG : wert.to_f
+  end
+
+  # B7: Tileset-Bild der Vorlage für das 8-Spalten-Raster (F7). Ein leerer oder
+  # unbrauchbarer Wert liefert nil - die Karte zeigt dann weiter den Boden,
+  # nur ohne Kachelraster. Nie ein absoluter Pfad: der Schlüssel bleibt relativ
+  # zum Projekt (pictures/tilesets/...), wie bei allen Grafikverweisen.
+  def bild(map_oder_vorlage)
+    quelle = if map_oder_vorlage.is_a?(Hash) && map_oder_vorlage.key?('terrain')
+               fuer(map_oder_vorlage)
+             else
+               map_oder_vorlage
+             end
+    return nil unless quelle.is_a?(Hash)
+
+    name = quelle['image'].to_s.strip
+    return nil if name.empty? || name.include?('..') || name.start_with?('/')
+    return nil if name.include?('\\') || name.include?(':')
+
+    name
   end
 
   # Die Boden-Texturen der Vorlage: Basistextur zuerst, dann die Zusatzfarben.

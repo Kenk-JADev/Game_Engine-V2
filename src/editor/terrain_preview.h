@@ -3,6 +3,7 @@
 // Altdaten bleiben im JSON; niemals unsichere Zahlen in Renderer/Casts reichen.
 
 #include "editor/json.h"
+#include "world/terrain_blend.h"
 #include "world/terrain_limits.h"
 #include "world/sky_settings.h"
 
@@ -58,6 +59,9 @@ struct TerrainPreview {
     std::vector<world::SplatRect> splats;
     std::string texture = "gras";
     float tile = 2.0f;
+    // B7: Übergangsbreite der Boden-Flächen in Metern. 0 = harte Kanten
+    // (bisheriges Verhalten); fehlt die Angabe, gilt der weiche Standard.
+    float blend = world::TERRAIN_BLEND_DEFAULT;
     std::string error;
     std::vector<std::string> warnings;
     bool ok() const { return error.empty(); }
@@ -137,6 +141,15 @@ inline TerrainPreview terrain_preview_read(const JsonValue& root) {
     if (!preview_number(t, "tile", 2.0, tile) || !world::terrain_valid_tile(tile))
         result.warnings.push_back("terrain.tile ungültig; 2 m als Ersatz");
     else result.tile = static_cast<float>(tile);
+    // B7: weiche Boden-Übergänge. Ungültige Angaben fallen auf den Standard
+    // zurück (mit Warnung), negative Werte werden ausdrücklich als "hart"
+    // verstanden und auf 0 geklemmt - wie world::terrain_blend_width.
+    double blend = static_cast<double>(world::TERRAIN_BLEND_DEFAULT);
+    if (!preview_number(t, "blend", static_cast<double>(world::TERRAIN_BLEND_DEFAULT), blend))
+        result.warnings.push_back("terrain.blend ungültig; Standard-Übergang als Ersatz");
+    else if (blend > static_cast<double>(world::TERRAIN_BLEND_MAX))
+        result.warnings.push_back("terrain.blend zu groß; auf das Maximum begrenzt");
+    result.blend = world::terrain_blend_width(static_cast<float>(blend));
     return result;
 }
 

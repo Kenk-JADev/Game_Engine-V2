@@ -117,5 +117,59 @@ check('ohne Vorlage ist die Palette leer') do
   Tilesets.palette(nil).empty? && Tilesets.palette({}).empty?
 end
 
+# --- B7: weiche Boden-Übergänge und Tileset-Bild -----------------------------
+puts '== B7: Uebergangsbreite und Tileset-Bild =='
+check('ohne Angabe gilt der weiche Standard') do
+  Tilesets.uebergang({}) == Tilesets::STANDARD_UEBERGANG
+end
+check('Kartenwert schlaegt die Vorlage') do
+  Tilesets.uebergang({ 'terrain' => { 'tileset' => 'Dorf', 'blend' => 3.0 } }) == 3.0
+end
+check('Vorlagenwert gilt ohne Kartenwert') do
+  Database.db = { 'tilesets' => [{ 'id' => 1, 'name' => 'Weich', 'blend' => 2.5 }] }
+  Tilesets.uebergang({ 'terrain' => { 'tileset' => 'Weich' } }) == 2.5
+end
+check('Blend 0 heisst harte Kanten und bleibt 0') do
+  Tilesets.uebergang({ 'terrain' => { 'blend' => 0 } }) == 0
+end
+check('negative Breite wird zu harten Kanten') do
+  Tilesets.uebergang({ 'terrain' => { 'blend' => -4 } }) == 0.0
+end
+check('zu grosse Breite wird begrenzt') do
+  Tilesets.uebergang({ 'terrain' => { 'blend' => 999 } }) == Tilesets::MAX_UEBERGANG
+end
+check('unbrauchbare Angaben fallen auf den Standard') do
+  Tilesets.uebergang({ 'terrain' => { 'blend' => 'breit' } }) == Tilesets::STANDARD_UEBERGANG &&
+    Tilesets.uebergang({ 'terrain' => { 'blend' => Float::NAN } }) == Tilesets::STANDARD_UEBERGANG &&
+    Tilesets.uebergang({ 'terrain' => { 'blend' => Float::INFINITY } }) == Tilesets::STANDARD_UEBERGANG
+end
+check('eine Karte ohne Hash liefert den Standard') do
+  Tilesets.uebergang(nil) == Tilesets::STANDARD_UEBERGANG
+end
+check('Tileset-Bild kommt aus der Vorlage') do
+  Database.db = { 'tilesets' => [{ 'id' => 1, 'name' => 'Welt',
+                                   'image' => 'pictures/tilesets/welt.png' }] }
+  Tilesets.bild({ 'terrain' => { 'tileset' => 'Welt' } }) == 'pictures/tilesets/welt.png' &&
+    Tilesets.bild(Tilesets.defi('Welt')) == 'pictures/tilesets/welt.png'
+end
+check('ohne Bild oder mit Leere gibt es kein Raster') do
+  Tilesets.bild({}).nil? && Tilesets.bild(nil).nil? &&
+    Tilesets.bild({ 'image' => '   ' }).nil?
+end
+check('Ausbruch aus dem Projektordner wird abgelehnt') do
+  Tilesets.bild({ 'image' => '../../windows/x.png' }).nil? &&
+    Tilesets.bild({ 'image' => '/absolut/x.png' }).nil? &&
+    Tilesets.bild({ 'image' => 'C:/x.png' }).nil? &&
+    Tilesets.bild({ 'image' => 'pictures\\x.png' }).nil?
+end
+check('eigene Vorlagenfelder bleiben unberuehrt') do
+  Database.db = { 'tilesets' => [{ 'id' => 9, 'name' => 'Eigen', 'texture' => 'moos',
+                                   'tile' => 3.0, 'mein_feld' => 'bleibt' }] }
+  eigener = Tilesets.defi('Eigen')
+  Tilesets.boden({ 'terrain' => { 'tileset' => 'Eigen' } }) == ['moos', 3.0] &&
+    eigener['mein_feld'] == 'bleibt' &&
+    Tilesets.uebergang({ 'terrain' => { 'tileset' => 'Eigen' } }) == Tilesets::STANDARD_UEBERGANG
+end
+
 puts($fail.zero? ? 'TILESETS-TEST OK (0 Fehler)' : "TILESETS-TEST FEHLGESCHLAGEN (#{$fail} Fehler)")
 exit($fail.zero? ? 0 : 1)

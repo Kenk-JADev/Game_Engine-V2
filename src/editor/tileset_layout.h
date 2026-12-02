@@ -10,14 +10,19 @@
 //  denselben Scroll-/Resize-Ausschnitt wie F6 und F9 (event_view_win.h). Die
 //  Zahlen stehen hier portabel, damit kopflos geprüft werden kann, dass jede
 //  Control-Kante wirklich in die Inhaltsfläche passt.
+//
+//  B7: Rechts daneben steht jetzt die XP-Rasterspalte (Grafikvorschau im
+//  8-Spalten-Raster, Kachelgröße, Terrain-Tag, Übergangsbreite). Sie endet bei
+//  x=988; der Scroll-/Resize-Ausschnitt aus B5 macht sie auch auf kleinen
+//  Schirmen erreichbar.
 // ============================================================================
 
 namespace rune::editor {
 
 // Äußerste Control-Kanten des 96-DPI-Entwurfs:
-//   rechts: Flächenliste 540 + 160 = 700
+//   rechts: B7-Rasterspalte 716 + 272 = 988 (vorher Flächenliste 540 + 160 = 700)
 //   unten:  "Übernehmen"/"Schließen" 410 + 28 = 438
-constexpr int TILESET_CONTENT_RIGHT  = 700;
+constexpr int TILESET_CONTENT_RIGHT  = 988;
 constexpr int TILESET_CONTENT_BOTTOM = 438;
 constexpr int TILESET_CONTENT_MARGIN = 12;
 

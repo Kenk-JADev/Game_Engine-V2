@@ -261,7 +261,9 @@ check('optionale Felder sind ausdrücklich als optional markiert') do
   end
   # 'switch' (Common Events) und 'learnings' (Klassen, XP-Lernliste) dürfen in
   # alten Projekten fehlen; die Engine wirkt auch ohne sie (Array(nil) = []).
-  optional == %w[learnings switch]
+  # B7: 'image' (Tilesets) ist das Blatt für das 8-Spalten-Raster in F7 - ohne
+  # Bild bleibt der Boden spielbar, nur ohne Kachelraster.
+  optional == %w[learnings image switch]
 end
 check('jedes verdrahtete Register existiert in der Demo-Datenbank') do
   BEREICHE.select { |b| b[:engine] == 'Wired' }.all? { |b| DATEN.key?(b[:key]) }

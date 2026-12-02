@@ -390,6 +390,30 @@ VALUE rune_gfx_terrain_texture(int argc, VALUE* argv, VALUE) {
 // Baut den Atlas aus allen 64x64-Texturen und erzeugt das Terrain-Mesh mit
 // pro-Quad-Atlas-UV neu (Höhenform bleibt: aktueller Terrain-Parameter).
 // Ohne Flächen (leere Liste) wird Qfalse zurückgegeben und nichts geändert.
+// B7: Übergangsbreite weicher Boden-Kanten in Metern (0 = harte Kanten).
+//   Rune::Gfx.terrain_blend = 0.75   # setzen
+//   Rune::Gfx.terrain_blend          # lesen
+// Die Angabe gilt für den nächsten terrain_splats-Aufbau. Bewusst ein eigener
+// Setter statt eines weiteren Pflichtarguments: bestehende Aufrufe von
+// terrain_splats (auch aus eigenem Nutzercode) bleiben unverändert gültig.
+VALUE rune_gfx_terrain_blend_set(VALUE, VALUE v_meters) {
+    double meters = 0.0;
+    if (!vm_number(v_meters, meters)) {
+        vm_warn_safely("[ruby] terrain_blend braucht eine Zahl; unverändert");
+        return v_meters;
+    }
+    if (!std::isfinite(meters)) {
+        vm_warn_safely("[ruby] terrain_blend ist nicht endlich; unverändert");
+        return v_meters;
+    }
+    app().terrain_blend = world::terrain_blend_width(static_cast<float>(meters));
+    return rb_float_new(static_cast<double>(app().terrain_blend));
+}
+
+VALUE rune_gfx_terrain_blend(VALUE) {
+    return rb_float_new(static_cast<double>(app().terrain_blend));
+}
+
 VALUE rune_gfx_terrain_splats(VALUE, VALUE v_base, VALUE v_list) {
     if (!app().renderer || !app().terrain || !app().terrain->ready()) return Qfalse;
     auto fail = [](const char* reason) -> VALUE {
@@ -444,7 +468,7 @@ VALUE rune_gfx_terrain_splats(VALUE, VALUE v_base, VALUE v_list) {
         [&atlas](const world::SplatRect& s) { return !world::atlas_has_texture(atlas, s.tex); }))
         vm_warn_safely("[ruby] Splat-Boden: Flächentextur fehlt im Atlas; Basis als Ersatz");
     if (!app().terrain->generate_splat(plan.width, plan.height, plan.res_x, plan.seed, plan.amplitude,
-                                        base, splats, atlas) ||
+                                        base, splats, atlas, app().terrain_blend) ||
         !app().renderer->set_terrain(app().terrain->vertices(), app().terrain->indices()))
         return fail("Mesh oder GPU-Puffer konnte nicht aufgebaut werden");
     app().renderer->set_terrain_tex(atlas.tex_index);
@@ -1359,6 +1383,9 @@ void register_bindings() {
     rb_define_module_function(mGfx, "end_project_textures", RUBY_METHOD_FUNC(rune_gfx_end_project_textures), 0);
     rb_define_module_function(mGfx, "terrain_texture", RUBY_METHOD_FUNC(rune_gfx_terrain_texture), -1);
     rb_define_module_function(mGfx, "terrain_splats", RUBY_METHOD_FUNC(rune_gfx_terrain_splats), 2);
+    // B7: weiche Boden-Übergänge (eigener Setter, terrain_splats bleibt 2-stellig).
+    rb_define_module_function(mGfx, "terrain_blend=", RUBY_METHOD_FUNC(rune_gfx_terrain_blend_set), 1);
+    rb_define_module_function(mGfx, "terrain_blend", RUBY_METHOD_FUNC(rune_gfx_terrain_blend), 0);
     rb_define_module_function(mGfx, "sky", RUBY_METHOD_FUNC(rune_gfx_sky), 2);
     rb_define_module_function(mGfx, "fog", RUBY_METHOD_FUNC(rune_gfx_fog), 3);
     rb_define_module_function(mGfx, "post", RUBY_METHOD_FUNC(rune_gfx_post), 0);

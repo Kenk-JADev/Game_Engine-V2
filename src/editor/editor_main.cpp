@@ -108,6 +108,7 @@
 #include "editor/terrain_preview.h"
 #include "editor/texture_path.h"
 #include "editor/texture_preview.h"
+#include "editor/tileset_grid.h"
 #include "editor/tile_form.h"
 #include "gfx/camera.h"      // nur fuer Kamera-Konstanten, falls noetig
 #include "gfx/renderer.h"
@@ -2447,6 +2448,15 @@ enum {
     IDTS_SPADD  = 4317,   // "Fläche hinzufügen"
     IDTS_SPDEL  = 4318,   // "Fläche entfernen"
     IDTS_SPLIST = 4319,   // Liste der Flächen
+    // B7: XP-Tileset-Raster (8 Spalten) mit Grafikvorschau und Terrain-Feldern.
+    IDTS_GRID       = 4320,  // Raster-Vorschau (owner-drawn, eigene Fensterklasse)
+    IDTS_GRID_PICK  = 4321,  // Tileset-Bild aus pictures/tilesets wählen
+    IDTS_GRID_SIZE  = 4322,  // Kachelgröße in Pixeln (32/48/64)
+    IDTS_GRID_TAG   = 4323,  // Terrain-Tag der gewählten Kachel (0..7)
+    IDTS_GRID_SET   = 4324,  // Tag auf die gewählte Kachel setzen
+    IDTS_GRID_INFO  = 4325,  // Kachel / Zeile / Spalte / Tilemap-ID
+    IDTS_GRID_SAVE  = 4326,  // Tileset-Angaben ins Projekt speichern
+    IDTS_BLEND      = 4327,  // Übergangsbreite in Metern (weiche Boden-Kanten)
 };
 
 struct TileDlgState {
@@ -2461,8 +2471,21 @@ struct TileDlgState {
     bool texture_indices_safe = true, splat_indices_safe = true;
     // B5: Scroll-/Resize-Ausschnitt wie bei F6/F9 (event_view_win.h).
     EventViewState view;
+    // B7: XP-Tileset-Raster. Das Bild kommt aus pictures/tilesets, die
+    // Terrain-Tags je Kachel liegen im Projekt (system.json "tileset").
+    HWND grid = nullptr, grid_info = nullptr, grid_tag = nullptr, grid_size = nullptr;
+    std::string grid_image;            // Asset-Schlüssel, z. B. pictures/tilesets/welt.png
+    std::vector<uint8_t> grid_px;      // BGRA, oben links (für StretchDIBits)
+    int grid_w = 0, grid_h = 0;
+    int grid_tile_size = 32;           // Kachelgröße in Pixeln
+    int grid_tile = -1;                // gewählte Kachel im Raster
+    TilesetTerrain grid_tags;          // Terrain-Tag je Kachel
+    std::string blend_before;          // Übergangsbreite beim Öffnen
 };
 static TileDlgState g_ts;
+
+// B7: Grafik-Browser (Definition in graphic_browser_win.h, weiter unten).
+static bool gb_browse_graphic(HWND owner, const char* collection, std::string& out_key);
 
 // Text eines Kind-Controls (Edit) im Tileset-Fenster als UTF-8.
 std::string ts_text(int id) {
@@ -2543,6 +2566,275 @@ std::vector<uint8_t> make_pattern_tile(const std::string& base_hex,
         }
     }
     return px;
+}
+
+// ----------------------------------------------------------------------------
+//  B7: XP-Tileset-Raster im Tileset-Editor.
+//
+//  Ein Tileset-Bild aus pictures/tilesets wird im 8-Spalten-Raster gezeigt
+//  (XP-Regel), eine Kachel ist per Klick wählbar und trägt einen Terrain-Tag
+//  (0..7). Die Rechnung dazu steht portabel in editor/tileset_grid.h.
+//  Gespeichert wird im Projekt (system.json "tileset"), nicht in der Karte:
+//  wie in XP gehört das Tileset zum System, die Karte verweist nur darauf.
+// ----------------------------------------------------------------------------
+
+// Tileset-Bild laden und in BGRA für die DIB-Ausgabe wandeln.
+void ts_grid_load(const std::string& key) {
+    g_ts.grid_image = key;
+    g_ts.grid_px.clear();
+    g_ts.grid_w = g_ts.grid_h = 0;
+    g_ts.grid_tile = -1;
+    if (key.empty()) return;
+    std::string rel = key;
+    std::replace(rel.begin(), rel.end(), '/', '\\');
+    int w = 0, h = 0;
+    std::vector<uint8_t> rgba;
+    if (!decode_image_wic(g.project_dir + "\\" + rel, w, h, rgba)) {
+        core::log_warn("Tileset-Bild nicht lesbar: " + key);
+        return;
+    }
+    if (w <= 0 || h <= 0 || rgba.size() < static_cast<std::size_t>(w) * static_cast<std::size_t>(h) * 4)
+        return;
+    std::vector<uint8_t> bgra(rgba.size());
+    texture_rgba_to_bgra(rgba.data(), bgra.data(),
+                         static_cast<std::size_t>(w) * static_cast<std::size_t>(h));
+    g_ts.grid_px = std::move(bgra);
+    g_ts.grid_w = w;
+    g_ts.grid_h = h;
+    if (!tileset_image_valid(w, h, g_ts.grid_tile_size))
+        core::log_warn("Tileset-Bild passt nicht ins 8-Spalten-Raster (" + std::to_string(w) +
+                       "x" + std::to_string(h) + " bei " + std::to_string(g_ts.grid_tile_size) + " px)");
+}
+
+// Infozeile unter dem Raster: Kachel, Zeile/Spalte, Tilemap-ID, Terrain-Tag.
+void ts_grid_info() {
+    if (!g_ts.grid_info) return;
+    std::wstring text;
+    if (g_ts.grid_px.empty()) {
+        text = L"Kein Tileset-Bild gewählt";
+    } else if (!tileset_image_valid(g_ts.grid_w, g_ts.grid_h, g_ts.grid_tile_size)) {
+        text = L"Bild passt nicht ins 8-Spalten-Raster (" + std::to_wstring(g_ts.grid_w) +
+               L"x" + std::to_wstring(g_ts.grid_h) + L" px)";
+    } else if (g_ts.grid_tile < 0) {
+        text = std::to_wstring(tileset_tile_count(g_ts.grid_h, g_ts.grid_tile_size)) +
+               L" Kacheln - eine Kachel anklicken";
+    } else {
+        const int zeile = g_ts.grid_tile / TILESET_COLUMNS + 1;
+        const int spalte = g_ts.grid_tile % TILESET_COLUMNS + 1;
+        text = L"Kachel " + std::to_wstring(g_ts.grid_tile) + L" (Zeile " + std::to_wstring(zeile) +
+               L", Spalte " + std::to_wstring(spalte) + L") - Tilemap-ID " +
+               std::to_wstring(tileset_tilemap_id(g_ts.grid_tile)) + L" - Terrain " +
+               std::to_wstring(g_ts.grid_tags.at(g_ts.grid_tile));
+    }
+    SetWindowTextW(g_ts.grid_info, text.c_str());
+}
+
+// Raster zeichnen: Bild in 8 Spalten, Gitterlinien, Auswahlrahmen und
+// Terrain-Tags als kleine Ziffer in der Ecke jeder Kachel.
+void draw_tileset_grid(HWND hwnd) {
+    PAINTSTRUCT ps{};
+    HDC dc = BeginPaint(hwnd, &ps);
+    RECT rc{};
+    GetClientRect(hwnd, &rc);
+    const int W = static_cast<int>(rc.right - rc.left), H = static_cast<int>(rc.bottom - rc.top);
+    HBRUSH grund = CreateSolidBrush(RGB(32, 35, 42));
+    FillRect(dc, &rc, grund);
+    DeleteObject(grund);
+    SetBkMode(dc, TRANSPARENT);
+    if (W <= 0 || H <= 0) { EndPaint(hwnd, &ps); return; }
+    if (g_ts.grid_px.empty() || g_ts.grid_w <= 0 || g_ts.grid_h <= 0) {
+        SetTextColor(dc, RGB(140, 146, 158));
+        RECT text = rc;
+        DrawTextW(dc, L"Tileset-Bild wählen...", -1, &text,
+                  DT_CENTER | DT_VCENTER | DT_WORDBREAK);
+        EndPaint(hwnd, &ps);
+        return;
+    }
+
+    // Bildausschnitt: so viel wie ins Fenster passt, ganzzahlig skaliert.
+    const int scale = tileset_preview_scale(g_ts.grid_w, g_ts.grid_h, W - 2, H - 2);
+    const int bild_w = g_ts.grid_w * scale, bild_h = g_ts.grid_h * scale;
+    const int ox = 1, oy = 1;   // oben links: die erste Kachel soll sichtbar sein
+    BITMAPINFO bi{};
+    bi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+    bi.bmiHeader.biWidth = g_ts.grid_w;
+    bi.bmiHeader.biHeight = -g_ts.grid_h;   // top-down
+    bi.bmiHeader.biPlanes = 1;
+    bi.bmiHeader.biBitCount = 32;
+    bi.bmiHeader.biCompression = BI_RGB;
+    SetStretchBltMode(dc, COLORONCOLOR);
+    StretchDIBits(dc, ox, oy, std::min(bild_w, W - ox), std::min(bild_h, H - oy),
+                  0, 0, g_ts.grid_w, g_ts.grid_h, g_ts.grid_px.data(), &bi,
+                  DIB_RGB_COLORS, SRCCOPY);
+
+    const int kachel = g_ts.grid_tile_size * scale;
+    if (kachel > 0 && tileset_image_valid(g_ts.grid_w, g_ts.grid_h, g_ts.grid_tile_size)) {
+        // Gitterlinien im 8-Spalten-Raster.
+        HPEN pen = CreatePen(PS_SOLID, 1, RGB(70, 76, 90));
+        HGDIOBJ alt_pen = SelectObject(dc, pen);
+        const int spalten = TILESET_COLUMNS;
+        const int zeilen = tileset_rows_for_height(g_ts.grid_h, g_ts.grid_tile_size);
+        for (int s = 0; s <= spalten; ++s) {
+            const int x = ox + s * kachel;
+            if (x >= W) break;
+            MoveToEx(dc, x, oy, nullptr);
+            LineTo(dc, x, std::min(oy + zeilen * kachel, H));
+        }
+        for (int z = 0; z <= zeilen; ++z) {
+            const int y = oy + z * kachel;
+            if (y >= H) break;
+            MoveToEx(dc, ox, y, nullptr);
+            LineTo(dc, std::min(ox + spalten * kachel, W), y);
+        }
+        SelectObject(dc, alt_pen);
+        DeleteObject(pen);
+
+        // Terrain-Tags: nur echte Angaben (nicht 0) als Ziffer unten rechts.
+        SetTextColor(dc, RGB(255, 226, 120));
+        HFONT klein = CreateFontW(-ui_px(10), 0, 0, 0, FW_BOLD, FALSE, FALSE, FALSE,
+                                  DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
+                                  CLEARTYPE_QUALITY, DEFAULT_PITCH, L"Segoe UI");
+        HGDIOBJ alt_font = SelectObject(dc, klein);
+        for (int z = 0; z < zeilen; ++z) {
+            for (int s = 0; s < spalten; ++s) {
+                const int index = z * TILESET_COLUMNS + s;
+                const int tag = g_ts.grid_tags.at(index);
+                if (tag == 0) continue;
+                RECT feld{ ox + s * kachel, oy + z * kachel,
+                           ox + (s + 1) * kachel - 1, oy + (z + 1) * kachel - 1 };
+                if (feld.left >= W || feld.top >= H) continue;
+                const std::wstring ziffer = std::to_wstring(tag);
+                DrawTextW(dc, ziffer.c_str(), -1, &feld, DT_RIGHT | DT_BOTTOM | DT_SINGLELINE);
+            }
+        }
+        SelectObject(dc, alt_font);
+        DeleteObject(klein);
+
+        // Auswahlrahmen um die gewählte Kachel.
+        const TilesetRect treffer = tileset_tile_rect(g_ts.grid_tile, g_ts.grid_tile_size, g_ts.grid_h);
+        if (treffer.valid) {
+            HPEN rahmen = CreatePen(PS_SOLID, 2, RGB(120, 200, 255));
+            HGDIOBJ alt_rahmen = SelectObject(dc, rahmen);
+            HGDIOBJ alt_brush = SelectObject(dc, GetStockObject(NULL_BRUSH));
+            Rectangle(dc, ox + treffer.x * scale, oy + treffer.y * scale,
+                      ox + (treffer.x + treffer.w) * scale + 1,
+                      oy + (treffer.y + treffer.h) * scale + 1);
+            SelectObject(dc, alt_brush);
+            SelectObject(dc, alt_rahmen);
+            DeleteObject(rahmen);
+        }
+    }
+    EndPaint(hwnd, &ps);
+}
+
+// Klick im Raster -> Kachel wählen und den Tag-Editor mitführen.
+void ts_grid_click(int px, int py) {
+    if (g_ts.grid_px.empty() || !g_ts.grid_w || !g_ts.grid_h) return;
+    RECT rc{};
+    GetClientRect(g_ts.grid, &rc);
+    const int W = static_cast<int>(rc.right - rc.left), H = static_cast<int>(rc.bottom - rc.top);
+    const int scale = tileset_preview_scale(g_ts.grid_w, g_ts.grid_h, W - 2, H - 2);
+    TilesetRect ansicht;
+    ansicht.valid = true;
+    ansicht.x = 1;
+    ansicht.y = 1;
+    ansicht.w = g_ts.grid_w * scale;
+    ansicht.h = g_ts.grid_h * scale;
+    const int treffer = tileset_preview_hit(px, py, ansicht, scale, g_ts.grid_tile_size, g_ts.grid_h);
+    if (treffer < 0) return;
+    g_ts.grid_tile = treffer;
+    if (g_ts.grid_tag) SendMessageW(g_ts.grid_tag, CB_SETCURSEL, g_ts.grid_tags.at(treffer), 0);
+    ts_grid_info();
+    InvalidateRect(g_ts.grid, nullptr, FALSE);
+}
+
+// Terrain-Tag auf die gewählte Kachel setzen.
+void ts_grid_set_tag() {
+    if (g_ts.grid_tile < 0) { status_mode(L"Erst eine Kachel im Raster anklicken"); return; }
+    const int sel = g_ts.grid_tag
+        ? static_cast<int>(SendMessageW(g_ts.grid_tag, CB_GETCURSEL, 0, 0)) : 0;
+    if (!tileset_terrain_valid(sel)) return;
+    if (!g_ts.grid_tags.set(g_ts.grid_tile, sel)) return;
+    ts_grid_info();
+    InvalidateRect(g_ts.grid, nullptr, FALSE);
+    status_mode(L"Terrain-Tag gesetzt - zum Behalten \"Tileset speichern\"");
+}
+
+// Tileset-Angaben aus system.json lesen (Bild, Kachelgröße, Terrain-Tags).
+void ts_grid_read() {
+    g_ts.grid_tags.tags.clear();
+    g_ts.grid_tile_size = 32;
+    std::string text;
+    if (g.project_name.empty() || !read_file(g.project_dir + "\\system.json", text)) return;
+    JsonValue system;
+    if (!project_start_parse(text, system)) return;
+    const JsonValue* ts = system.find("tileset");
+    if (!ts || !ts->is_obj()) return;
+    const JsonValue* bild = ts->find("image");
+    const JsonValue* px = ts->find("tile_size");
+    const JsonValue* tags = ts->find("terrain_tags");
+    if (px && px->is_num() && std::isfinite(px->number())) {
+        const int wert = static_cast<int>(px->number());
+        if (wert == 32 || wert == 48 || wert == 64) g_ts.grid_tile_size = wert;
+    }
+    if (tags && tags->is_arr()) {
+        for (const JsonValue& e : tags->arr) {
+            const int tag = e.is_num() && std::isfinite(e.number()) ? static_cast<int>(e.number()) : 0;
+            g_ts.grid_tags.tags.push_back(tileset_terrain_valid(tag) ? tag : 0);
+        }
+    }
+    if (bild && bild->is_str() && !bild->str.empty()) ts_grid_load(bild->str);
+}
+
+// Tileset-Angaben ins Projekt speichern. Wie der Kartenbaum über den
+// DocumentStore, damit ein fremder Schreibzugriff nicht still überschrieben wird.
+bool ts_grid_save() {
+    if (g.project_name.empty()) return false;
+    DocumentStore store;
+    DocumentSnapshot snapshot;
+    DocumentRecovery recovery;
+    assets::Result result = store.open(g.root, g.project_name, false, "system.json");
+    if (result == assets::Result::Ok) result = store.observe(snapshot);
+    if (result == assets::Result::Ok && !snapshot.present) result = assets::Result::Missing;
+    if (result != assets::Result::Ok) {
+        document_result_notice(g_ts.win, L"Tileset nicht gespeichert", result, recovery, g.project_dir);
+        return false;
+    }
+    JsonValue system;
+    if (!project_start_parse(snapshot.bytes, system)) {
+        data_prompt(g_ts.win, L"system.json ist nicht als gültiges Projektobjekt lesbar. "
+                             L"Das Tileset bleibt unverändert.",
+                    L"Tileset", MB_OK | MB_ICONERROR);
+        return false;
+    }
+    JsonValue tileset = JsonValue::make_obj();
+    tileset.set("image", JsonValue::make_str(g_ts.grid_image));
+    tileset.set("tile_size", JsonValue::make_num(g_ts.grid_tile_size, true));
+    tileset.set("columns", JsonValue::make_num(TILESET_COLUMNS, true));
+    JsonValue tags = JsonValue::make_arr();
+    const int anzahl = tileset_tile_count(g_ts.grid_h, g_ts.grid_tile_size);
+    for (int tag : g_ts.grid_tags.trimmed(anzahl)) tags.arr.push_back(JsonValue::make_num(tag, true));
+    tileset.set("terrain_tags", std::move(tags));
+    system.set("tileset", std::move(tileset));
+    result = store.save(snapshot, json_write(system), recovery);
+    if (result != assets::Result::Ok) {
+        document_result_notice(g_ts.win, L"Tileset nicht gespeichert", result, recovery, g.project_dir);
+        return false;
+    }
+    core::log_info("Tileset gespeichert: " + (g_ts.grid_image.empty() ? std::string("(kein Bild)")
+                                                                      : g_ts.grid_image));
+    status_mode(L"Tileset im Projekt gespeichert");
+    return true;
+}
+
+// Kachelgröße umstellen: dieselbe Grafik ergibt dann ein anderes Raster.
+void ts_grid_set_size(int px) {
+    if (px != 32 && px != 48 && px != 64) return;
+    if (px == g_ts.grid_tile_size) return;
+    g_ts.grid_tile_size = px;
+    g_ts.grid_tile = -1;
+    ts_grid_info();
+    if (g_ts.grid) InvalidateRect(g_ts.grid, nullptr, FALSE);
 }
 
 // Vorschau zeichnen: RGBA-Puffer -> 32bpp-DIB -> StretchBlt (quadratisch).
@@ -2671,6 +2963,15 @@ LRESULT CALLBACK tileset_dlg_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
     switch (msg) {
         case WM_PAINT:
             if (h == g_ts.preview) { draw_tileset_preview(h); return 0; }
+            if (h == g_ts.grid) { draw_tileset_grid(h); return 0; }   // B7
+            break;
+        case WM_LBUTTONDOWN:
+            // B7: Kachel im XP-Raster wählen. Nur das Raster-Kind, nicht der Dialog.
+            if (h == g_ts.grid) {
+                ts_grid_click(static_cast<int>(static_cast<short>(LOWORD(lp))),
+                              static_cast<int>(static_cast<short>(HIWORD(lp))));
+                return 0;
+            }
             break;
         case WM_COMMAND: {
             const int id = LOWORD(wp);
@@ -2704,6 +3005,27 @@ LRESULT CALLBACK tileset_dlg_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
                 }
                 return 0;
             }
+            // B7: Tileset-Bild aus pictures/tilesets wählen (Grafik-Browser mit
+            // Vorschau, Ordnern und Drag&Drop-Import).
+            if (id == IDTS_GRID_PICK) {
+                std::string key;
+                if (gb_browse_graphic(g_ts.win, "tilesets", key)) {
+                    ts_grid_load(key);
+                    ts_grid_info();
+                    if (g_ts.grid) InvalidateRect(g_ts.grid, nullptr, FALSE);
+                    status_mode(g_ts.grid_px.empty()
+                        ? L"Tileset-Bild nicht lesbar"
+                        : L"Tileset-Bild geladen - zum Behalten \"Tileset speichern\"");
+                }
+                return 0;
+            }
+            if (id == IDTS_GRID_SIZE && code == CBN_SELCHANGE) {
+                const int sel = static_cast<int>(SendMessageW(g_ts.grid_size, CB_GETCURSEL, 0, 0));
+                ts_grid_set_size(sel == 1 ? 48 : (sel == 2 ? 64 : 32));
+                return 0;
+            }
+            if (id == IDTS_GRID_SET) { ts_grid_set_tag(); return 0; }
+            if (id == IDTS_GRID_SAVE) { ts_grid_save(); return 0; }
             if (id == IDTS_APPLY) {
                 if (g.cur_map >= 0) {
                     if (!ts_same_map()) return 0;
@@ -2711,7 +3033,8 @@ LRESULT CALLBACK tileset_dlg_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
                     TileFormEdit edit;
                     try {
                         edit = tile_form_prepare(g.map_root.find("terrain"), g_ts.texture_before,
-                                                 g_ts.sel, g_ts.tile_before, tile_text);
+                                                 g_ts.sel, g_ts.tile_before, tile_text,
+                                                 g_ts.blend_before, ts_text(IDTS_BLEND));
                     } catch (const std::bad_alloc&) {
                         MessageBoxW(g_ts.win, L"Nicht genügend Speicher; die Kartendaten wurden nicht geändert.",
                                     L"Terrain", MB_OK | MB_ICONERROR);
@@ -2738,6 +3061,7 @@ LRESULT CALLBACK tileset_dlg_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
                     *ter = std::move(edit.value);
                     g_ts.texture_before = g_ts.sel;
                     g_ts.tile_before = tile_text;
+                    g_ts.blend_before = ts_text(IDTS_BLEND);
                     regen_terrain();          // entscheidet Ein-Textur- oder Splat-Pfad
                     g.dirty = true;
                     update_title();
@@ -3073,6 +3397,43 @@ void open_tileset_dialog() {
     ts(L"Edit", L"40", WS_BORDER | ES_LEFT, 620, 332, 40, 24, IDTS_SPH);
     ts(L"Button", L"Hinzufügen", BS_PUSHBUTTON, 540, 366, 120, 26, IDTS_SPADD);
     ts(L"Button", L"Entfernen", BS_PUSHBUTTON, 540, 394, 120, 26, IDTS_SPDEL);
+
+    // B7: XP-Rasterspalte rechts - Grafikvorschau im 8-Spalten-Raster,
+    // Kachelgröße, Terrain-Tag je Kachel und weiche Boden-Übergänge.
+    ts_grid_read();
+    ts(L"Static", L"XP-Tileset (8 Spalten):", 0, 716, 12, 200, 20, 0);
+    ts(L"Button", L"Tileset-Bild wählen...", BS_PUSHBUTTON, 716, 34, 160, 24, IDTS_GRID_PICK);
+    g_ts.grid = ts(L"RuneEditorTileDlg", nullptr, 0, 716, 62, 272, 224, IDTS_GRID);
+    g_ts.grid_info = ts(L"Static", nullptr, 0, 716, 290, 272, 32, IDTS_GRID_INFO);
+    ts(L"Static", L"Kachel (px):", 0, 716, 326, 70, 20, 0);
+    g_ts.grid_size = ts(L"ComboBox", nullptr, CBS_DROPDOWNLIST | WS_VSCROLL,
+                        790, 322, 60, 120, IDTS_GRID_SIZE);
+    for (const wchar_t* px : { L"32", L"48", L"64" })
+        SendMessageW(g_ts.grid_size, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(px));
+    SendMessageW(g_ts.grid_size, CB_SETCURSEL,
+                 g_ts.grid_tile_size == 48 ? 1 : (g_ts.grid_tile_size == 64 ? 2 : 0), 0);
+    ts(L"Static", L"Terrain-Tag:", 0, 858, 326, 76, 20, 0);
+    g_ts.grid_tag = ts(L"ComboBox", nullptr, CBS_DROPDOWNLIST | WS_VSCROLL,
+                       936, 322, 52, 160, IDTS_GRID_TAG);
+    for (int tag = 0; tag < TILESET_TERRAIN_TAGS; ++tag) {
+        const std::wstring ziffer = std::to_wstring(tag);
+        SendMessageW(g_ts.grid_tag, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(ziffer.c_str()));
+    }
+    SendMessageW(g_ts.grid_tag, CB_SETCURSEL, 0, 0);
+    ts(L"Button", L"Tag setzen", BS_PUSHBUTTON, 716, 350, 100, 24, IDTS_GRID_SET);
+    ts(L"Button", L"Tileset speichern", BS_PUSHBUTTON, 824, 350, 164, 24, IDTS_GRID_SAVE);
+    ts(L"Static", L"Übergang (m):", 0, 716, 384, 84, 20, 0);
+    HWND blend_edit = ts(L"Edit", L"0.75", WS_BORDER | ES_LEFT, 802, 380, 50, 24, IDTS_BLEND);
+    {
+        const JsonValue* ter = g.map_root.find("terrain");
+        const JsonValue* alt_blend = ter && ter->is_obj() ? ter->find("blend") : nullptr;
+        const double wert = alt_blend && alt_blend->is_num() && std::isfinite(alt_blend->number())
+            ? alt_blend->number() : static_cast<double>(world::TERRAIN_BLEND_DEFAULT);
+        SetWindowTextW(blend_edit, utf8_to_wide(map_props_number_display(alt_blend, wert)).c_str());
+        g_ts.blend_before = ts_text(IDTS_BLEND);
+    }
+    ts(L"Static", L"0 = harte Kanten", 0, 858, 384, 130, 20, 0);
+    ts_grid_info();
 
     event_view_update(g_ts.view, g_ts.win);   // B5: Scrollleisten stellen
     ShowWindow(g_ts.win, SW_SHOW);
@@ -9172,7 +9533,7 @@ void regen_terrain() {
                     core::log_warn("Splat-Boden: " + g.terrain_warning);
                 }
                 if (!g.terrain->generate_splat(p.width, p.height, p.res_x, p.seed, p.amplitude,
-                                               preview.texture, preview.splats, atlas) ||
+                                               preview.texture, preview.splats, atlas, preview.blend) ||
                     !g.renderer->set_terrain(g.terrain->vertices(), g.terrain->indices())) {
                     fail("Splat-Gelände konnte nicht aufgebaut werden"); return;
                 }

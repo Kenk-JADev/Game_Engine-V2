@@ -182,6 +182,13 @@ end
     Rune::Gfx.terrain_texture(base_texture, kachel)
     t_splats = t['splats']
     if !t_splats.nil? && (!t_splats.is_a?(Array) || !t_splats.empty?)
+      # B7: Weiche Boden-Übergänge. Die Breite kommt aus derselben Kette wie
+      # Textur/Kachelgröße (Karte vor Vorlage vor Vorgabe). respond_to? hält
+      # eigene Renderer-Attrappen und ältere Bindings lauffähig.
+      if Rune::Gfx.respond_to?(:terrain_blend=) && defined?(Tilesets) &&
+         Tilesets.respond_to?(:uebergang)
+        Rune::Gfx.terrain_blend = Tilesets.uebergang(map)
+      end
       Rune::Gfx.terrain_splats(base_texture, t_splats)
       # Bei ungültigen Flächen löscht das Binding das Terrain; ohne Atlas
       # bleibt hingegen der bereits aufgebaute Einzeltexturboden erhalten.

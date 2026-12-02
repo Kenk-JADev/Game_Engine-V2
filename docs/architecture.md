@@ -994,9 +994,109 @@ Liste, X/Z/Breite/Tiefe-Felder, "Hinzufügen" (mit gewählter Textur),
 "Entfernen" (markierter Eintrag; leere Liste wird ganz aus dem JSON
 entfernt). Nach jeder Aktion regeneriert der Boden sofort.
 
-**Bekannte Grenze:** Jedes Terrain-Quad zeigt genau EINE Textur (kein
-Weich-Übergang); die Kacheldichte hängt an der Terrain-Auflösung
-(Quadgröße), `terrain.tile` wirkt im Splat-Pfad nicht.
+**B7: Weiche Boden-Übergänge.** Die harte Kante ist ersetzt. Jeder Vertex
+trägt jetzt zwei Atlas-Zellen und ein Mischgewicht (`MeshVertex.uv2`,
+`MeshVertex.blend`; InputLayout TEXCOORD1/TEXCOORD2, Offset 44/52). Der
+Pixel-Shader mischt beide Abgriffe mit `lerp`, wenn das Gewicht > 0 ist —
+im Flächeninneren, außerhalb jeder Übergangszone und bei allen
+Nicht-Gelände-Meshes bleibt es beim einfachen Abgriff.
+
+Die Rechnung steht portabel in `src/world/terrain_blend.h`: Für einen Punkt
+wird die OBERSTE Fläche gesucht, deren um die halbe Übergangsbreite
+erweitertes Rechteck ihn enthält (`terrain_splat_depth`); ihr Anteil wächst
+über die Kante hinweg per smoothstep von 0 auf 1 (`terrain_blend_weight`).
+Der Untergrund ist die Zelle, die ohne diese Fläche dort läge
+(`terrain_cell_at` mit `bis`). Gleiche Textur beidseits mischt nicht,
+unbekannte Namen fallen weiter auf die Basis zurück, die Splat-Reihenfolge
+(später gewinnt) bleibt maßgeblich.
+
+**Kosten:** keine zusätzlichen Quads, keine zusätzliche Textur — nur zwei
+float2 + float pro Vertex und ein zweiter Abgriff an Kanten-Vertices.
+`terrain_check_splats` (Budget) bleibt unverändert.
+
+**Breite:** `terrain.blend` in Metern, 0 = harte Kanten. Ohne Angabe gilt
+`TERRAIN_BLEND_DEFAULT` (0.75), Maximum `TERRAIN_BLEND_MAX` (8). Die Kette
+ist dieselbe wie bei Textur/Kachelgröße: Kartenwert → F9-Vorlage
+(`tilesets[].blend`) → eingebaute Vorgabe (`Tilesets.uebergang`). F7 hat das
+Feld „Übergang (m)"; „Übernehmen (Karte)" schreibt es über
+`tile_form_prepare` (Blend-Argumente sind optional, alte Aufrufer bleiben
+unverändert). `regen_terrain` gibt `preview.blend` an `generate_splat`.
+
+**API:** `Rune::Gfx.terrain_blend = 0.75` (setzen) und
+`Rune::Gfx.terrain_blend` (lesen). Bewusst ein eigener Setter statt eines
+dritten Pflichtarguments: `Rune::Gfx.terrain_splats(base_tex, list)` behält
+seine 2-stellige Signatur, damit eigene Aufrufe aus Nutzercode weiter
+gelten. `game/main.rb` setzt die Breite vor dem Splat-Aufbau, guarded über
+`respond_to?` — eigene Renderer-Attrappen bleiben lauffähig.
+
+**Bekannte Grenze:** Die Kacheldichte hängt weiter an der
+Terrain-Auflösung (Quadgröße); ein Übergang wird nur so fein, wie das Netz
+Vertices an der Kante hat. `terrain.tile` wirkt im Splat-Pfad nicht.
+
+## XP-Standardtexte: `$data_system.words`
+
+XP hatte einen Teil der Beschriftungen fest in den Defaultscripts („New
+Game", „Play Time", „Buy", „number in possession" …). Sie sind jetzt Daten:
+
+- `RPG::System::Words` (`game/engine/rgss_data.rb`) hat **41 Felder** — die
+  20 XP-Namen plus 21 Rune3D-eigene (Menüpunkte, Laden/Speichern, Ausrüstung,
+  Kampf, Dialoge) mit deutschen Vorgaben. `system_aus` liest `xp['words']`
+  per `assign_attributes`, unbekannte Schlüssel bleiben wirkungslos.
+- 13 XP-Defaults lesen `$data_system.words` statt eines Literals (24
+  Ersetzungen in 009, 029, 034, 035, 044, 046, 050, 055, 057, 070, 072, 080,
+  084). Damit ist die Oberfläche übersetzbar, ohne ein Skript anzufassen.
+- `database.json` → `system.words` überschreibt die Vorgaben; F9 zeigt das
+  Feld **am Ende** des Registers System. Neue Felder werden dort immer
+  angehängt, weil die Feldindizes positionsabhängig sind.
+- **Custom-Code-Schutz:** `tools/xp_defaults_ship.rb` frischt nur die
+  mitgelieferten Defaults 000–088 auf, bewahrt Projekt-Skripte und ein
+  projekt-eigenes 089, ist idempotent und legt eine `.bak` an.
+  `XPScriptsImport.merge` überschreibt nie.
+- Test: `tools/xp_words_test.rb` (19 Prüfungen) prüft nicht nur die Daten,
+  sondern dass die Fenster den Wortschatz wirklich zeichnen (`draw_text`
+  wird mitgelesen) und dass eine Übersetzung aus den Daten ankommt.
+
+## B7: XP-Tileset-Raster und Grafik-Asset-Browser
+
+**Tileset-Raster (F7).** Rechts neben den Boden-Flächen zeigt F7 eine
+vierte Spalte: das Tileset-Bild im XP-Raster. XP-Regeln stehen portabel in
+`src/editor/tileset_grid.h` — ein Tileset-Bild ist immer **8 Kacheln
+breit** (`TILESET_COLUMNS`), die Höhe ein Vielfaches der Kachelgröße;
+Kachel-IDs laufen zeilenweise (`id = reihe * 8 + spalte`), im
+Tilemap-Datenstrom beginnt die erste Bildkachel bei **384**
+(`TILEMAP_TILE_OFFSET`). Autotiles haben 7 Plätze mit je 48 Frames; die
+Nachbarschaftsmaske ist XP-konform (bit0 oben, bit1 rechts, bit2 unten,
+bit3 links) und wählt einen von 16 Frames. Terrain-Tags gehen von 0 bis 7.
+
+Die Vorschau skaliert ganzzahlig (1x..4x), zeichnet Gitterlinien, einen
+Auswahlrahmen und die Terrain-Ziffer je Kachel; ein Klick wählt die Kachel
+(`tileset_preview_hit` rechnet den Punkt zurück). Bildwahl läuft über den
+Grafik-Browser. Gespeichert wird im **Projekt** (`system.json` → `tileset`
+mit `image`, `tile_size`, `columns`, `terrain_tags`) über denselben
+`DocumentStore`-Weg wie der Kartenbaum — wie in XP gehört das Tileset zum
+System, die Karte verweist nur darauf. Die Engine liest das Raster nicht;
+es ist Editor-Sicht plus Datenhaltung für eigene RGSS-Tilemaps.
+
+**Grafik-Browser.** `src/editor/graphic_browser_win.h` ergänzt
+`event_asset_browser_win.h`, ersetzt es aber nicht: Audio
+(`bgms`/`bgss`/`ses`) bleibt beim bisherigen `ec_browse_asset`. Der gemeinsame
+Einstieg `ec_browse_asset_rich` verzweigt über `ec_asset_is_audio`, damit
+beide Schichten dieselben Sammlungsnamen benutzen. Bildsammlungen bekommen
+Sammlungs-Umschalter, Ordnerstruktur, echte Bildvorschau (WIC-Decode wie der
+Material-Import, Transparenz-Schachbrett, Pixelmaße) und **Drag&Drop**.
+
+Die Regeln stehen portabel in `src/editor/asset_catalog.h`: 11 Sammlungen
+mit Projektordnern, die EXAKT zu `ec_asset_subdir` passen (kopflos
+gegengeprüft), Bildendungen, `asset_subpath_valid` (keine absoluten Pfade,
+kein `..`, keine Laufwerke — ein Import zeigt nie aus dem Projekt heraus),
+`asset_key` (relativ, mit Slash), `asset_list_model` (Ordner vor Bildern,
+beide alphabetisch ohne Groß-/Kleinschätzung, `..` nur unterhalb der
+Sammlung) und `asset_free_name` (**nie überschreiben**: `name_2`, `name_3`).
+
+**Tests:** `tools/tileset_test.cpp` (50 Prüfungen, auch die
+Konsistenz gegen `ec_asset_subdir`/`ec_asset_key`), `tools/terrain_test.cpp`
+(68, davon 17 zum Mischen), `tools/tilesets_test.rb` (Breite und Bild),
+`tools/json_test.cpp` (F7-Inhaltsfläche, Blend-Vorschau, Blend-Formular).
 
 **Geprüft:** Live-Test log/live18d.ps1 (Fläche hinzufügen/entfernen,
 Splat-Log, JSON-Checks, Editor lebt), Spiel-Smoke mit 2 Splats

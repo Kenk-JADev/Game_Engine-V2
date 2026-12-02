@@ -107,6 +107,9 @@ struct VSIn
     float3 nrm  : NORMAL;
     float3 vcol : COLOR;
     float2 uv   : TEXCOORD0;
+    // B7: zweite Atlas-Zelle und Mischgewicht für weiche Boden-Übergänge.
+    float2 uv2  : TEXCOORD1;
+    float  blend: TEXCOORD2;
 };
 
 struct VSOut
@@ -117,6 +120,8 @@ struct VSOut
     float2 uv   : TEXCOORD0;
     float4 lpos : TEXCOORD1;   // Position im Licht-Raum (Schatten)
     float3 wpos : TEXCOORD2;   // Weltposition (Nebel-Distanz)
+    float2 uv2  : TEXCOORD3;   // B7: zweite Atlas-Zelle
+    float  blend: TEXCOORD4;   // B7: Anteil der zweiten Zelle (0..1)
 };
 
 VSOut VSMain(VSIn i)
@@ -151,6 +156,10 @@ VSOut VSMain(VSIn i)
     {
         o.uv = i.uv * gParams.z;
     }
+    // B7: Die zweite Zelle liegt wie die erste schon fertig im Atlas-UV-Raum
+    // (generate_splat rechnet sie pro Vertex), sie wird nicht mehr skaliert.
+    o.uv2 = i.uv2;
+    o.blend = i.blend;
     return o;
 }
 
@@ -161,7 +170,16 @@ float4 PSMain(VSOut i) : SV_TARGET
     float3 base = i.col.rgb;
     if (gParams.x >= 0.0f)
     {
-        base *= gTex.Sample(gSamp, i.uv).rgb;
+        // B7: Weiche Boden-Übergänge. Nur Vertices an einer Splat-Kante tragen
+        // ein Gewicht; im Flächeninneren und bei allen Nicht-Gelände-Meshes
+        // bleibt es beim einfachen Abgriff.
+        float3 tex = gTex.Sample(gSamp, i.uv).rgb;
+        if (i.blend > 0.0f)
+        {
+            float3 tex2 = gTex.Sample(gSamp, i.uv2).rgb;
+            tex = lerp(tex, tex2, saturate(i.blend));
+        }
+        base *= tex;
     }
 
     float3 L = normalize(gSun.xyz);
@@ -997,9 +1015,12 @@ bool Renderer::create_shaders() {
         {"NORMAL",    0, DXGI_FORMAT_R32G32B32_FLOAT, 0, 12, D3D11_INPUT_PER_VERTEX_DATA, 0},
         {"COLOR",     0, DXGI_FORMAT_R32G32B32_FLOAT, 0, 24, D3D11_INPUT_PER_VERTEX_DATA, 0},
         {"TEXCOORD",  0, DXGI_FORMAT_R32G32_FLOAT,    0, 36, D3D11_INPUT_PER_VERTEX_DATA, 0},
+        // B7: zweite Atlas-Zelle + Mischgewicht (siehe MeshVertex).
+        {"TEXCOORD",  1, DXGI_FORMAT_R32G32_FLOAT,    0, 44, D3D11_INPUT_PER_VERTEX_DATA, 0},
+        {"TEXCOORD",  2, DXGI_FORMAT_R32_FLOAT,       0, 52, D3D11_INPUT_PER_VERTEX_DATA, 0},
     };
 
-    hr = m_device->CreateInputLayout(elems, 4, vs_blob->GetBufferPointer(), vs_blob->GetBufferSize(), &m_layout);
+    hr = m_device->CreateInputLayout(elems, 6, vs_blob->GetBufferPointer(), vs_blob->GetBufferSize(), &m_layout);
     vs_blob->Release();
     if (FAILED(hr)) {
         log_error("CreateInputLayout fehlgeschlagen: " + hresult_text(hr));

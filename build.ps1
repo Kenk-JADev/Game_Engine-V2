@@ -446,6 +446,19 @@ if ($Test) {
     & $TerrainTestExe
     if ($LASTEXITCODE -ne 0) { throw 'C++-Terrain-Test fehlgeschlagen' }
 
+    Write-Step 'Tileset-Raster und Grafik-Asset-Browser prüfen (B7) ...'
+    $TilesetTestExe = Join-Path $BuildDir 'tileset_test.exe'
+    $TilesetTestFlags = @(
+        '-std=c++20', '-O1', '-Wall', '-Wextra', '-Werror', '-Wno-unused-parameter',
+        "-I$ProjectRoot\src",
+        "$ProjectRoot\tools\tileset_test.cpp",
+        '-o', $TilesetTestExe
+    )
+    & $Gcc @TilesetTestFlags
+    if ($LASTEXITCODE -ne 0) { throw 'tileset_test.exe konnte nicht gebaut werden' }
+    & $TilesetTestExe
+    if ($LASTEXITCODE -ne 0) { throw 'C++-Tileset-/Asset-Test fehlgeschlagen' }
+
     Write-Step 'WAV-Leser und Pitch prüfen (Etappe 21) ...'
     $WavTestExe = Join-Path $BuildDir 'wav_test.exe'
     $WavTestFlags = @(

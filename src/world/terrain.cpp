@@ -1,4 +1,5 @@
 #include "world/terrain.h"
+#include "world/terrain_blend.h"
 
 #include <algorithm>
 #include <array>
@@ -235,7 +236,7 @@ bool Terrain::generate(float width, float height, int resolution, uint32_t seed,
 bool Terrain::generate_splat(float width, float height, int resolution, uint32_t seed,
                              float amplitude, const std::string& base,
                              const std::vector<SplatRect>& splats,
-                             const AtlasInfo& atlas) {
+                             const AtlasInfo& atlas, float blend) {
     const TerrainPlan plan = terrain_plan(width, height, resolution, seed, amplitude);
     if (!prepare(plan)) return false;
     if (terrain_check_splats(plan, splats) != TerrainProblem::None || !atlas_has_texture(atlas, base)) {
@@ -276,6 +277,7 @@ bool Terrain::generate_splat(float width, float height, int resolution, uint32_t
 
     const float step_x = m_width / static_cast<float>(m_res_x);
     const float step_z = m_height / static_cast<float>(m_res_z);
+    const float band = terrain_blend_width(blend);
 
     for (int iz = 0; iz < m_res_z; ++iz) {
         for (int ix = 0; ix < m_res_x; ++ix) {
@@ -283,24 +285,43 @@ bool Terrain::generate_splat(float width, float height, int resolution, uint32_t
             const float cx = -m_width * 0.5f + (static_cast<float>(ix) + 0.5f) * step_x;
             const float cz = -m_height * 0.5f + (static_cast<float>(iz) + 0.5f) * step_z;
             const int cell = tex_at(cx, cz); // immer gültig: fehlende Zellen nutzen die Basis
-            const int col = cell % cell_cols;
-            const int row = cell / cell_cols;
+            auto cell_uv = [&](int which, float fu, float fv, float& u, float& v) {
+                const int c = which % cell_cols;
+                const int r = which / cell_cols;
+                // Halb Pixel Inset gegen Bluten in die Nachbarzelle.
+                u = (static_cast<float>(c) + inset + fu * (1.0f - 2.0f * inset)) /
+                    static_cast<float>(cell_cols);
+                v = (static_cast<float>(r) + inset + fv * (1.0f - 2.0f * inset)) /
+                    static_cast<float>(std::max(1, atlas.rows));
+            };
 
-            // Vier Eckvertices mit UV in der Zelle (v-Richtung: erster Pixel-
-            // oben-links wie die UI-Vorschau).
-            const float u0 = (static_cast<float>(col) + inset) / static_cast<float>(cell_cols);
-            const float u1 = (static_cast<float>(col) + 1.0f - inset) / static_cast<float>(cell_cols);
-            const float v0 = (static_cast<float>(row) + inset) / static_cast<float>(std::max(1, atlas.rows));
-            const float v1 = (static_cast<float>(row) + 1.0f - inset) / static_cast<float>(std::max(1, atlas.rows));
-
-            std::array<float, 8> uv_quad = { u0, v0,  u1, v0,  u0, v1,  u1, v1 };
             const int corners[4][2] = { {ix, iz}, {ix + 1, iz}, {ix, iz + 1}, {ix + 1, iz + 1} };
+            const float fu[4] = {0.0f, 1.0f, 0.0f, 1.0f};
+            const float fv[4] = {0.0f, 0.0f, 1.0f, 1.0f};
 
             const uint32_t base_index = static_cast<uint32_t>(m_verts.size());
             for (int k = 0; k < 4; ++k) {
                 gfx::MeshVertex v = make_vertex(corners[k][0], corners[k][1], seed);
-                v.uv[0] = uv_quad[k * 2];
-                v.uv[1] = uv_quad[k * 2 + 1];
+                // B7: Ohne Übergangsbreite entscheidet weiter die Quad-Mitte
+                // (alle vier Ecken dieselbe Zelle, kein Mischen) - das hält den
+                // bisherigen Stand bytegleich. Mit Breite wird je Ecke gemischt.
+                int zelle_a = cell, zelle_b = cell;
+                float anteil = 0.0f;
+                if (band > 0.0f) {
+                    const float ex = -m_width * 0.5f + static_cast<float>(corners[k][0]) * step_x;
+                    const float ez = -m_height * 0.5f + static_cast<float>(corners[k][1]) * step_z;
+                    const TerrainBlend mischung = terrain_blend_at(ex, ez, base_cell, splats, atlas, band);
+                    zelle_a = mischung.cell_a;
+                    zelle_b = mischung.cell_b;
+                    anteil = mischung.weight;
+                    // Ganz innerhalb einer Fläche zeigt uv schon auf sie.
+                    if (anteil >= 1.0f) { zelle_a = zelle_b; anteil = 0.0f; }
+                }
+                cell_uv(zelle_a, fu[k], fv[k], v.uv[0], v.uv[1]);
+                if (anteil > 0.0f) {
+                    cell_uv(zelle_b, fu[k], fv[k], v.uv2[0], v.uv2[1]);
+                    v.blend = anteil;
+                }
                 m_verts.push_back(v);
             }
             // Wie beim Einzeltextur-Mesh: gemeinsame Diagonale 2–1 und beide

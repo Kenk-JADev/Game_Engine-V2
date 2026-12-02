@@ -538,6 +538,47 @@ Bereiche: `Engine`, `Editor`, `Ruby`, `Tests`, `Werkzeuge`, `Doku`.
 - Gefunden in: Runde 12 (Y4-Nachgang).
 
 ## Erledigt
+### [Editor] Tileset ohne Grafikvorschau, Asset-Browser ohne Bild, harte Boden-Kanten — erledigt (B7)
+- Symptom: F7 zeigte nur eine Texturliste und eine quadratische Einzelvorschau —
+  kein XP-Kachelraster, keine Terrain-Tags. Der Asset-Browser
+  (`event_asset_browser_win.h`) war eine reine Textliste ohne Bildvorschau und
+  ohne Drag&Drop. Boden-Flächen hatten harte Ränder: `generate_splat` wählte pro
+  Quad genau eine Atlas-Zelle über die Quad-Mitte.
+- Fix:
+  * `tileset_grid.h` (portabel): 8-Spalten-Raster, Bildprüfung, Kachelausschnitte,
+    Klick-Treffer, Tilemap-ID ab 384, Autotile-Plätze/Frames und
+    Nachbarschaftsmaske, Terrain-Tags 0..7, Vorschau-Skalierung. F7 hat eine
+    vierte Spalte mit Raster, Gitterlinien, Auswahlrahmen, Terrain-Ziffer,
+    Kachelgröße 32/48/64 px, Tag-Editor und „Tileset speichern"
+    (`system.json` → `tileset`, über denselben DocumentStore-Weg wie der
+    Kartenbaum).
+  * `asset_catalog.h` (portabel) + `graphic_browser_win.h`: 11 Bildsammlungen
+    mit Ordnerstruktur, Bildvorschau (WIC, Transparenz-Schachbrett, Pixelmaße)
+    und Drag&Drop-Import. Vorhandenes wird nie überschrieben (`asset_free_name`).
+    Der bisherige `ec_browse_asset` bleibt für Audio zuständig;
+    `ec_browse_asset_rich` verzweigt über `ec_asset_is_audio`.
+  * `terrain_blend.h` (portabel) + `MeshVertex.uv2/blend` + Shader-`lerp`:
+    weiche Übergänge per smoothstep über die Splat-Kante, ohne zusätzliche
+    Quads oder Textur. Breite 0 ist bytegleich zum alten Aufbau.
+  * Einheitliche Verweise: `terrain.blend` läuft durch Karte → F9-Vorlage →
+    Vorgabe (`Tilesets.uebergang`), F9-Register Tilesets hat `blend` und
+    optional `image`, F7 das Feld „Übergang (m)". Ruby:
+    `Rune::Gfx.terrain_blend=` / `Rune::Gfx.terrain_blend` — eigener Setter,
+    damit `terrain_splats` seine 2-stellige Signatur behält und eigene
+    Aufrufe weiter gelten.
+- Betroffene Stellen: `src/editor/tileset_grid.h`, `src/editor/asset_catalog.h`,
+  `src/editor/graphic_browser_win.h`, `src/world/terrain_blend.h`,
+  `src/editor/tile_form.h`, `src/editor/terrain_preview.h`,
+  `src/editor/tileset_layout.h`, `src/editor/database_catalog.h`,
+  `src/editor/editor_main.cpp`, `src/gfx/mesh_vertex.h`, `src/gfx/renderer.cpp`,
+  `src/world/terrain.cpp`, `src/app.h`, `src/ruby/vm.cpp`,
+  `game/engine/tilesets.rb`, `game/main.rb`.
+- Tests: `tools/tileset_test.cpp` (50), `tools/terrain_test.cpp` (68),
+  `tools/tilesets_test.rb`, `tools/json_test.cpp` (1702). Neue portable Stufe
+  in `build.ps1` und `.github/workflows/ci.yml`.
+- Offen: Windows-Pixel-Sichtprüfung von Raster, Vorschau und Drag&Drop (kopflos
+  ist die Rechnung geprüft, nicht die Pixel).
+
 ### [Editor] F9 konnte die XP-Lernliste einer Klasse nicht pflegen — erledigt (B5/B9)
 - Symptom: `classes[].learnings` wirkte zwar in der Engine (`Party.lernen_bei_stufe`,
   A9-Nachzug), aber F9 hatte kein Feld dafür — die Lernliste war nur extern editierbar.
@@ -587,9 +628,18 @@ Bereiche: `Engine`, `Editor`, `Ruby`, `Tests`, `Werkzeuge`, `Doku`.
   den Quellen-Teilbaum (`maptree_move`). Mehrfaches Einfügen möglich. Stub-geprüft
   (Geschwister von Wurzel/Blatt, großer Teilbaum) + Compile-Stub mit echten
   Signaturen.
-- Offen (Folgeschritte): Mehrfachauswahl.
-- Betroffene Stellen: `src/editor/map_tree.h`, `src/editor/editor_main.cpp`,
-  `tools/editor_workflow_test.cpp`.
+- Nachtrag (B3-Rest, erledigt): Mehrfachauswahl, Karten-Gruppen (Ordner) und
+  Icon je Karte. Zwei Sichten auf dasselbe Dokument: `rows`/`depth` sind der
+  Baum MIT Ordnern, `files`/`names` bleiben die reine Kartenliste in
+  Baumreihenfolge (`map_tree_document.h`). Auswahl-Wurzelrechnung, Verschieben
+  und Löschen stehen portabel in `map_tree_rows.h` und sind kopflos geprüft
+  (`tools/editor_workflow_test.cpp`, 160 Prüfungen). Gespeichert wird in
+  `system.json`: `map_groups`, `map_order` (mit `gruppe:`-Schlüsseln),
+  `map_tree` (Tiefen) und `map_icons`. Die Engine liest keines dieser Felder —
+  sie sind reine Editor-Sicht, Spiellogik bleibt unberührt.
+- Betroffene Stellen: `src/editor/map_tree.h`, `src/editor/map_tree_document.h`,
+  `src/editor/map_tree_rows.h`, `src/editor/map_tree_icons.h`,
+  `src/editor/editor_main.cpp`, `tools/editor_workflow_test.cpp`.
 
 ### [Engine] XP-Lernliste der Klasse wirkte nicht beim Stufenaufstieg — erledigt (A9-Nachzug)
 - Symptom: `classes[].learnings` war im Datenmodell vorhanden (RPG::Class,
@@ -893,8 +943,18 @@ Bereiche: `Engine`, `Editor`, `Ruby`, `Tests`, `Werkzeuge`, `Doku`.
   `game/engine/rgss_data.rb` (`DataArray`, Armor-`kind`/`mdef`, Klassen-Sets),
   `game/engine/xp_boot.rb` (Ausrüstungsleser, `equippable?`).
 - Offen: Windows-Sichtprüfung der Fenster (kopflos ist der Text geprüft, nicht
-  die Pixel). Die XP-Standardtexte sind englisch („number in possession“) —
-  Lokalisierung über `$data_system.words` ist ein eigener Punkt.
+  die Pixel).
+- Nachtrag (erledigt): Die englischen XP-Standardtexte sind jetzt Daten.
+  `RPG::System::Words` hat 41 Felder (20 XP-Namen + 21 Rune3D-eigene) mit
+  deutschen Vorgaben; 13 XP-Defaults lesen `$data_system.words` (24
+  Ersetzungen), `database.json` → `system.words` überschreibt sie, F9 zeigt
+  das Feld am Ende des Registers System. Neue Felder werden dort immer
+  ANGEHÄNGT, weil die Feldindizes positionsabhängig sind.
+  `tools/xp_defaults_ship.rb` frischt die mitgelieferten Defaults 000–088 auf
+  und bewahrt dabei Projekt-Skripte und ein projekt-eigenes 089 (idempotent,
+  `.bak`); `XPScriptsImport.merge` überschreibt nie. Geprüft mit
+  `tools/xp_words_test.rb` (19 Prüfungen, auch „die Fenster zeichnen den
+  Wortschatz wirklich").
 - Betroffene Stellen: `game/engine/scripts.rb` (Ownership),
   `game/engine/xp_scenes.rb` (`XPDialogBridge`), `game/engine/xp_boot.rb`
   (`install!`), `game/engine/interpreter.rb` (`ware_als_xp`, XP-Zweige,

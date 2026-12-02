@@ -20,6 +20,9 @@ struct App {
     float           dt  = 0.0f;
     float           fps = 0.0f;
     bool            sim_paused = false;   // z. B. im Kampf: Physik eingefroren
+    // B7: Übergangsbreite weicher Boden-Kanten in Metern. Ruby setzt sie über
+    // Rune::Gfx.terrain_blend=; 0 heißt harte Kanten (alter Stand).
+    float           terrain_blend = world::TERRAIN_BLEND_DEFAULT;
 };
 
 App& app();
