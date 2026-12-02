@@ -848,8 +848,9 @@ Bereiche: `Engine`, `Editor`, `Ruby`, `Tests`, `Werkzeuge`, `Doku`.
   Startkarte; ein gepacktes Spiel lädt die XP-Szenen aus der JSON, also ist es
   `XP::Scene_Map`. Der neue Paket-Check steht hinter dem Spielstart
   (`Game.setup` kehrt im Titel-Zweig vor `RGSS.setup` zurück).
-- **CI: Run 46820652196 success 4/4** (Ruby-Engine 82 OK / 0 Fehler /
-  1 übersprungen, Ruby 3.4.13; Windows-Build, C++-Logik, Repo-Hygiene grün).
+- **CI: Run 46824691272 success 4/4** (Ruby-Engine 83 OK / 0 Fehler /
+  1 übersprungen, Windows-Build 84 OK / 0 Fehler / 0 übersprungen,
+  Ruby 3.4.13; C++-Logik und Repo-Hygiene grün).
 - Offen: Windows-Sichtprüfung der XP-Dialoge steht weiter aus.
 
 ## Laden mit Waffen/Rüstungen + XP-Untermenüs am Fenster — ✅ erledigt
@@ -886,7 +887,7 @@ Bereiche: `Engine`, `Editor`, `Ruby`, `Tests`, `Werkzeuge`, `Doku`.
 - Tests: `tools/xp_submenu_test.rb` neu (37 Checks, Fensterinhalt wird
   mitgelesen), `shop_test` +18 Checks, `xp_boot_test`-Ausrüstungscheck auf den
   XP-Vertrag gebracht (Index statt String). WASI `--all` 77 OK/7 bekannte
-  Grenzen, lint 0 Fehler.
+  Grenzen, lint 0 Fehler. **CI success 4/4** (Run 46824691272).
 - Betroffene Stellen: `game/engine/shop.rb`, `game/engine/scene_shop.rb`,
   `game/engine/xp_scenes.rb` (Warentyp), `game/engine/rgss.rb` (ID-Grenze),
   `game/engine/rgss_data.rb` (`DataArray`, Armor-`kind`/`mdef`, Klassen-Sets),

@@ -2051,9 +2051,10 @@ die XP-Szenen aus der JSON, also ist es `XP::Scene_Map`. Der neue Check
 „gepacktes Spiel holt die Defaults aus scripts.json" steht **hinter** dem
 Spielstart — `Game.setup` kehrt im Titel-Zweig vor `RGSS.setup` zurück.
 
-**CI-Stand:** Run 46820652196 **success 4/4** (Ruby-Engine 82 OK / 0 Fehler /
-1 übersprungen, Ruby 3.4.13; Windows-Build, C++-Logik, Repo-Hygiene grün).
-Kopflos auf ruby.wasm: `--all` 76 OK / 7 bekannte Grenzen.
+**CI-Stand:** Run 46824691272 **success 4/4** — Ruby-Engine 83 OK / 0 Fehler /
+1 übersprungen, Windows-Build 84 OK / 0 Fehler / 0 übersprungen (Ruby 3.4.13),
+C++-Logik und Repo-Hygiene grün. Kopflos auf ruby.wasm: `--all` 77 OK /
+7 bekannte Grenzen.
 
 **$game_temp:** `message_text/message_proc/common_event_id/player_passable/
 transition_processing/...` - flüchtig pro `RGSS.reset!`, das jetzt
