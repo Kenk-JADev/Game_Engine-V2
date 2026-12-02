@@ -261,30 +261,98 @@ module XPBoot
       end
     end
 
-    # Ausrüstung: Rune3D führt String-IDs, der RPG-Adapter ($data_weapons/
-    # $data_armors) liest sie direkt. 0 heißt leerer Platz wie in XP.
-    def weapon_id = (equipment || {})['weapon'] || 0
-    def armor1_id = (equipment || {})['armor'] || 0
-    def armor2_id = (equipment || {})['accessory'] || 0
-    def armor3_id = 0
-    def armor4_id = 0
+    # Ausrüstung in XP-Sicht: Integer-Indizes in $data_weapons/$data_armors,
+    # 0 = leerer Platz. Rune3D führt String-IDs in drei Plätzen (weapon/armor/
+    # accessory), XP hat vier Rüstungsplätze nach `kind` (0 Schild, 1 Helm,
+    # 2 Körper, 3 Accessoire). Schild/Helm/Körper teilen sich den Rune3D-Platz
+    # 'armor' - darum liefert armorN_id nur dann eine ID, wenn das angelegte
+    # Stück auch wirklich diesen kind hat. Sonst stünde ein Umhang unter
+    # "Schild" und Window_EquipRight zeigte falsche Namen.
+    def weapon_id
+      xp_ausruestung_index(:weapons, (equipment || {})['weapon'])
+    end
 
-    # XP: equip(0, weapon_id), equip(1..4, armor_id). Rune3D hat drei Plätze.
+    def armor1_id = xp_ruestung_id(0)
+    def armor2_id = xp_ruestung_id(1)
+    def armor3_id = xp_ruestung_id(2)
+    def armor4_id = xp_ruestung_id(3)
+
+    # XP: equip(0, weapon_id), equip(1..4, armor_id). Nimmt den XP-Index oder
+    # eine Rune3D-String-ID (Projekt-Code), 0/nil/"" zieht den Platz aus.
     def equip(typ, id)
-      platz = case typ.to_i
-              when 0 then 'weapon'
-              when 1 then 'armor'
-              when 2 then 'accessory'
-              else return false
+      nr = typ.to_i
+      return false unless nr.between?(0, 4)
+
+      sammlung = nr.zero? ? :weapons : :armors
+      platz = if nr.zero?
+                'weapon'
+              else
+                nr == 4 ? 'accessory' : 'armor'
               end
       self.equipment ||= {}
       # Leer ist nil/0/"" - nicht eine String-ID wie 'schwert' (deren to_i 0 ist).
       leer = id.nil? || id == 0 || id.to_s.empty?
-      equipment[platz] = leer ? nil : id
+      equipment[platz] = leer ? nil : (xp_ausruestung_key(sammlung, id) || id.to_s)
       true
     end
 
-    def equippable?(item) = !item.nil?
+    # XP: kann dieser Held das Stück anlegen? Eine Quelle - die Klassen-
+    # einschränkung steht in Party.equipment_allowed? (database.json classes),
+    # der Platz in Party.armor_slot. XP prüft weapon_set/armor_set; der Adapter
+    # füllt beide aus derselben Liste, darum entscheidet hier die Engine.
+    def equippable?(item)
+      return false if item.nil?
+      return true unless defined?(::Party) && ::Party.respond_to?(:equipment_allowed?)
+
+      if defined?(::RPG::Weapon) && item.is_a?(::RPG::Weapon)
+        defi = ::Party.equipment_def('weapons', item.id)
+        return false unless defi
+
+        ::Party.equipment_allowed?(self, 'weapons', defi)
+      elsif defined?(::RPG::Armor) && item.is_a?(::RPG::Armor)
+        defi = ::Party.equipment_def('armors', item.id)
+        return false unless defi
+
+        ::Party.equipment_allowed?(self, 'armors', defi)
+      else
+        # Items sind keine Ausrüstung; XP ruft equippable? nur für Waffen/
+        # Rüstungen auf. Ein eigenes Objekt (Projekt-Code) bleibt erlaubt.
+        true
+      end
+    end
+
+    # String-ID -> XP-Index (0, wenn es sie nicht gibt).
+    def xp_ausruestung_index(sammlung, schluessel)
+      return 0 if schluessel.nil? || schluessel.to_s.empty?
+      return schluessel if schluessel.is_a?(Integer)
+      return 0 unless defined?(::RGSS) && ::RGSS.respond_to?(:data_id)
+
+      ::RGSS.data_id(sammlung, schluessel).to_i
+    end
+
+    # XP-Index oder String-ID -> Rune3D-String-ID.
+    def xp_ausruestung_key(sammlung, id)
+      return nil unless defined?(::RGSS) && ::RGSS.respond_to?(:data_key)
+
+      ::RGSS.data_key(sammlung, id.is_a?(Integer) ? id : id.to_s)
+    end
+
+    # Angelegtes Stück des XP-Rüstungsplatzes kind (0..3), sonst 0.
+    def xp_ruestung_id(kind)
+      platz = kind == 3 ? 'accessory' : 'armor'
+      schluessel = (equipment || {})[platz]
+      return 0 if schluessel.nil? || schluessel.to_s.empty?
+      return 0 unless defined?(::Party) && ::Party.respond_to?(:equipment_def)
+
+      defi = ::Party.equipment_def('armors', schluessel)
+      return 0 unless defi
+
+      angelegt = ::RPG::Adapter::ARMOR_KIND[defi['slot'].to_s.strip.downcase] || 2
+      angelegt = defi['kind'] if defi['kind'].is_a?(Integer)
+      return 0 unless angelegt == kind
+
+      xp_ausruestung_index(:armors, schluessel)
+    end
 
     def skill_learn?(id) = skills.include?(id)
 

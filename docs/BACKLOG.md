@@ -850,8 +850,50 @@ Bereiche: `Engine`, `Editor`, `Ruby`, `Tests`, `Werkzeuge`, `Doku`.
   (`Game.setup` kehrt im Titel-Zweig vor `RGSS.setup` zurück).
 - **CI: Run 46820652196 success 4/4** (Ruby-Engine 82 OK / 0 Fehler /
   1 übersprungen, Ruby 3.4.13; Windows-Build, C++-Logik, Repo-Hygiene grün).
-- Offen: `Shop` verkauft nur Items — Waffen/Rüstungen im Laden sind ein
-  eigener Punkt. Windows-Sichtprüfung der XP-Dialoge steht weiter aus.
+- Offen: Windows-Sichtprüfung der XP-Dialoge steht weiter aus.
+
+## Laden mit Waffen/Rüstungen + XP-Untermenüs am Fenster — ✅ erledigt
+
+- **Laden (XP 302, alle drei Warentypen):** der Typ gehört zur Identität einer
+  Ware (`:item`/`:weapon`/`:armor`) — Item und Waffe dürfen dieselbe ID tragen.
+  `kind` im Befehl wählt ihn, `XPDialogBridge.waren_aus_xp` reicht ihn weiter.
+  Eine Wahrheit pro Sammlung (`Party.items` bzw. `Party.equipment_stock`),
+  Verkaufsliste in XP-Reihenfolge (Items, Waffen, Rüstungen), Verkauf = halber
+  Datenbankpreis, vom Ladenpreis gedeckelt. `typ:` ist optional (Default
+  `:item`), bestehende Aufrufe bleiben gültig. `Scene_Shop` zeigt die Menge aus
+  der Ware statt aus `Party.item_count` (sonst zeigte eine Waffe immer x0).
+- **XP-Untermenüs: fünf Lücken an der Index/String-Grenze gefunden und
+  behoben.** Geprüft wurde nicht die API (die war vollständig: 55 Actor-Namen,
+  29 Party-Namen), sondern was die Fenster zeichnen — dazu wird
+  `Bitmap#draw_text` mitgelesen:
+  1. `$data_*` nahm nur Integer → `Window_EquipItem` stürzte mit `TypeError`
+     ab. `RPG::Adapter::DataArray` nimmt Index **und** String-ID; damit geht
+     auch Projekt-Code wie `$data_items['heiltrank']` im F11-Editor.
+  2. `RPG::Armor#kind` war der String `"armor"` statt Platz 0..3 (Rune3D
+     pflegt `slot`) → keine Rüstung wurde gefunden; `mdef` fehlte ganz.
+  3. `weapon_set`/`armor_set` waren leer → Ausrüstungsliste leer. Gefüllt aus
+     `classes[].weapons/armors`; **leer heißt hier „alle“**, weil Rune3D eine
+     leere Liste nicht einschränkt (`Party.equipment_allowed?`).
+  4. `item_number`/`weapon_number`/`armor_number` (und `gain_*`/`lose_*`,
+     `use_item`) suchten `"1"` statt `"heiltrank"` → immer 0. Übersetzung
+     jetzt in den RGSS-Wrappern, an einer Stelle.
+  5. `weapon_id`/`armorN_id` lieferten String-IDs; XP braucht Indizes und vier
+     nach `kind` getrennte Plätze. `armorN_id` liefert nur bei passendem
+     `kind` eine ID (sonst stünde ein Umhang unter „Schild“). `equip` nimmt
+     Index und String-ID.
+- `equippable?` war `!item.nil?` und prüft jetzt echt über
+  `Party.equipment_allowed?` — dieselbe Klassenquelle wie der Engine-Pfad.
+- Tests: `tools/xp_submenu_test.rb` neu (37 Checks, Fensterinhalt wird
+  mitgelesen), `shop_test` +18 Checks, `xp_boot_test`-Ausrüstungscheck auf den
+  XP-Vertrag gebracht (Index statt String). WASI `--all` 77 OK/7 bekannte
+  Grenzen, lint 0 Fehler.
+- Betroffene Stellen: `game/engine/shop.rb`, `game/engine/scene_shop.rb`,
+  `game/engine/xp_scenes.rb` (Warentyp), `game/engine/rgss.rb` (ID-Grenze),
+  `game/engine/rgss_data.rb` (`DataArray`, Armor-`kind`/`mdef`, Klassen-Sets),
+  `game/engine/xp_boot.rb` (Ausrüstungsleser, `equippable?`).
+- Offen: Windows-Sichtprüfung der Fenster (kopflos ist der Text geprüft, nicht
+  die Pixel). Die XP-Standardtexte sind englisch („number in possession“) —
+  Lokalisierung über `$data_system.words` ist ein eigener Punkt.
 - Betroffene Stellen: `game/engine/scripts.rb` (Ownership),
   `game/engine/xp_scenes.rb` (`XPDialogBridge`), `game/engine/xp_boot.rb`
   (`install!`), `game/engine/interpreter.rb` (`ware_als_xp`, XP-Zweige,

@@ -102,7 +102,7 @@ XP hat **92 Top-Level-Ereignis-Codes** (101–355 plus 601–603). Rune3D hat
 | XP | Code | Rune3D | Status |
 |---|---|---|---|
 | Kampf starten | 301 | `battle` | ✅ (ohne Ergebniszweige) |
-| Shop | 302 | `shop` (R30) mit `goods` (item/price/kind); mit XP-Quelle über `Game_Temp.shop_goods` → `XP::Scene_Shop` (`XPDialogBridge`), sonst Laden-Fenster (`UI.shop`) | ✅ Kaufen/Verkaufen, halber Preis beim Verkauf, Gold/Inventar wie XP; bewusst: unbegrenzter Bestand, Esc geht erst zurück zu den Waren |
+| Shop | 302 | `shop` (R30) mit `goods` (item/price/kind); mit XP-Quelle über `Game_Temp.shop_goods` → `XP::Scene_Shop` (`XPDialogBridge`), sonst Laden-Fenster (`UI.shop`) | ✅ Kaufen/Verkaufen für **Items, Waffen und Rüstungen** (Warentyp 0/1/2), halber Preis beim Verkauf, Gold/Inventar wie XP; bewusst: unbegrenzter Bestand, Esc geht erst zurück zu den Waren |
 | Namenseingabe | 303 | `name_input` (R30); mit XP-Quelle über `Game_Temp.name_actor_id/name_max_char` → `XP::Scene_Name` (`XPDialogBridge`), sonst NameInput-Fenster (`UI.name_input`) | ⚠️ A-Z/a-z/0-9/Leerzeichen, `max` 1–16 (Default 8), Esc nur bei `cancel`; Umlaute fehlen (Tasten lesen Ein-Zeichen-Namen) |
 | HP ändern | 311 | `actor_hp` (R28) + `heal` | ✅ Ziel `alle` oder ein Actor, vorzeichenbehaftet (negativ = Schaden), geklemmt auf 0..Max; Operand const oder `source=variable` + `src` (R43) |
 | SP ändern | 312 | `actor_sp` (R28) | ✅ wie `actor_hp`, Rune3D nennt das Feld `mp` (XP: SP); Operand const/Variable (R43) |
@@ -177,11 +177,11 @@ Maximum" für die Listengröße gibt es nicht — Neu/Löschen bleibt der Weg.
 |---|---|---|
 | Scene_Title (New Game/Continue/Shutdown, per Script überschreibbar) | `Scene_Title` + `Scene_File` (Continue → Slot-Wähler), Launcher entfernt, Override via Projekt-autoload vor dem Szenenaufbau (LOGIK_PRUEFUNG AB, Runde 12) | ✅ |
 | Scene_Map | **`XP::Scene_Map` ist der Default** (S7): `ensure_main_scene!` → `neue_karten_szene`. Karte hält bei Kampf über den XP-Szenenwechsel an (`break if $scene != self`); ein Karten-Interpreter (`map_interpreter` = `Game.interpreter`). Engine-`Scene_Map` bleibt Fallback ohne XP-Quelle / bei totem Fiber | ✅ |
-| Scene_Menu (Item/Skill/Equip/Status/Save/End + PlayTime/Steps/Gold + Gesichter) | Esc-Menü: Gegenstand/Fertigkeit/Status, Speichern/Laden, Titel; Party-Panel mit **prozeduralen Gesichtern** (Farbe + Initialen + HP-Streifen, 20b-Nacharbeit) | ⚠️ Equip fehlt (keine Waffen/Rüstungen), Gesichter sind keine Bilddateien |
-| Scene_Item (Items außerhalb des Kampfs) | — | ❌ |
+| Scene_Menu (Item/Skill/Equip/Status/Save/End + PlayTime/Steps/Gold + Gesichter) | Esc-Menü: Gegenstand/Fertigkeit/Status, Speichern/Laden, Titel; Party-Panel mit **prozeduralen Gesichtern** (Farbe + Initialen + HP-Streifen, 20b-Nacharbeit) | ⚠️ Gesichter sind keine Bilddateien (Equip/Ausrüstung ist inzwischen vorhanden) |
+| Scene_Item (Items außerhalb des Kampfs) | `XP::Scene_Item` aus den Defaults, Engine-`Scene_Item` als Fallback; Bestand über die übersetzte ID-Grenze | ⚠️ Sichtprüfung Windows offen |
 | Scene_Skill | Menüpunkt „Fertigkeit": Held → Fertigkeiten mit MP-Kosten und Beschreibung (nur Ansehen wie XP) | ⚠️ kein Anwenden außerhalb des Kampfes |
-| Scene_Equip | — | ❌ |
-| Scene_Status | Party-Zeilen (HP/MP/Level) | ⚠️ ohne Detailwerte (ATK/DEF/EVA, EXP-Balken) |
+| Scene_Equip | `XP::Scene_Equip` + `Window_EquipLeft/Right/Item` aus den Defaults; Ausrüstung in XP-Sicht (Integer-Indizes, vier nach `kind` getrennte Plätze), `weapon_set`/`armor_set` aus `classes[]`, `equippable?` über `Party.equipment_allowed?`. Engine-`Scene_Equip` bleibt Fallback | ✅ Fensterinhalt kopflos geprüft (`xp_submenu_test`); Pixel-Sichtprüfung Windows offen |
+| Scene_Status | `XP::Scene_Status` + `Window_Status` aus den Defaults (Name/Klasse/Level, HP/SP, ATK/PDEF/MDEF/EVA, EXP und Rest-EXP, Ausrüstung); Engine-`Scene_Status` bleibt Fallback | ✅ Fensterinhalt kopflos geprüft (`xp_submenu_test`); Pixel-Sichtprüfung Windows offen |
 | Scene_File / Save / Load | Slots im Menü | ✅ sinngemäß |
 | Scene_End (Beenden) | — | ❌ |
 | Scene_Battle | `XP::Scene_Battle` besitzt den Szenen-Lebenszyklus (`XPBattleBridge`, S8): Kampf aus `$game_temp`-Flags starten, in Frames warten, `battle_proc` mit XP-Code 0/1/2, zurück zur Karte. Simulation/Zeichnung: `battle.rb` (3D, A6-Mathematik) | ⚠️ 3D-Kampf statt 2D-Spriteset_Battle/Kampffenster (bewusst, A10); Sichtprüfung Windows offen |

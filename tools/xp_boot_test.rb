@@ -323,13 +323,22 @@ check('S8: Zustände/Erholung über die XP-Namen, eine Quelle') do
   hinzu && weg && tod && held.hp == 50 && held.mp == 20 && held.states.empty?
 end
 check('S8: XP-Grafik setzen und Ausrüstung platzieren') do
+  # XP-Sicht: weapon_id/armorN_id sind Integer-Indizes in $data_weapons/
+  # $data_armors (0 = leer). Der Platz hält weiter die Rune3D-String-ID -
+  # eine Wahrheit, zwei Sichten. equip nimmt beide Formen.
   held = xp_test_held
+  waffe = $data_weapons.compact.first
+  ruestung = $data_armors.compact.first
   held.set_graphic('held_a', 0, 'kampf_a', 0)
-  held.equip(0, 'schwert')
-  held.equip(1, 'panzer')
-  held.character_name == 'held_a' && held.battler_name == 'kampf_a' &&
-    held.weapon_id == 'schwert' && held.armor1_id == 'panzer' &&
-    held.equip(0, 0) && held.weapon_id.zero?
+  ok = held.character_name == 'held_a' && held.battler_name == 'kampf_a'
+  ok &&= held.equip(0, waffe.id) && held.weapon_id == waffe.id &&
+         held.equipment['weapon'] == RGSS.data_key(:weapons, waffe.id)
+  # String-ID (Projekt-Code) landet auf demselben Platz.
+  ok &&= held.equip(0, RGSS.data_key(:weapons, waffe.id)) && held.weapon_id == waffe.id
+  # Rüstung landet auf dem Platz ihres kind (Schild/Helm/Körper/Accessoire).
+  ok &&= held.equip(ruestung.kind + 1, ruestung.id) &&
+         held.send("armor#{ruestung.kind + 1}_id") == ruestung.id
+  ok && held.equip(0, 0) && held.weapon_id.zero? && held.equipment['weapon'].nil?
 end
 check('S8: XP-Vertrag - alle actor.-Namen der Defaultscripts sind vorhanden') do
   # Die XP-Menü-/Status-/Kampfszenen lesen $game_party.actors. Dieser Vertrag

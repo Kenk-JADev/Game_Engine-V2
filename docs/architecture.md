@@ -1976,6 +1976,70 @@ Richtungen, Befehl setzt Flags, Warten vor/nach dem Szenenwechsel, echtes
 `call_shop`/`call_name`, Rückkehr zur Karte, Fallback, Override),
 `tools/xp_battle_test.rb` (6 Modal-Checks gegen Engine- und XP-Szene).
 
+### Laden mit Waffen und Rüstungen (XP-Warentyp 0/1/2)
+
+`command_302` kennt drei Warentypen. Das Rechenmodul `Shop` führt sie jetzt
+alle: der **Typ gehört zur Identität** einer Ware (`:item`/`:weapon`/`:armor`),
+denn ein Item und eine Waffe können dieselbe ID tragen. `kind` im JSON-Befehl
+wählt ihn, `XPDialogBridge.waren_aus_xp` gibt ihn aus dem XP-Format weiter.
+
+Eine Wahrheit pro Sammlung: Items über `Party.items`/`add_item`/`take_item`,
+Waffen/Rüstungen über `Party.equipment_stock`/`equipment_count`/
+`change_equipment_stock`. Preise bleiben eine Rechnung — Kauf aus Befehl oder
+Datenbank, Verkauf der halbe Datenbankpreis, vom Ladenpreis gedeckelt. Die
+Verkaufsliste folgt XP `Window_ShopSell`: Items, dann Waffen, dann Rüstungen,
+jeweils nur mit Bestand. `kaufpreis`/`verkaufspreis`/`kaufen`/`verkaufen`
+nehmen `typ:` (Default `:item`), bestehende Aufrufe bleiben gültig.
+
+### Die XP-Untermenüs am Fenster (Equip/Status/Shop-Status)
+
+Die Helden-API war vollständig (55 Namen) — und die Fenster zeichneten
+trotzdem nichts oder stürzten ab. Geprüft wurde darum nicht die API, sondern
+**was die Fenster wirklich zeichnen** (`Bitmap#draw_text` mitgelesen). Fünf
+Lücken, alle an der Grenze zwischen XP-Index und Rune3D-String-ID:
+
+1. **`$data_*` nahm nur Integer.** XP indiziert (`$data_classes[actor.class_id]`),
+   Rune3D nennt Namen — `Window_EquipItem` lief in `TypeError: no implicit
+   conversion of String into Integer`. `RPG::Adapter::DataArray` (ein Array
+   mit Index 0 = nil) nimmt jetzt **beides**: XP-Index und String-ID. Damit
+   funktioniert auch Projekt-Code wie `$data_items['heiltrank']` im F11-Editor.
+   `class_id` bleibt darum der Rune3D-String (die Engine braucht ihn für
+   Klassen-Lernings und Ausrüstungsrechte).
+2. **`RPG::Armor#kind` war der String `"armor"`.** XP erwartet den Platz
+   (0 Schild, 1 Helm, 2 Körper, 3 Accessoire); Rune3D pflegt ihn in `slot`.
+   Ohne Übersetzung fand `Window_EquipItem` nie eine Rüstung. `mdef` kam gar
+   nicht durch (`Window_ShopStatus` liest es).
+3. **`weapon_set`/`armor_set` waren leer.** XP prüft `weapon_set.include?(i)` —
+   eine leere Liste heißt dort „nichts erlaubt“, die Ausrüstungsliste blieb
+   leer. Sie werden aus `classes[].weapons/armors` als Integer-Indizes
+   gefüllt. **Bewusste Bedeutung:** eine *leere* Liste schränkt in Rune3D
+   nicht ein (`Party.equipment_allowed?`), darum meint sie hier „alle“. Eine
+   gepflegte Liste bleibt eine echte Einschränkung.
+4. **Bestand zählte immer 0.** `$game_party.item_number(1)` suchte den
+   Schlüssel `"1"`, der Bestand liegt unter `"heiltrank"`. Die Übersetzung
+   sitzt jetzt in den RGSS-Wrappern (`item_number`/`weapon_number`/
+   `armor_number`, `gain_*`/`lose_*`, `use_item`) — eine Stelle, nicht in
+   jedem Fenster.
+5. **`weapon_id`/`armorN_id` lieferten String-IDs.** XP braucht Indizes und
+   vier nach `kind` getrennte Rüstungsplätze. Schild/Helm/Körper teilen sich
+   den Rune3D-Platz `armor`, darum liefert `armorN_id` nur dann eine ID, wenn
+   das angelegte Stück diesen `kind` hat — sonst stünde ein Umhang unter
+   „Schild“. `equip` nimmt Index **und** String-ID, `0`/`nil`/`""` zieht aus.
+
+`equippable?` war `!item.nil?` und ist jetzt die echte Prüfung über
+`Party.equipment_allowed?` — dieselbe Klassenquelle wie der Engine-Pfad,
+keine zweite Regel.
+
+**Tests.** `tools/xp_submenu_test.rb` (37 Checks) liest mit, was die Fenster
+zeichnen: `Window_Status`, `Window_EquipLeft` (PDEF mit Rüstung),
+`Window_EquipRight` (Stück auf dem richtigen Platz), `Window_EquipItem`
+(Bestand, nach `kind` gefiltert, leer wo nichts passt), `Window_ShopStatus`
+(Besitz und Vergleich je Held), `Window_MenuStatus`/`Window_SkillStatus`.
+Ebenfalls geprüft: `Window_Item`/`Window_Skill`/`Window_PlayTime`/`Window_Gold`/
+`Window_Steps`/`Window_SaveFile`/`Window_BattleStatus` — sie liefen erst mit der
+übersetzten ID-Grenze mit echtem Bestand. Dazu Index/String-Grenze,
+Klassen-Einschränkung und der Laden mit Waffen.
+
 **Test-Anpassungen durch die Umstellung.** Zwei bestehende Erwartungen
 waren durch die Defaults in der Projekt-JSON überholt, nicht der Code:
 `menu_test` prüfte, dass `shop`/`name_input` die *Engine*-Szene setzen —

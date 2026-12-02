@@ -842,6 +842,11 @@ module RPG
               'all_allies' => 4, 'ally_dead' => 5, 'all_allies_dead' => 6,
               'self' => 7, 'user' => 7 }.freeze
 
+    # XP Armor#kind ist der Platz: 0 Schild, 1 Helm, 2 Körper, 3 Accessoire.
+    # Rune3D pflegt ihn im Feld `slot`; `kind` ist dort die Sammlungsart.
+    ARMOR_KIND = { 'shield' => 0, 'head' => 1, 'helmet' => 1,
+                   'body' => 2, 'accessory' => 3 }.freeze
+
     def scope_of(value)
       return value if value.is_a?(Integer)
 
@@ -860,6 +865,27 @@ module RPG
         return i + 1 if eintrag['id'].to_s == ziel || eintrag['name'].to_s == ziel
       end
       nil
+    end
+
+    # XP-Sicht einer Sammlung: ein Array mit Index 0 = nil (wie XP), das
+    # ZUSÄTZLICH eine Rune3D-String-ID annimmt. XP indiziert mit Integer
+    # ($data_weapons[actor.weapon_id]), Rune3D nennt die Dinge beim Namen -
+    # und ein Entwickler im Script-Editor schreibt natürlich
+    # $data_items['heiltrank']. Beides trifft denselben Eintrag, es gibt keine
+    # zweite Datenhaltung. Reine Zahlen-Strings fallen auf den Index zurück.
+    class DataArray < Array
+      attr_accessor :schluessel_tabelle
+
+      def [](schluessel)
+        if schluessel.is_a?(String) && !schluessel.empty?
+          nr = schluessel_tabelle && schluessel_tabelle[schluessel]
+          return super(nr) if nr
+          return super(schluessel.to_i) if schluessel.match?(/\A\d+\z/)
+
+          return nil
+        end
+        super
+      end
     end
 
     # Eine Sammlung in ein XP-Array [nil, obj1, obj2, ...] überführen. Jeder
@@ -1078,6 +1104,8 @@ module RPG
         index[:classes][c['id'].to_s] = i + 1
         index[:classes][c['name'].to_s] = i + 1 unless c['name'].to_s.empty?
       end
+      # weapon_set/armor_set werden weiter unten gefüllt - sie brauchen die
+      # fertigen Waffen-/Rüstungslisten (Reihenfolge der Übersetzung).
       data[:classes] = array_aus(klassen_liste, RPG::Class) do |h, _id|
         { 'name' => h['name'].to_s }
       end
@@ -1165,10 +1193,35 @@ module RPG
           'atk' => h.fetch('atk', 0), 'price' => h.fetch('price', 0) }
       end
 
+      # XP Armor#kind ist der Platz: 0 Schild, 1 Helm, 2 Körper, 3 Accessoire.
+      # Rune3D pflegt ihn im Feld `slot` (shield/head/body/accessory); `kind`
+      # ist dort die Sammlungsart ("armor") und darf nicht als Zahl durchgehen -
+      # sonst findet Window_EquipItem nie eine passende Rüstung.
       data[:armors] = array_aus(db['armors'], RPG::Armor) do |h, _id|
+        kind = h['kind']
+        kind = ARMOR_KIND[h['slot'].to_s.strip.downcase] || 2 unless kind.is_a?(Integer)
         { 'name' => h['name'].to_s, 'description' => h['desc'].to_s,
-          'pdef' => h.fetch('def', 0), 'price' => h.fetch('price', 0),
-          'kind' => h.fetch('kind', 0) }
+          'pdef' => h.fetch('def', 0), 'mdef' => h.fetch('spi', 0),
+          'price' => h.fetch('price', 0), 'kind' => kind,
+          'icon_name' => h['icon'].to_s }
+      end
+
+      # XP: weapon_set/armor_set sind Integer-Indizes der erlaubten Ausrüstung.
+      # Rune3D pflegt String-IDs in classes[].weapons/armors - und eine LEERE
+      # Liste schränkt dort nicht ein (Party.equipment_allowed?). Damit das
+      # XP-Fenster (Window_EquipItem prüft weapon_set.include?(i)) dieselbe
+      # Freiheit sieht, bedeutet leer hier: alle Indizes. Eine gepflegte Liste
+      # bleibt eine echte Einschränkung.
+      alle_waffen = (1...data[:weapons].size).to_a
+      alle_ruestungen = (1...data[:armors].size).to_a
+      data[:classes].each_with_index do |klasse, i|
+        next if klasse.nil?
+
+        roh = klassen_liste[i - 1] || {}
+        w = Array(roh['weapons']).filter_map { |e| index_of(db['weapons'], e) }
+        a = Array(roh['armors']).filter_map { |e| index_of(db['armors'], e) }
+        klasse.weapon_set = w.empty? ? alle_waffen.dup : w
+        klasse.armor_set = a.empty? ? alle_ruestungen.dup : a
       end
 
       data[:enemies] = array_aus(db['enemies'], RPG::Enemy) do |h, _id|
@@ -1224,6 +1277,20 @@ module RPG
       end
 
       data[:system] = system_aus(db['system'] || {}, sys, index, db)
+
+      # XP-Sicht indiziert mit Integer, Rune3D (und Projekt-Code im Script-
+      # Editor) nennt die String-ID. DataArray kann beides - eine Tabelle, keine
+      # zweite Datenhaltung. Die Klassen-Sicht bekommt zusätzlich die Namen der
+      # nur aus Helden ergänzten Klassen, damit $data_classes[held.class_id]
+      # (ein String wie "Krieger") trifft.
+      data.each do |name, liste|
+        next unless liste.is_a?(Array)
+
+        tabelle = index[name] || {}
+        sammlung = DataArray.new(liste)
+        sammlung.schluessel_tabelle = tabelle
+        data[name] = sammlung
+      end
       { data: data, index: index }
     end
 

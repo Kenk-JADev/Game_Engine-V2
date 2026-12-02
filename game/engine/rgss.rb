@@ -455,16 +455,23 @@ module RGSS
     # item_number = XP-Name für item_count.
     def actors = Party.actors
     def steps = Party.steps
-    def item_number(name) = Party.item_count(name.to_s)
+    # XP nennt Daten beim Integer-Index ($game_party.item_number(1)), Rune3D
+    # bei der String-ID. Diese Grenze wird HIER übersetzt - sonst zählte ein
+    # XP-Fenster (Window_ShopSell/ShopStatus/EquipItem) immer 0, weil der Bestand
+    # unter 'heiltrank' liegt und nicht unter '1'. String-IDs (Engine-eigener
+    # Code, Projekt-Skripte) gehen unverändert durch.
+    def item_number(name) = Party.item_count(RGSS.data_key(:items, name).to_s)
 
     # A2 (XP Game_Party): weapon_number/armor_number zählen den Bestand
     # (optional samt angelegter Stücke) - Bedingung 111 fragt sie ab.
     def weapon_number(id, include_equipment: false)
-      Party.equipment_count('weapons', id, include_equipment: include_equipment)
+      schluessel = RGSS.data_key(:weapons, id) || id
+      Party.equipment_count('weapons', schluessel, include_equipment: include_equipment)
     end
 
     def armor_number(id, include_equipment: false)
-      Party.equipment_count('armors', id, include_equipment: include_equipment)
+      schluessel = RGSS.data_key(:armors, id) || id
+      Party.equipment_count('armors', schluessel, include_equipment: include_equipment)
     end
 
     # A2: XP liest $game_party.weapons/armors als Hash {id => Anzahl} und
@@ -473,19 +480,21 @@ module RGSS
     def armors = Party.equipment_stock('armors')
 
     def gain_weapon(id, count = 1)
-      Party.change_equipment_stock('weapons', id, count.to_i)
+      Party.change_equipment_stock('weapons', RGSS.data_key(:weapons, id) || id, count.to_i)
     end
 
     def lose_weapon(id, count = 1)
-      Party.change_equipment_stock('weapons', id, count.to_i, operation: 'subtract')
+      Party.change_equipment_stock('weapons', RGSS.data_key(:weapons, id) || id,
+                                   count.to_i, operation: 'subtract')
     end
 
     def gain_armor(id, count = 1)
-      Party.change_equipment_stock('armors', id, count.to_i)
+      Party.change_equipment_stock('armors', RGSS.data_key(:armors, id) || id, count.to_i)
     end
 
     def lose_armor(id, count = 1)
-      Party.change_equipment_stock('armors', id, count.to_i, operation: 'subtract')
+      Party.change_equipment_stock('armors', RGSS.data_key(:armors, id) || id,
+                                   count.to_i, operation: 'subtract')
     end
 
     # Fertigkeiten (20a): XP kennt actor.skills / actor.learn_skill.
@@ -494,10 +503,12 @@ module RGSS
     def forget_skill(actor, skill_id) = Party.forget_skill(actor, skill_id.to_s)
 
     def items = Party.items
-    def item_count(name) = Party.item_count(name.to_s)
-    def gain_item(name, count = 1) = Party.add_item(name.to_s, count.to_i)
-    def lose_item(name, count = 1) = Party.take_item(name.to_s, count.to_i)
-    def use_item(name, target_id = nil, target: target_id) = Party.use_item(name.to_s, target: target)
+    def item_count(name) = item_number(name)
+    def gain_item(name, count = 1) = Party.add_item(RGSS.data_key(:items, name).to_s, count.to_i)
+    def lose_item(name, count = 1) = Party.take_item(RGSS.data_key(:items, name).to_s, count.to_i)
+    def use_item(name, target_id = nil, target: target_id)
+      Party.use_item(RGSS.data_key(:items, name).to_s, target: target)
+    end
 
     # Rune3D-Zusatz (kein RGSS): ganze Party heilen, wie der heal-Befehl.
     def heal_all(amount = 0) = Party.heal_all(amount.to_i)
