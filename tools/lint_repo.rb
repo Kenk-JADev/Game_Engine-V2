@@ -45,7 +45,7 @@ MOJIBAKE_WHITELIST = %w[
 CRLF_ERLAUBT = %w[.ps1 .psm1 .manifest].freeze
 
 BINAER_ENDUNGEN = %w[.exe .dll .o .obj .a .lib .pdb .png .bmp .ico .rgba
-                     .wav .ogg .zip .7z .lib].freeze
+                     .wav .ogg .zip .7z .lib .rxdata .rvdata].freeze
 
 # Typische Doppelkodierung: UTF-8-Bytes, die als CP1252 gelesen und erneut als
 # UTF-8 gespeichert wurden. Gesucht wird nach Byte-Folgen, nicht nach einzelnen
@@ -200,7 +200,7 @@ if git?
 
   binaer = trackte.select { |p| BINAER_ENDUNGEN.include?(File.extname(p).downcase) }
   if binaer.any?
-    warnung("Binär-Artefakte im Index (gehören nach build/): #{binär.join(', ')}")
+    warnung("Binär-Artefakte im Index (gehören nach build/): #{binaer.join(', ')}")
   else
     ok('keine Binär-Artefakte im Index')
   end

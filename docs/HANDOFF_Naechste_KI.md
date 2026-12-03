@@ -12,7 +12,12 @@ Vorlagen- und Kameratests nicht mehr und lief deshalb nie — der CI-Schritt
 grün, neun Sabotage-Gegenproben rot, alle portablen C++-Tests stehen in
 `build.ps1` **und** `.github/workflows/ci.yml`. Die Ruby-Suite ist wieder auf
 dem dokumentierten Stand 79 OK / 7 WASI-Grenzen; `lint_repo.rb` meldet
-0 Fehler / 2 Warnungen. Offen bleiben die Windows-Sichtprüfung (3.3) und P2.
+0 Fehler / 2 Warnungen. Der CI-Lauf zu `f8dc680` zeigte zwei weitere, schon auf
+`main` vorhandene Brüche: Der Job „Repo-Hygiene" stürzte mit `NameError` ab,
+sobald `git` verfügbar ist (`binär` statt `binaer` in `lint_repo.rb`), und ein
+tracktes `Save1.rxdata` im Repo ließ `xp_submenu_test`/`xp_scenes_test` auf
+echtem Ruby mit `EOFError` abbrechen. Beides ist im Folgecommit behoben.
+Offen bleiben die Windows-Sichtprüfung (3.3) und P2.
 
 ---
 

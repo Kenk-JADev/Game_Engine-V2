@@ -18,3 +18,8 @@ editor_settings.json
 # Lade-Menue und fuer die JSON-Brueckenpruefung tools/json_bridge_check.rb).
 projekte/*/saves/*
 !projekte/dorf/saves/slot1.json
+
+# XP-Spielstaende (Scene_Save schreibt "Save1.rxdata" ins Arbeitsverzeichnis).
+# Ein solcher Stand ist ein Artefakt: Window_SaveFile laedt ihn mit Marshal
+# und bricht bei einer gekuerzten Datei mit EOFError ab.
+Save*.rxdata

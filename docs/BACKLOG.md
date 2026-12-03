@@ -544,6 +544,34 @@ erledigt, der Splat-Weichübergang seit B7).
 - Gefunden in: Runde 12 (Y4-Nachgang).
 
 ## Erledigt
+### [Werkzeuge] Repo-Hygiene stürzte mit git ab (NameError `binär`) — erledigt (2026-12-03)
+- Symptom: Der CI-Job „Repo-Hygiene" brach mit Exit-Code 1 ab, sobald `git`
+  verfügbar war; lokal (ruby.wasm ohne git) blieb der Lauf grün.
+- Vermutung/Analyse: `tools/lint_repo.rb` warnt bei Binär-Artefakten im Index
+  mit `#{binär.join(', ')}`, die Variable heißt aber `binaer`. Ruby behandelt
+  Umlaute als Bezeichnerzeichen, `binär` ist also ein anderer Name → `NameError`,
+  sobald `binaer.any?` wahr ist (die PNG-Screenshots in `docs/screens/`).
+- Fix: `binaer.join`; zusätzlich `.rxdata`/`.rvdata` in `BINAER_ENDUNGEN`.
+  Gegenprobe: Der alte Text stürzt mit demselben `NameError` ab, der neue meldet
+  die Warnung und läuft mit 0 Fehlern durch.
+- Betroffene Stellen: `tools/lint_repo.rb` (Zeile 203).
+- Gefunden in: CI-Lauf zu Commit f8dc680, 2026-12-03.
+
+### [Tests/Ruby] `Save1.rxdata` im Repo brach zwei Tests auf echtem Ruby — erledigt (2026-12-03)
+- Symptom: `xp_submenu_test` („Window_SaveFile und Window_BattleStatus laufen
+  ohne Fehler") und `xp_scenes_test` (Main-Fiber nach Enter) brachen in der CI
+  mit `EOFError: end of file reached` ab; unter ruby.wasm waren beide grün.
+- Vermutung/Analyse: `Save1.rxdata` (28 Byte, gekürzter Marshal-Dump) lag trackt
+  im Repo. `Window_SaveFile` ignoriert wie in XP den `filename`-Parameter und
+  liest `Save#{index+1}.rxdata`; `Scene_Title` setzt bei vorhandener Datei den
+  Cursor auf „Fortsetzen", deshalb lief der Fiber-Test in `Scene_Load`. Die
+  WASI-Tests sahen die Datei nicht, weil der Runner nur Textendungen mountet.
+- Fix: Datei gelöscht, `Save*.rxdata` in `.gitignore`. Ein Spielstand ist ein
+  Artefakt; `Scene_Save` schreibt ihn ins Arbeitsverzeichnis.
+- Betroffene Stellen: `Save1.rxdata`, `.gitignore`, `tools/xp_submenu_test.rb`,
+  `tools/xp_scenes_test.rb`.
+- Gefunden in: CI-Lauf zu Commit f8dc680, 2026-12-03.
+
 ### [Tests/Editor] `json_test.cpp` kompilierte nicht — die neuen Verträge liefen nie — erledigt (2026-12-03)
 - Symptom: `g++ … tools/json_test.cpp` brach mit 20 Fehlern ab (`EventEdit`,
   `EventTemplateKind`, `math` „does not name a type"). Der CI-Schritt
