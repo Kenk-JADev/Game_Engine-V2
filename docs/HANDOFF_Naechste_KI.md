@@ -126,7 +126,7 @@ kursiv ab; `Strg+Leertaste` ergänzt Ruby-/RGSS-Begriffe (`script_complete` in
 `script_syntax.h`, sechs neue Prüfungen in `json_test.cpp`).
 `docs/preview_dialogs_3_2.svg` bleibt die schematische Vorschau.
 
-**3.2a 3D-Kartenbau-Paket — quellseitig erledigt, Abnahme offen:** Der Editor
+**3.2a 3D-Kartenbau-Paket — C++-Abnahme grün, Windows-Sichtprüfung offen:** Der Editor
 hat jetzt eine echte orthografische Draufsicht (`editor_camera.h`, `Strg+0`),
 wobei Renderer, Terrain-/Objekt-/Marker-Picking, Hover, Pinsel und beide Drag-
 Wege denselben `EditorViewRay` mit pixelgenauem Ursprung benutzen. `F` zentriert
@@ -157,7 +157,7 @@ jeweils genau die zugehörigen Prüfungen rot. **Weiter offen:** Windows-
 Sichtprüfung; bitte prüfen, dass Picking in Perspektive *und* Draufsicht auf
 dem gezeichneten Punkt liegt.
 
-**3.2b Event-Vorlagen — quellseitig ergänzt, Abnahme offen:** Rechtsklick auf
+**3.2b Event-Vorlagen — C++-Abnahme grün, Live-Test offen:** Rechtsklick auf
 freiem Boden in der Ereignisebene bietet Text-NPC, Truhe, Tür und Schalter.
 `event_templates.h` erzeugt normale F6-Seiten/Befehle; Truhe/Tür/Schalter nutzen
 Self-Switch A plus bedingte zweite Seite, die Truhe gibt einen Heiltrank. Das
@@ -279,7 +279,8 @@ Windows-Job bei jedem Push: beide EXEs bauen → `build.ps1 -Test` (echte
 Dateihandles, Unicode-/Langpfade, Karten-/F9-Dateischutz, Ruby-Brücken) →
 `-WarpTest` (D3D11-Software-Renderer) → Artefakt hochladen, **erneut entpacken**
 und ohne installiertes Ruby starten → UI-Smoke mit synthetischen Nachrichten.
-Für `3667f84`, `169d80f`, `a375387`, `3a4a490` war das jeweils **4/4 grün**.
+Für `3667f84`, `169d80f`, `a375387`, `3a4a490` war das jeweils **4/4 grün**,
+ebenso für `e398040` (2026-12-03, nach dem Testbasis-Batch).
 
 ### 4.2 Was auch die CI nicht prüft
 
