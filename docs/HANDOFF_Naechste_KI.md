@@ -17,6 +17,8 @@ dem dokumentierten Stand 79 OK / 7 WASI-Grenzen; `lint_repo.rb` meldet
 sobald `git` verfügbar ist (`binär` statt `binaer` in `lint_repo.rb`), und ein
 tracktes `Save1.rxdata` im Repo ließ `xp_submenu_test`/`xp_scenes_test` auf
 echtem Ruby mit `EOFError` abbrechen. Beides ist im Folgecommit behoben.
+**CI 4/4 grün für `e398040`** (Windows-Build inkl. WARP, Artefakt und UI-Smoke;
+Repo-Hygiene; C++-Logik; Ruby-Engine 85 OK / 0 fehlgeschlagen / 1 übersprungen).
 Offen bleiben die Windows-Sichtprüfung (3.3) und P2.
 
 ---
