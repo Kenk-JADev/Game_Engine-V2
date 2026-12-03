@@ -1066,6 +1066,18 @@ VALUE rune_app_error_box(VALUE, VALUE title, VALUE text) {
     return Qnil;
 }
 
+// RGSS1-Meldungsfenster für print/p (Auftrag 3.9): modale Box wie in XP.
+// Blockiert bis zur Bestätigung; die Maus wird vorher freigegeben, damit der
+// OK-Knopf im Spiel erreichbar ist (gleiches Muster wie error_box).
+VALUE rune_app_msgbox(VALUE, VALUE text) {
+    ClipCursor(nullptr);
+    while (ShowCursor(TRUE) < 0) {}
+    const HWND owner = app().window ? app().window->hwnd() : nullptr;
+    MessageBoxW(owner, utf8_to_wide_vm(to_std(text)).c_str(), L"Rune3D",
+                MB_OK | MB_ICONINFORMATION | MB_SETFOREGROUND);
+    return Qnil;
+}
+
 VALUE rune_log_info(VALUE, VALUE v) {
     core::log_info("[ruby] " + to_std(v));
     return Qnil;
@@ -1453,6 +1465,7 @@ void register_bindings() {
     VALUE mApp = rb_define_module_under(mRune, "App");
     rb_define_module_function(mApp, "quit", RUBY_METHOD_FUNC(rune_app_quit), 0);
     rb_define_module_function(mApp, "error_box", RUBY_METHOD_FUNC(rune_app_error_box), 2);
+    rb_define_module_function(mApp, "msgbox", RUBY_METHOD_FUNC(rune_app_msgbox), 1);
 
     VALUE mTime = rb_define_module_under(mRune, "Time");
     rb_define_module_function(mTime, "fps", RUBY_METHOD_FUNC(rune_time_fps), 0);

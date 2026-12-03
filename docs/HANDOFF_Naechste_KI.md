@@ -4,7 +4,25 @@
 zuerst und vollständig. `ROADMAP.md`, `BACKLOG.md`, `architecture.md` und
 `XP_VERGLEICH.md` sind Nachschlagewerke, keine Lesepflicht.
 
-Stand: Arbeitskopie als ZIP **ohne `.git`** (kein Commit/Push/CI möglich),
+**Update 2026-12-03 (Branch `arena/655ae0df-game-engine-v2`, Basis `2019f4d`):**
+Dieser Lauf hat eine echte Git-Arbeitskopie (Commit/Push möglich). Zwei Dinge:
+(1) **Baseline bereinigt** — die toten Dateien `game/engine/launcher.rb`,
+`game/engine/editor.rb` und der veraltete `tools/editor_test.rb` (Vorgänger von
+`prefabs_test.rb`, testete die seit 19t entfernte Ingame-`Editor`-Klasse) wurden
+entfernt. Sie waren nirgends requiret/klassifiziert; nur Kommentare verwiesen
+darauf. Damit sind `backend_test`/`prefabs_test` grün und die Lint-Warnung
+„Module ohne require: editor, launcher" verschwunden. (2) **Auftrag 3.9 umgesetzt**
+(siehe Abschnitt 3): Ruby-1.8-Idiome + `print`/`p` als Meldungsfenster. Neu:
+`game/engine/rgss_compat.rb` (in `boot.rb`/`backend.rb`/`RGSS.setup` verdrahtet),
+`tools/rgss_compat_test.rb` (30 Checks), Boot-Integration in `rgss_test.rb`,
+native `Rune::App.msgbox`-Bindung in `src/ruby/vm.cpp` (Muster von `error_box`).
+Kopflos: **80 OK / 7 bekannte WASI-Grenzen** (87 Dateien), Lint 0 Fehler.
+Sabotage-Gegenproben (print/p-Install, `nil.id`, `RGSS_VERSION`, `Object#type`)
+wurden rot und zurückgebaut. Offen: Windows-CI-Build der C++-Bindung und
+Sichtprüfung der modalen Box; der `caller`-Wrapper (mkxp-z schneidet Eval-Rahmen)
+bleibt offen. Die übrigen P1/P2/P3-Punkte unten sind unverändert offen.
+
+Stand (Vorlauf, historische Referenz): Arbeitskopie als ZIP **ohne `.git`** (kein Commit/Push/CI möglich),
 zuletzt geprüft am 2026-12-03 (nur statische Prüfungen; kein Build). Ausgangsstand war Branch
 `arena/40646a51-game-engine-v2`, Commit `660131b` (mkxp-z-Eintrag, Abschnitt 8);
 B9 war dort fertig, CI 4/4 grün. In dieser Kopie sind zusätzlich **P1 3.1**
@@ -206,7 +224,15 @@ Die 177 Tooltip-Texte und 25 Hilfeabschnitte sind **aus dem Code gelesen**,
 nicht aus der Bedienung. Die Tests prüfen Kennungen und Vollständigkeit, nicht
 die Wahrheit eines Satzes. Beim Windows-Durchgang mitlesen und berichtigen.
 
-**3.9 RGSS-Kompatibilität für Fremdscripts (Vorbild mkxp-z)**
+**3.9 RGSS-Kompatibilität für Fremdscripts (Vorbild mkxp-z) — erledigt (dieser Lauf, siehe Update oben)**
+Umgesetzt: `game/engine/rgss_compat.rb` stellt `TRUE/FALSE/NIL`, `Object#id/#type`,
+`Hash#index`, `nil.id==4`/`true.id==2`/`false.id==0` beim Boot her (bewacht wie
+mkxp-z' CC0-`ruby_classic_wrap.rb`); `print`/`p` sind ein Meldungsfenster
+(`Rune::App.msgbox`, kopflos Log+Merker), Rückgabe `nil`; `RGSS_VERSION` bleibt
+undefiniert. Tests: `tools/rgss_compat_test.rb` (30 Checks) + Boot-Check in
+`rgss_test.rb`, vier Sabotage-Gegenproben rot→zurückgebaut. **Offen:** der
+`caller`-Wrapper und die Windows-Sichtprüfung der modalen Box. Der ursprüngliche
+Auftrag im Detail (Abschnitt 8 als Maßstab):
 Siehe Abschnitt 8. Konkret und klein:
 - **`print` und `p` verhalten sich nicht wie XP.** In RGSS1 sind das
   Meldungsfenster; mkxp-z setzt sie für RGSS1/2 auf `msgbox`. Bei uns bleiben
@@ -296,7 +322,10 @@ geöffnet.** Ungetestet zur Laufzeit:
 `touch`-Prüfungen. `xp_manifest_test` → Dateirechte (`ENOTSUP`).
 `prepare_material_live_test` → `IO.popen`/Prozesse fehlen. `tex_import_test` →
 braucht `build/RuneEditor.exe`. Die CI fährt sie mit echtem Ruby.
-**Ändert sich die Zahl 79/7, ist etwas echt kaputt.**
+**Ändert sich die Zahl 80/7 (87 Dateien; seit 3.9 +`rgss_compat_test`,
+−`editor_test`), ist etwas echt kaputt.** Die sieben Grenzen sind dieselben
+geblieben; der Zuwachs an OK kommt aus der Baseline-Bereinigung (`backend_test`,
+`prefabs_test`) und dem neuen Kompatibilitätstest.
 
 ### 4.4 Grenzen der Prüfwerkzeuge selbst
 

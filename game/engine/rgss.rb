@@ -49,6 +49,7 @@
 require 'json'
 require 'passage'   # Etappe 19k.3: Block-Zonen + Hindernisse (eine Quelle)
 require 'rgss_data' # A1/S3: RPG::*-Datenmodell + Table/Color + JSON->XP-Adapter
+require 'rgss_compat' # A8/3.9: Ruby-1.8-Idiome + print/p als Meldungsfenster (RGSS1)
 require 'xp_boot'   # A8/B-1: XP-Game_*-Defaultscripts laden + 3D-Brücken
 require 'xp_command_bridge' # A8/B-2: JSON->RGSS-Brücke (Name<->ID-Registry)
 
@@ -1197,6 +1198,9 @@ module RGSS
   # Alle $game_*-Globalen bei Game.setup (Start/F5) neu besetzen. Die
   # Wrapper delegieren live; enter_map braucht kein erneutes setup.
   def self.setup
+    # A8/3.9: Ruby-1.8-Idiome und print/p als Meldungsfenster bereitstellen,
+    # BEVOR die XP-Defaultscripts und Projekt-Scripts laufen (Fremdscripts).
+    RGSSCompat.install!
     $game_temp          = GameTemp.new
     $game_system        = GameSystem.new
     $game_switches      = GameSwitches.new

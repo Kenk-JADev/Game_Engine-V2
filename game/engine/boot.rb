@@ -65,6 +65,7 @@ require 'event_runtime'  # Etappe 48: die 30 neuen XP-Befehle (Registry-Brücke)
 require 'interpreter'
 require 'scripts'
 require 'rgss_data'  # A1/S3: RPG::*-Datenmodell + Table/Color + JSON->XP-Adapter
+require 'rgss_compat' # A8/3.9: Ruby-1.8-Idiome + print/p als Meldungsfenster (RGSS1)
 require 'rgss'       # Etappe 19e: RPG-Maker-XP-Schicht ($game_*, Graphics, ...)
 require 'rgss_font'  # A3: eingebaute Pixelschrift für Bitmap#draw_text/text_size
 require 'graphics'   # A3: echte RGSS-Grafik (Bitmap/Sprite/Window/Viewport/Font)

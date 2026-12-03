@@ -262,8 +262,28 @@ projekt-eigenes 089, ist idempotent und legt eine `.bak` an;
 | `$data_classes/$data_weapons/$data_armors/$data_animations/$data_tilesets` | — | ❌ |
 | `Graphics/Input/Audio`, `Sprite/Window/Viewport/Bitmap` | ✅ | ⚠️ kein Bitmap-Dateiladen, kein freeze/transition, Audio ohne Pitch |
 | `$scene` + Szenen | ✅ (Scripts können Szenen stellen) | ⚠️ Engine-Takt statt eigener Hauptschleife |
+| Ruby-1.8-Idiome (`TRUE/FALSE/NIL`, `Object#id/#type`, `Hash#index`, `nil.id==4`) | ✅ `rgss_compat.rb` (3.9), beim Boot eingespielt | ✅ nachgebildet wie mkxp-z (CC0-Vorbild), bewacht |
+| `print`/`p` als Meldungsfenster | ✅ `print`=to_s ohne Trenner, `p`=inspect mit Umbruch → `Rune::App.msgbox` (modale Box), kopflos Log+Merker | ✅ wie XP/mkxp-z; Rückgabe `nil` |
+| `RGSS_VERSION` | bewusst **nicht** definiert | ✅ korrekt für RGSS1 (XP kennt sie nicht; RGSS3-Marker) |
 | Tilemap/Plane | — | ❌ bewusst (3D-Terrain ersetzt Kachel-Ebenen) |
 | XP-Defaultscripts (90 Dateien) direkt nutzbar | Manifest `game/engine/xp_manifest.rb` (S1): Reihenfolge, Stufen, Engine-Konflikte; 51 Klassenrümpfe laden isoliert, 38 brauchen RGSS-Grafik, 089 Main gesperrt; 000–004 durch Engine-Wrapper ersetzt, API-Vertrag in `tools/xp_contract_test.rb` (S2); Etappe 28: F11 zeigt alle 90 Defaults, Start lädt sie im Namensraum `XP`, Fehler im Backtrace-Fenster. **Der Spielablauf läuft jetzt aus den XP-Dateien**: `XP::Scene_Map` ist die Default-Karte, `XP::Scene_Battle` besitzt den Kampf-Lebenszyklus (`XPBattleBridge`), UI-Deferral für Menü/Titel/Text. Projekt-Overrides gewinnen (Defaults vor `Scripts.run_startup`) | ✅ Kern läuft (B-XP, S7/S8-Verzahnung). **Alle 90 Defaults stehen in der Projekt-`scripts.json`** (Vorlage + Demo, 92 Einträge); `XPScriptsImport.merge` ergänzt inkrementell und lässt vorhandene/überschriebene Defaults bytegleich. `XPBoot` besitzt das Laden, `Scripts.run_startup` evaluiert keine Defaults mehr (der zweite Durchlauf überschrieb die Brücken). Laden/Namenseingabe laufen über `Game_Temp` → `Scene_Map#call_shop/call_name` → `XP::Scene_Shop/Scene_Name` (`XPDialogBridge`). Offen: Windows-Sichtprüfung |
+
+**Ruby-1.8-Kompatibilität (Auftrag 3.9, `game/engine/rgss_compat.rb`):** XP fuhr
+Ruby 1.8; Fremdscripts nutzen oft `TRUE/FALSE/NIL`, `Object#id`/`#type`,
+`Hash#index` und die Sofortwerte `nil.id==4`/`true.id==2`/`false.id==0`. Die
+Schicht stellt sie beim Boot her (`RGSSCompat.install!` in `RGSS.setup`, vor den
+XP-Scripts), bewacht wie im mkxp-z-Vorbild (`ruby_classic_wrap.rb`, CC0 — nur
+Verhalten nachgebildet, kein Code kopiert). `print` und `p` sind wie in XP ein
+Meldungsfenster (nicht stdout): `print` verbindet `to_s` ohne Trenner, `p`
+`inspect` mit Zeilenumbruch, beide liefern `nil`. Das Backend zeigt eine modale
+Box (`Rune::App.msgbox`, C++, Muster von `error_box`); ohne Bindung (kopflose
+Tests, nacktes `game/`) landet die Meldung im Log (F10) und in
+`RGSSCompat.messages`. `RGSS_VERSION` bleibt bewusst undefiniert (RGSS3-Marker).
+Kopflos geprüft: `tools/rgss_compat_test.rb` (30 Checks) plus Boot-Integration in
+`tools/rgss_test.rb`; Sabotage-Gegenproben (print/p-Install, `nil.id`,
+`RGSS_VERSION`, `Object#type`) wurden rot und zurückgebaut. Offen: `caller`-Wrapper
+(mkxp-z schneidet Eval-Rahmen aus dem Backtrace) und Windows-Sichtprüfung der
+modalen Box.
 
 ---
 

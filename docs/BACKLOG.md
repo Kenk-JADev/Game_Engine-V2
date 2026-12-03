@@ -544,6 +544,47 @@ erledigt, der Splat-Weichübergang seit B7).
 - Gefunden in: Runde 12 (Y4-Nachgang).
 
 ## Erledigt
+### [Ruby/Engine] RGSS1-/Ruby-1.8-Kompatibilität für Fremdscripts — erledigt (A8/3.9)
+- Symptom: XP fuhr Ruby 1.8. Fremdscripts nutzen `TRUE/FALSE/NIL`, `Object#id`/
+  `#type`, `Hash#index`, `nil.id==4`/`true.id==2` und `print`/`p` als
+  Meldungsfenster. In Ruby 3.x fehlen die Idiome; `print`/`p` waren stdout
+  (ein XP-Script, das den Spieler mit `print` anspricht, sagte nichts Sichtbares).
+- Fix: neues `game/engine/rgss_compat.rb` (`RGSSCompat.install!` in `RGSS.setup`,
+  vor den XP-Scripts; in `boot.rb` requiret, in `backend.rb` als `:backend`).
+  Alle Schritte bewacht wie im mkxp-z-CC0-Vorbild `ruby_classic_wrap.rb` (nur
+  Verhalten nachgebildet, kein Code kopiert). `print`=to_s ohne Trenner,
+  `p`=inspect mit Zeilenumbruch, beide `nil` → `Rune::App.msgbox` (neue modale
+  C++-Bindung in `src/ruby/vm.cpp`, Muster von `error_box`); ohne Bindung Log
+  (F10) + `RGSSCompat.messages`. `RGSS_VERSION` bleibt bewusst undefiniert.
+- Betroffene Stellen: `game/engine/rgss_compat.rb`, `rgss.rb`, `boot.rb`,
+  `backend.rb`, `src/ruby/vm.cpp`, `tools/rgss_compat_test.rb`, `tools/rgss_test.rb`.
+- Tests: `rgss_compat_test.rb` (30 Checks, Vorher/Nachher) + Boot-Integration in
+  `rgss_test.rb`; volle Suite 80 OK / 7 bekannte WASI-Grenzen, Lint 0 Fehler.
+- Gegenprobe: print/p-Install deaktiviert, `nil.id`=object_id, `RGSS_VERSION`
+  definiert, `Object#type`-Alias entfernt → jeweils die zugehörigen Checks rot,
+  danach zurückgebaut.
+- Offen: `caller`-Wrapper (mkxp-z schneidet Eval-Rahmen aus dem Backtrace);
+  Windows-CI-Build der C++-Bindung und Sichtprüfung der modalen Box.
+
+### [Tests/Engine] Tote Laufzeit-Dateien (Launcher/Ingame-Editor) — erledigt (Baseline)
+- Symptom: `backend_test` („alle Engine-Module klassifiziert", „launcher.rb
+  entfernt") und `prefabs_test` („kein editor.rb im Laufzeitbaum") waren rot;
+  Lint warnte „Module ohne require: editor, launcher". Nach dem Entfernen von
+  `editor.rb` lief zusätzlich der veraltete `tools/editor_test.rb` auf einen
+  LoadError (`require 'editor'`).
+- Analyse: `game/engine/launcher.rb` (durch `Scene_Title` ersetzt, AB) und
+  `game/engine/editor.rb` (Ingame-Editor, seit 19t durch `RuneEditor.exe` ersetzt)
+  waren nirgends requiret/klassifiziert; `Editor` wurde nur noch innerhalb von
+  `launcher.rb` benutzt. `tools/editor_test.rb` war der Vorgänger von
+  `prefabs_test.rb` und testete die entfernte `Editor`-Klasse.
+- Fix: `git rm game/engine/launcher.rb game/engine/editor.rb tools/editor_test.rb`.
+  Die überlebenden Prefab-/Textur-/Kartenprüfungen stehen bereits in
+  `prefabs_test.rb`.
+- Tests: `backend_test`/`prefabs_test` grün; Lint-Warnung verschwunden; volle
+  Suite 80 OK / 7 bekannte WASI-Grenzen.
+- Gegenprobe: Dateien wiederhergestellt → `backend_test`/`prefabs_test` rot
+  (Klassifikation/„kein editor.rb"), danach erneut entfernt.
+
 ### [Editor] Hilfe-Fenster ließ sich ziehen, aber der Inhalt blieb stehen — erledigt (P1 3.1)
 - Symptom: Das Hilfe-Fenster hat `WS_THICKFRAME`, `help_proc` behandelte aber
   kein `WM_SIZE`. Ziehen am Rand vergrößerte nur den Rahmen; die Inhalte

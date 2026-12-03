@@ -45,6 +45,7 @@ module Backend
     'prefabs'           => :backend, # Prefabs -> 3D
     'project'           => :backend, # Projekt-Verwaltung (Dateien)
     'rgss'              => :backend, # $game_*-Wrapper, Graphics/Input/Audio, load_data
+    'rgss_compat'       => :backend, # A8/3.9: Ruby-1.8-Idiome + print/p-Meldungsfenster
     'rgss_data'         => :backend, # RPG::*-Adapter (JSON -> XP-Datenmodell)
     'rgss_font'         => :backend, # eingebaute Pixelschrift
     'rpg'               => :backend, # modulare RPG-Datenbank

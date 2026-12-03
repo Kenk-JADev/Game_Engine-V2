@@ -195,6 +195,12 @@ check('System-Schalter starten offen') do
   !$game_system.menu_disabled && !$game_system.save_disabled
 end
 
+# A8/3.9: RGSS.setup spielt die Ruby-1.8-/print-p-Kompatibilität ein, bevor
+# die XP-Scripts laufen. Detailvertrag: tools/rgss_compat_test.rb.
+check('RGSS.setup installiert die RGSS-Kompatibilität') { RGSSCompat.installed? }
+check('Boot: nil.id == 4 (Ruby-1.8-Sofortwert)') { nil.id == 4 }
+check('Boot: RGSS_VERSION bleibt undefiniert (kein RGSS3)') { !Object.const_defined?(:RGSS_VERSION) }
+
 puts '== $game_switches / $game_variables =='
 $game_switches['auftrag'] = true
 check('Schalter per Name gesetzt') { $game_switches['auftrag'] == true }
