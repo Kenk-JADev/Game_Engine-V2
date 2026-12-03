@@ -622,9 +622,9 @@ schreibt schon). Tests: `tools/editor_settings_test.cpp` (69 Prüfungen).
   „Zeichnen".
 - **Ausbau:**
   - ✅ **Zeichenwerkzeuge** Stift / Rechteck / Ellipse als eigene, einrastende
-    Knöpfe für Boden- und Höhenpinsel. ⚠️ **Füllen** ist quellseitig ergänzt
-    (eine Bodenschicht über die ganze Karte, ein Undo-Schritt, Abnahme offen).
-  - ⚠️ **Rechteckige Auswahl (quellseitig umgesetzt, Abnahme offen):** im
+    Knöpfe für Boden- und Höhenpinsel. ✅ **Füllen** (eine Bodenschicht über
+    die ganze Karte, ein Undo-Schritt; C++-Abnahme grün, Windows-Sichtprüfung offen).
+  - ✅ **Rechteckige Auswahl (C++-Abnahme grün, Windows-Sichtprüfung offen):** im
     Auswahlwerkzeug auf freiem Boden aufziehen markiert geländefolgend
     Objekte und Event/NPC-Marker. `Entf` löscht den Bereich in einem Undo-
     Schritt, `Strg+D` dupliziert die Objekte um eine Rasterzelle. `Strg+X/C/V`
@@ -639,12 +639,12 @@ schreibt schon). Tests: `tools/editor_settings_test.cpp` (69 Prüfungen).
     Einträge werden passend zu Auswahl und Zwischenablage aktiviert.
   - ✅ Tooltips mit Tastenkürzel an jedem Knopf; keine ausgegrauten
     Pseudo-Einträge.
-  - ⚠️ **Kartenansicht (quellseitig umgesetzt, Abnahme offen):** `Strg+0` wechselt zwischen freier Perspektive und
+  - ✅ **Kartenansicht (C++-Abnahme grün, Windows-Sichtprüfung offen):** `Strg+0` wechselt zwischen freier Perspektive und
     orthografischer Draufsicht. In der Draufsicht schieben W/A/S/D und
     Rechtsziehen die Karte; Rad und Q/E ändern die sichtbare Spannweite.
     `F` zentriert die Auswahl. Rendering und alle Picking-Wege teilen sich
     einen portablen `EditorViewRay`, damit Klick und Bild übereinstimmen.
-  - ⚠️ **Direkte Objektaktionen (quellseitig umgesetzt, Abnahme offen):** `Strg+D` dupliziert um das aktuelle Raster;
+  - ✅ **Direkte Objektaktionen (C++-Abnahme grün, Windows-Sichtprüfung offen):** `Strg+D` dupliziert um das aktuelle Raster;
     der Kontextmenüpunkt „Auf Gelände absetzen" entfernt den Y-Versatz, ohne
     die automatische Geländehöhe zu überschreiben. Beides nutzt den bestehenden
     Karten-Snapshot und den benannten Undo-Verlauf.
@@ -753,11 +753,12 @@ die gewählte Form steht in `editor_settings.json`. Tests: `tools/json_test.cpp`
   - **Event-Bedienung auf der Karte:** Doppelklick auf freies Feld = neues Event
     (✅), Ziehen verschiebt (✅), **Rechtsklick-Kontextmenü** ✅ (Bearbeiten/Neu/
     Kopieren/Einfügen/Löschen/Startposition).
-    ⚠️ **Event-Vorlagen (quellseitig umgesetzt, Abnahme offen):** Text-NPC,
+    ✅ **Event-Vorlagen (C++-Abnahme grün, Windows-Sichtprüfung offen):** Text-NPC,
     Truhe, Tür und Schalter auf freiem Boden in der Ereignisebene. Truhe/Tür/
     Schalter enthalten Self-Switch A und eine bedingte zweite Seite; die Truhe
     gibt zusätzlich einen Heiltrank. Alle Vorlagen sind normale F6-Daten, kein
     versteckter Skript-Hook, und entstehen in einem benannten Undo-Schritt.
+    Tests: `tools/json_test.cpp` (`event_template_tests`), Gegenproben S1–S3.
     **B4-Teilschritt (Kontextmenü):** Rechtsklick auf einen Event-/NPC-Marker
     (oder die Ereignisebene auf freiem Boden) öffnet ein eigenes Menü. Die
     aktiven Einträge entscheidet portabel `map_context_actions`

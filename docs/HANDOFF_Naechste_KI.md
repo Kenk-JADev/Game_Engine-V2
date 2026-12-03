@@ -4,18 +4,15 @@
 zuerst und vollständig. `ROADMAP.md`, `BACKLOG.md`, `architecture.md` und
 `XP_VERGLEICH.md` sind Nachschlagewerke, keine Lesepflicht.
 
-Stand: Arbeitskopie als ZIP **ohne `.git`** (kein Commit/Push/CI möglich),
-zuletzt geprüft am 2026-12-03 (nur statische Prüfungen; kein Build). Ausgangsstand war Branch
-`arena/40646a51-game-engine-v2`, Commit `660131b` (mkxp-z-Eintrag, Abschnitt 8);
-B9 war dort fertig, CI 4/4 grün. In dieser Kopie sind zusätzlich **P1 3.1**
-(Hilfe-Fenster-Reflow) und **P1 3.2** (einheitliche Knopfhöhe, korrekte
-Außenmaße und `WM_DPICHANGED` in den fünf B8/B9-Dialogen) umgesetzt. Die
-Build und alle C++-Tests sind lokal grün (`dialog_layout_test` 22/22), die
-Sabotage-Gegenproben ebenfalls. Die Ruby-Suite hat zwei vorbestehende, nicht
-editorbezogene Fehler (`xp_scenes_test`, `xp_submenu_test`). Kein Commit und
-kein CI-Lauf. Die Windows-Sichtprüfung wurde jetzt mit echten
-`PrintWindow`-Screenshots aller Fenster durchgeführt (`docs/screens/`); die
-DPI-Stufen 100/125/150/200 % und der Monitorwechsel bleiben manuell offen.
+Stand: Git-Arbeitskopie, Branch `arena/f719c3e2-game-engine-v2` (Basis `main`
+@ `2019f4d`), zuletzt geprüft am 2026-12-03. Der letzte Batch hat **P1 3.2a
+und 3.2b abgenommen**: `tools/json_test.cpp` kompilierte seit dem Ergänzen der
+Vorlagen- und Kameratests nicht mehr und lief deshalb nie — der CI-Schritt
+„json_test mit -Werror bauen" wäre daran gescheitert. Jetzt: 1779 Prüfungen
+grün, neun Sabotage-Gegenproben rot, alle portablen C++-Tests stehen in
+`build.ps1` **und** `.github/workflows/ci.yml`. Die Ruby-Suite ist wieder auf
+dem dokumentierten Stand 79 OK / 7 WASI-Grenzen; `lint_repo.rb` meldet
+0 Fehler / 2 Warnungen. Offen bleiben die Windows-Sichtprüfung (3.3) und P2.
 
 ---
 
@@ -59,11 +56,14 @@ node tools/ruby_wasm.mjs tools/lint_repo.rb   # Erwartung: 0 Fehler / 2 Warnunge
 
 `json_test`, `shortcut_catalog_test`, `document_snapshot_test`,
 `editor_colors_test`, `tooltip_test`, `help_context_test`, `editor_linkage_test`
-und der neue `dialog_layout_test` brauchen die Repo-Wurzel als Argument;
+und `dialog_layout_test` brauchen die Repo-Wurzel als Argument;
 `terrain_test` braucht zusätzlich `src/world/terrain.cpp`. Neue Tests **immer**
-in `build.ps1` **und** `.github/workflows/ci.yml` eintragen. In diesem ZIP gibt
-es kein `.github/` — `dialog_layout_test` ist deshalb nur in `build.ps1`
-eingetragen; der CI-Eintrag muss im Ursprungsrepository nachgeholt werden.
+in `build.ps1` **und** `.github/workflows/ci.yml` eintragen. Beide Listen sind
+seit 2026-12-03 vollständig: `build.ps1 -Test` fährt alle 25 portablen
+C++-Tests, der CI-Schritt „Weitere portable Editor-Tests" die 18, die nicht
+ohnehin einzeln in `cpp-logik` stehen. Nur unter Windows laufen
+`document_store_test`, `windows_path_test`, `embedded_texture_test` und
+`renderer_warp_test`.
 
 Auf Windows (durch die CI oder den Nutzer):
 `.\build.ps1 -Clean`, `.\build.ps1 -Test`, `.\build.ps1 -WarpTest`,
@@ -143,9 +143,14 @@ Portable Strahlen-/Zoom-/Datenverträge
 und ein Quellvertrag sind in
 `tools/json_test.cpp` ergänzt, Hilfe und Kürzelkatalog sind nachgezogen.
 **Build:** `build.ps1` hat Rune3D.exe und RuneEditor.exe erfolgreich erzeugt
-(nur bekannte Compilerwarnungen). **Weiter offen:** C++-Tests, Sabotage-
-Gegenproben und Windows-Sichtprüfung. Bitte zusätzlich prüfen, dass Picking in
-Perspektive *und* Draufsicht auf dem gezeichneten Punkt liegt.
+(nur bekannte Compilerwarnungen). **Abnahme 2026-12-03:** Die C++-Tests laufen
+jetzt (`tools/json_test.cpp`, 1779 Prüfungen grün; vorher kompilierte die Datei
+nicht). Gegenproben: orthografischer Ursprung ignoriert NDC-Y (S4), Absetzen
+meldet immer eine Änderung (S5), Geländevorschau verschluckt einen Pinsel (S7),
+Bereichskopie vergibt feste ID (S8), ID-Vergabe füllt keine Lücken (S9) —
+jeweils genau die zugehörigen Prüfungen rot. **Weiter offen:** Windows-
+Sichtprüfung; bitte prüfen, dass Picking in Perspektive *und* Draufsicht auf
+dem gezeichneten Punkt liegt.
 
 **3.2b Event-Vorlagen — quellseitig ergänzt, Abnahme offen:** Rechtsklick auf
 freiem Boden in der Ereignisebene bietet Text-NPC, Truhe, Tür und Schalter.
@@ -154,7 +159,10 @@ Self-Switch A plus bedingte zweite Seite, die Truhe gibt einen Heiltrank. Das
 bisherige leere Event teilt denselben Erzeugungspfad (`event_template_prepare`,
 `ev_new_event_from_template`) mit Raster, eindeutiger ID/Name und einem Undo-
 Schritt. Portable Vorlagen- und Menüverträge sind ergänzt; der Editor-Build ist
-erfolgreich, C++-Tests und Live-Test bleiben offen.
+erfolgreich. **Abnahme 2026-12-03:** `event_template_tests` läuft und ist grün
+(kleinste freie ID, eindeutiger Name, Truhe/Tür/Schalter mit Self-Switch A und
+bedingter zweiter Seite). Gegenproben: falsches Item (S1), ID + 100 (S2),
+zweite Seite ohne Bedingung (S3). **Offen:** Live-Test im Editor.
 
 *Offen:* Windows-Sichtprüfung bei 100/125/150/200 % und Monitorwechsel.
 

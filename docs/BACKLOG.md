@@ -544,6 +544,43 @@ erledigt, der Splat-Weichübergang seit B7).
 - Gefunden in: Runde 12 (Y4-Nachgang).
 
 ## Erledigt
+### [Tests/Editor] `json_test.cpp` kompilierte nicht — die neuen Verträge liefen nie — erledigt (2026-12-03)
+- Symptom: `g++ … tools/json_test.cpp` brach mit 20 Fehlern ab (`EventEdit`,
+  `EventTemplateKind`, `math` „does not name a type"). Der CI-Schritt
+  „json_test mit -Werror bauen" und `build.ps1 -Test` konnten so nicht grün
+  sein.
+- Vermutung/Analyse: `event_template_tests` und `editor_camera_tests` wurden
+  ergänzt, ohne `using namespace rune::editor` (Kamera zusätzlich `rune::math`).
+  Nach dem Kompilierfix waren sieben Prüfungen rot — alle wegen falscher
+  Erwartungen im Test, nicht wegen der Implementierung: `text()` statt
+  `integer_text()` für Ganzzahlen (3×), ID 9/10 statt der kleinsten freien ID
+  1/2 (Vertrag von `event_next_id`), `y: 0.25` als „bereits abgesetzt",
+  Draufsicht-Ursprung ohne Kameraz, fest verdrahtete Pinselzahl 35 (Karte hat 40).
+- Fix: `using`-Zeilen ergänzt, Erwartungen auf den Vertrag gezogen; die
+  Dorfkarte prüft jetzt „jeder Höhenpinse kommt an" statt einer Zahl; die
+  zweite Truhenseite wird vor dem Dereferenzieren geprüft (Gegenprobe S3
+  stürzte vorher ab). `event_npc_list.h` schreibt den Namens-Ersatz aus
+  („Event #2" statt „Evt #2"). Neun Sabotage-Gegenproben (S1–S9) machten
+  jeweils genau die zugehörigen Prüfungen rot. `build.ps1` und
+  `.github/workflows/ci.yml` fahren jetzt alle portablen C++-Tests.
+- Betroffene Stellen: `tools/json_test.cpp`, `src/editor/event_npc_list.h`,
+  `build.ps1`, `.github/workflows/ci.yml`.
+- Gefunden in: Abnahme P1 3.2a/3.2b, 2026-12-03.
+
+### [Tests/Ruby] Reste aus Etappe 19t blockierten zwei Tests — erledigt (2026-12-03)
+- Symptom: `backend_test.rb` („alle Engine-Module klassifiziert", „launcher.rb
+  entfernt") und `prefabs_test.rb` („kein editor.rb im Laufzeitbaum") waren
+  rot; `lint_repo.rb` warnte „Module ohne require in boot.rb/main.rb: editor,
+  launcher".
+- Vermutung/Analyse: `docs/architecture.md` und `docs/ROADMAP.md` beschrieben
+  die Löschung schon, die Dateien lagen aber noch im Baum. `tools/editor_test.rb`
+  (Vorgänger von `prefabs_test.rb`) testete den toten Ingame-Editor mit.
+- Fix: `game/engine/launcher.rb`, `game/engine/editor.rb` und
+  `tools/editor_test.rb` gelöscht. Ruby-Suite: 79 OK / 7 bekannte WASI-Grenzen;
+  `lint_repo.rb`: 0 Fehler, 2 Warnungen.
+- Betroffene Stellen: `game/engine/{launcher,editor}.rb`, `tools/editor_test.rb`.
+- Gefunden in: Abnahme P1 3.2a/3.2b, 2026-12-03.
+
 ### [Editor] Hilfe-Fenster ließ sich ziehen, aber der Inhalt blieb stehen — erledigt (P1 3.1)
 - Symptom: Das Hilfe-Fenster hat `WS_THICKFRAME`, `help_proc` behandelte aber
   kein `WM_SIZE`. Ziehen am Rand vergrößerte nur den Rahmen; die Inhalte

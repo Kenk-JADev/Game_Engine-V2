@@ -518,6 +518,26 @@ if ($Test) {
         if ($LASTEXITCODE -ne 0) { throw "C++-Test $($case.Name) fehlgeschlagen" }
     }
 
+    Write-Step 'Event-Befehlskatalog, Einstell-Schema, Prepare-48 und Playtest-Guard prüfen (A7/B4) ...'
+    foreach ($case in @(
+        @{ Name = 'event_command_catalog_test';   Args = @() },
+        @{ Name = 'event_command_settings_test';  Args = @() },
+        @{ Name = 'event_command_prepare48_test'; Args = @() },
+        @{ Name = 'playtest_guard_test';          Args = @() }
+    )) {
+        $exe = Join-Path $BuildDir ($case.Name + '.exe')
+        $flags = @(
+            '-std=c++20', '-O1', '-Wall', '-Wextra', '-Werror', '-Wno-unused-parameter',
+            '-Wno-missing-field-initializers',
+            "-I$ProjectRoot\src", "$ProjectRoot\src\editor\json.cpp",
+            "$ProjectRoot\tools\$($case.Name).cpp", '-o', $exe
+        )
+        & $Gcc @flags
+        if ($LASTEXITCODE -ne 0) { throw "$($case.Name).exe konnte nicht gebaut werden" }
+        & $exe @($case.Args)
+        if ($LASTEXITCODE -ne 0) { throw "C++-Test $($case.Name) fehlgeschlagen" }
+    }
+
     Write-Step 'WAV-Leser und Pitch prüfen (Etappe 21) ...'
     $WavTestExe = Join-Path $BuildDir 'wav_test.exe'
     $WavTestFlags = @(

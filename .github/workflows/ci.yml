@@ -116,6 +116,40 @@ jobs:
             -Isrc src/editor/json.cpp tools/material_test.cpp -o material_test
           ./material_test
 
+      # Dieselbe Liste wie in build.ps1 -Test (portabler Teil). Jeder Test
+      # wird mit -Werror gebaut und ausgeführt; ein Fehlschlag bricht den
+      # Schritt sofort ab, damit die Ursache in der Ausgabe oben steht.
+      - name: Weitere portable Editor-Tests (Liste wie build.ps1 -Test)
+        run: |
+          set -euo pipefail
+          FLAGS="-std=c++20 -O2 -Wall -Wextra -Werror -Wno-unused-parameter -Wno-missing-field-initializers -Isrc"
+          # Name | Zusatzquellen (leer = keine) | Argument (leer = ohne)
+          while IFS='|' read -r name srcs arg; do
+            [ -n "$name" ] || continue
+            echo "== $name =="
+            g++ $FLAGS $srcs "tools/$name.cpp" -o "$name"
+            ./"$name" $arg
+          done <<'TESTS'
+          editor_settings_test|src/editor/json.cpp|
+          log_buffer_test||
+          issue_rules_test||
+          tileset_test||
+          playtest_options_test|src/editor/json.cpp|
+          undo_history_test||
+          shortcut_catalog_test||.
+          document_snapshot_test|src/editor/json.cpp|.
+          editor_colors_test|src/editor/json.cpp|.
+          first_run_test|src/editor/json.cpp|
+          editor_linkage_test|src/editor/json.cpp|.
+          tooltip_test|src/editor/json.cpp|.
+          help_context_test|src/editor/json.cpp|.
+          dialog_layout_test|src/editor/json.cpp|.
+          event_command_catalog_test|src/editor/json.cpp|
+          event_command_settings_test|src/editor/json.cpp|
+          event_command_prepare48_test|src/editor/json.cpp|
+          playtest_guard_test||
+          TESTS
+
       - uses: ruby/setup-ruby@v1
         with:
           ruby-version: '3.4'
