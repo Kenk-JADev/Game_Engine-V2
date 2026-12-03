@@ -19,6 +19,7 @@
 #include "core/log.h"
 #include "core/project_assets_win.h"
 #include "core/sound.h"
+#include "gfx/model_loader.h"
 
 // In der DLL exportiert, aber nicht in ruby.h deklariert.
 // Führt die eingebauten Ruby-Skripte aus (Integer#times, Array#last, ...).
@@ -186,6 +187,52 @@ VALUE rune_gfx_box(int argc, VALUE* argv, VALUE) {
     return Qnil;
 }
 
+// C5: OBJ-Text parsen und als Mesh registrieren. Rune::Gfx.parse_model(obj_text)
+// liefert die Mesh-ID (oder -1 bei Fehler). Die Datei liest das Spiel-Skript.
+VALUE rune_gfx_parse_model(VALUE, VALUE text) {
+    if (!app().renderer) return INT2NUM(-1);
+    Check_Type(text, T_STRING);
+    const std::string src(RSTRING_PTR(text), static_cast<size_t>(RSTRING_LEN(text)));
+    gfx::ModelData data;
+    std::string err;
+    if (!gfx::parse_obj(src, data, err)) {
+        vm_warn_safely(("[ruby] Modell konnte nicht geparst werden: " + err).c_str());
+        return INT2NUM(-1);
+    }
+    const int id = app().renderer->add_mesh(data.verts, data.indices);
+    if (id < 0) vm_warn_safely("[ruby] Modell-Mesh konnte nicht registriert werden");
+    return INT2NUM(id);
+}
+
+// C5: Modell-Instanz platzieren. Rune::Gfx.model(id, x,y,z, sx,sy,sz, farbe,
+// rx,ry,rz, texname, kachel). Aufbau wie box, nur mit Mesh-ID vorn.
+VALUE rune_gfx_model(int argc, VALUE* argv, VALUE) {
+    if (argc < 8) rb_raise(rb_eArgError, "model braucht mind. 8 Argumente (id, pos3, size3, farbe)");
+    if (!app().renderer) return Qnil;
+    const int id = NUM2INT(argv[0]);
+    const math::Vec3 pos{static_cast<float>(NUM2DBL(argv[1])),
+                         static_cast<float>(NUM2DBL(argv[2])),
+                         static_cast<float>(NUM2DBL(argv[3]))};
+    const math::Vec3 size{static_cast<float>(NUM2DBL(argv[4])),
+                          static_cast<float>(NUM2DBL(argv[5])),
+                          static_cast<float>(NUM2DBL(argv[6]))};
+    math::Vec3 rot{};
+    if (argc > 8 && !NIL_P(argv[8])) rot.x = static_cast<float>(NUM2DBL(argv[8]));
+    if (argc > 9 && !NIL_P(argv[9])) rot.y = static_cast<float>(NUM2DBL(argv[9]));
+    if (argc > 10 && !NIL_P(argv[10])) rot.z = static_cast<float>(NUM2DBL(argv[10]));
+    int tex = -1;
+    float tile = 0.0f;
+    if (argc > 11 && !NIL_P(argv[11])) tex = app().renderer->texture_index(to_std(argv[11]));
+    if (argc > 12 && !NIL_P(argv[12])) tile = static_cast<float>(NUM2DBL(argv[12]));
+    app().renderer->push_mesh(id, pos, size, rot, static_cast<uint32_t>(NUM2UINT(argv[7])), tex, tile);
+    return Qnil;
+}
+
+VALUE rune_gfx_clear_models(VALUE) {
+    if (app().renderer) app().renderer->clear_meshes();
+    return Qnil;
+}
+
 // Textur aus Ruby anmelden: Rune::Gfx.texture('gras', 64, 64, pixel_string)
 // Der String enthält w*h*4 Bytes RGBA (zeilenweise, oben links).
 VALUE rune_gfx_texture(VALUE, VALUE name, VALUE w, VALUE h, VALUE pixels) {
@@ -343,6 +390,30 @@ VALUE rune_gfx_terrain_texture(int argc, VALUE* argv, VALUE) {
 // Baut den Atlas aus allen 64x64-Texturen und erzeugt das Terrain-Mesh mit
 // pro-Quad-Atlas-UV neu (Höhenform bleibt: aktueller Terrain-Parameter).
 // Ohne Flächen (leere Liste) wird Qfalse zurückgegeben und nichts geändert.
+// B7: Übergangsbreite weicher Boden-Kanten in Metern (0 = harte Kanten).
+//   Rune::Gfx.terrain_blend = 0.75   # setzen
+//   Rune::Gfx.terrain_blend          # lesen
+// Die Angabe gilt für den nächsten terrain_splats-Aufbau. Bewusst ein eigener
+// Setter statt eines weiteren Pflichtarguments: bestehende Aufrufe von
+// terrain_splats (auch aus eigenem Nutzercode) bleiben unverändert gültig.
+VALUE rune_gfx_terrain_blend_set(VALUE, VALUE v_meters) {
+    double meters = 0.0;
+    if (!vm_number(v_meters, meters)) {
+        vm_warn_safely("[ruby] terrain_blend braucht eine Zahl; unverändert");
+        return v_meters;
+    }
+    if (!std::isfinite(meters)) {
+        vm_warn_safely("[ruby] terrain_blend ist nicht endlich; unverändert");
+        return v_meters;
+    }
+    app().terrain_blend = world::terrain_blend_width(static_cast<float>(meters));
+    return rb_float_new(static_cast<double>(app().terrain_blend));
+}
+
+VALUE rune_gfx_terrain_blend(VALUE) {
+    return rb_float_new(static_cast<double>(app().terrain_blend));
+}
+
 VALUE rune_gfx_terrain_splats(VALUE, VALUE v_base, VALUE v_list) {
     if (!app().renderer || !app().terrain || !app().terrain->ready()) return Qfalse;
     auto fail = [](const char* reason) -> VALUE {
@@ -397,7 +468,7 @@ VALUE rune_gfx_terrain_splats(VALUE, VALUE v_base, VALUE v_list) {
         [&atlas](const world::SplatRect& s) { return !world::atlas_has_texture(atlas, s.tex); }))
         vm_warn_safely("[ruby] Splat-Boden: Flächentextur fehlt im Atlas; Basis als Ersatz");
     if (!app().terrain->generate_splat(plan.width, plan.height, plan.res_x, plan.seed, plan.amplitude,
-                                        base, splats, atlas) ||
+                                        base, splats, atlas, app().terrain_blend) ||
         !app().renderer->set_terrain(app().terrain->vertices(), app().terrain->indices()))
         return fail("Mesh oder GPU-Puffer konnte nicht aufgebaut werden");
     app().renderer->set_terrain_tex(atlas.tex_index);
@@ -432,6 +503,186 @@ VALUE rune_gfx_fog(VALUE, VALUE on, VALUE rgb, VALUE far_dist) {
     }
     app().renderer->set_fog(RTEST(on), vm_color(rgb, 0xBFD8EC, "Nebelfarbe"), static_cast<float>(distance));
     return Qnil;
+}
+
+// Teil C: Post-Processing setzen. Rune::Gfx.post = { bloom: true, ... }.
+// Ein Hash mit beliebigen Teilfeldern; nicht genannte bleiben wie sie sind.
+// nil schaltet alles ab. Werte werden vom Renderer geklemmt (post_sanitized).
+VALUE rune_gfx_post_set(VALUE, VALUE v) {
+    if (!app().renderer) return v;
+    if (NIL_P(v)) { app().renderer->set_post(gfx::PostSettings{}); return Qnil; }
+    if (!RB_TYPE_P(v, T_HASH))
+        rb_raise(rb_eArgError, "Rune::Gfx.post braucht einen Hash (bloom/vignette/color/...)");
+    gfx::PostSettings s = app().renderer->post();
+    auto bool_field = [&](const char* key, bool& out) {
+        VALUE f = vm_hash_get(v, key);
+        if (!NIL_P(f)) out = RTEST(f);
+    };
+    auto num_field = [&](const char* key, float& out) {
+        VALUE f = vm_hash_get(v, key);
+        double d;
+        if (!NIL_P(f) && vm_number(f, d)) out = static_cast<float>(d);
+    };
+    bool_field("bloom", s.bloom_on);
+    num_field("bloom_threshold", s.bloom_threshold);
+    num_field("bloom_intensity", s.bloom_intensity);
+    bool_field("vignette", s.vignette_on);
+    num_field("vignette_intensity", s.vignette_intensity);
+    num_field("vignette_radius", s.vignette_radius);
+    num_field("vignette_softness", s.vignette_softness);
+    bool_field("color", s.color_on);
+    num_field("brightness", s.brightness);
+    num_field("contrast", s.contrast);
+    num_field("saturation", s.saturation);
+    num_field("temperature", s.temperature);
+    bool_field("dof", s.dof_on);
+    num_field("dof_focus", s.dof_focus);
+    num_field("dof_range", s.dof_range);
+    num_field("dof_intensity", s.dof_intensity);
+    bool_field("outline", s.outline_on);
+    num_field("outline_intensity", s.outline_intensity);
+    num_field("outline_threshold", s.outline_threshold);
+    num_field("outline_thickness", s.outline_thickness);
+    bool_field("ao", s.ao_on);
+    num_field("ao_radius", s.ao_radius);
+    num_field("ao_intensity", s.ao_intensity);
+    num_field("ao_bias", s.ao_bias);
+    num_field("ao_range", s.ao_range);
+    bool_field("smaa", s.smaa_on);
+    num_field("smaa_intensity", s.smaa_intensity);
+    app().renderer->set_post(s);
+    return v;
+}
+
+// A8/S5: Graphics.freeze — das zuletzt gezeigte Bild einfrieren. Der Renderer
+// hält jeden Frame einen Snapshot des präsentierten Bildes; ohne Renderer
+// (kopflos) bleibt der Aufruf ein stiller No-Op. Bewusst freeze_frame statt
+// freeze: Object#freeze existiert auf jedem Ruby-Objekt, ein respond_to?-Guard
+// auf "freeze" könnte die Bindung nie vom eingebauten Freeze unterscheiden.
+VALUE rune_gfx_freeze_frame(VALUE) {
+    if (app().renderer) app().renderer->freeze_frame();
+    return Qnil;
+}
+
+// A8/S5: Graphics.transition(frames) — vom eingefrorenen Bild zum neuen Bild
+// überblenden. Liefert die tatsächlich gesetzte Dauer (>= 0) zurück.
+VALUE rune_gfx_transition(VALUE, VALUE frames) {
+    const int n = NUM2INT(frames);
+    if (app().renderer) return INT2NUM(app().renderer->start_transition(n));
+    return INT2NUM(n > 0 ? n : 0);
+}
+
+// C4: Textur-Filterung. Rune::Gfx.texture_filter = {mode:, anisotropy:, lod_bias:}.
+// mode 0=Point (Standard), 1=Bilinear, 2=Trilinear, 3=Anisotrop. nil -> Point.
+VALUE rune_gfx_texture_filter_set(VALUE, VALUE v) {
+    if (!app().renderer) return v;
+    if (NIL_P(v)) { app().renderer->set_texture_filter(gfx::TextureFilterSettings{}); return Qnil; }
+    gfx::TextureFilterSettings s = app().renderer->texture_filter();
+    if (RB_TYPE_P(v, T_HASH)) {
+        VALUE m = vm_hash_get(v, "mode");
+        double d;
+        if (!NIL_P(m) && vm_number(m, d)) s.mode = static_cast<int>(d);
+        VALUE a = vm_hash_get(v, "anisotropy");
+        if (!NIL_P(a) && vm_number(a, d)) s.anisotropy = static_cast<int>(d);
+        VALUE b = vm_hash_get(v, "lod_bias");
+        if (!NIL_P(b) && vm_number(b, d)) s.lod_bias = static_cast<float>(d);
+    } else {
+        double d;
+        if (!vm_number(v, d)) rb_raise(rb_eArgError, "texture_filter braucht Hash oder Mode-Zahl");
+        s.mode = static_cast<int>(d);
+    }
+    app().renderer->set_texture_filter(s);
+    return v;
+}
+
+VALUE rune_gfx_texture_filter(VALUE) {
+    VALUE h = rb_hash_new();
+    if (!app().renderer) return h;
+    const gfx::TextureFilterSettings& s = app().renderer->texture_filter();
+    rb_hash_aset(h, ID2SYM(rb_intern("mode")), INT2NUM(s.mode));
+    rb_hash_aset(h, ID2SYM(rb_intern("anisotropy")), INT2NUM(s.anisotropy));
+    rb_hash_aset(h, ID2SYM(rb_intern("lod_bias")), DBL2NUM(s.lod_bias));
+    return h;
+}
+
+// C6: Wasserfläche. Rune::Gfx.water = {on:, height:, color:, reflectivity:,
+// waves:, alpha:}. nil schaltet ab. Werte werden geklemmt (water_sanitized).
+VALUE rune_gfx_water_set(VALUE, VALUE v) {
+    if (!app().renderer) return v;
+    if (NIL_P(v)) { app().renderer->set_water(gfx::WaterSettings{}); return Qnil; }
+    if (!RB_TYPE_P(v, T_HASH))
+        rb_raise(rb_eArgError, "Rune::Gfx.water braucht einen Hash (on/height/color/...)");
+    gfx::WaterSettings s = app().renderer->water();
+    auto bool_field = [&](const char* key, bool& out) {
+        VALUE f = vm_hash_get(v, key);
+        if (!NIL_P(f)) out = RTEST(f);
+    };
+    auto num_field = [&](const char* key, float& out) {
+        VALUE f = vm_hash_get(v, key);
+        double d;
+        if (!NIL_P(f) && vm_number(f, d)) out = static_cast<float>(d);
+    };
+    bool_field("on", s.on);
+    num_field("height", s.height);
+    num_field("reflectivity", s.reflectivity);
+    num_field("waves", s.waves);
+    num_field("alpha", s.alpha);
+    VALUE col = vm_hash_get(v, "color");
+    double cd;
+    if (!NIL_P(col) && vm_number(col, cd)) s.color = static_cast<std::uint32_t>(cd) & 0xFFFFFF;
+    app().renderer->set_water(s);
+    return v;
+}
+
+VALUE rune_gfx_water(VALUE) {
+    VALUE h = rb_hash_new();
+    if (!app().renderer) return h;
+    const gfx::WaterSettings& s = app().renderer->water();
+    rb_hash_aset(h, ID2SYM(rb_intern("on")), s.on ? Qtrue : Qfalse);
+    rb_hash_aset(h, ID2SYM(rb_intern("height")), DBL2NUM(s.height));
+    rb_hash_aset(h, ID2SYM(rb_intern("color")), UINT2NUM(s.color));
+    rb_hash_aset(h, ID2SYM(rb_intern("reflectivity")), DBL2NUM(s.reflectivity));
+    rb_hash_aset(h, ID2SYM(rb_intern("waves")), DBL2NUM(s.waves));
+    rb_hash_aset(h, ID2SYM(rb_intern("alpha")), DBL2NUM(s.alpha));
+    return h;
+}
+
+// C1: Himmel-Rotation. Rune::Gfx.sky_rotation = [pitch, yaw, roll] (Radiant).
+VALUE rune_gfx_sky_rotation_set(VALUE, VALUE v) {
+    if (!app().renderer) return v;
+    if (NIL_P(v)) { app().renderer->set_sky_rotation(0, 0, 0); return Qnil; }
+    if (!RB_TYPE_P(v, T_ARRAY) || RARRAY_LEN(v) != 3)
+        rb_raise(rb_eArgError, "Rune::Gfx.sky_rotation braucht [pitch, yaw, roll]");
+    float a[3];
+    for (long i = 0; i < 3; ++i) {
+        double d;
+        if (!vm_number(rb_ary_entry(v, i), d))
+            rb_raise(rb_eArgError, "sky_rotation: Zahl erwartet");
+        a[i] = static_cast<float>(d);
+    }
+    app().renderer->set_sky_rotation(a[0], a[1], a[2]);
+    return v;
+}
+
+VALUE rune_gfx_post(VALUE) {
+    VALUE h = rb_hash_new();
+    if (!app().renderer) return h;
+    const gfx::PostSettings& s = app().renderer->post();
+    auto put_b = [&](const char* k, bool b) { rb_hash_aset(h, ID2SYM(rb_intern(k)), b ? Qtrue : Qfalse); };
+    auto put_f = [&](const char* k, float f) { rb_hash_aset(h, ID2SYM(rb_intern(k)), DBL2NUM(f)); };
+    put_b("bloom", s.bloom_on); put_f("bloom_threshold", s.bloom_threshold); put_f("bloom_intensity", s.bloom_intensity);
+    put_b("vignette", s.vignette_on); put_f("vignette_intensity", s.vignette_intensity);
+    put_f("vignette_radius", s.vignette_radius); put_f("vignette_softness", s.vignette_softness);
+    put_b("color", s.color_on); put_f("brightness", s.brightness); put_f("contrast", s.contrast);
+    put_f("saturation", s.saturation); put_f("temperature", s.temperature);
+    put_b("dof", s.dof_on); put_f("dof_focus", s.dof_focus); put_f("dof_range", s.dof_range);
+    put_f("dof_intensity", s.dof_intensity);
+    put_b("outline", s.outline_on); put_f("outline_intensity", s.outline_intensity);
+    put_f("outline_threshold", s.outline_threshold); put_f("outline_thickness", s.outline_thickness);
+    put_b("ao", s.ao_on); put_f("ao_radius", s.ao_radius); put_f("ao_intensity", s.ao_intensity);
+    put_f("ao_bias", s.ao_bias); put_f("ao_range", s.ao_range);
+    put_b("smaa", s.smaa_on); put_f("smaa_intensity", s.smaa_intensity);
+    return h;
 }
 
 // Sonnenlicht: Rune::Gfx.sun(dx, dy, dz, ambient) - Richtung wird normiert.
@@ -625,6 +876,47 @@ VALUE rune_camera_shake(VALUE) {
     const float x = app().camera ? app().camera->shake_x : 0.0f;
     const float y = app().camera ? app().camera->shake_y : 0.0f;
     return rb_ary_new_from_args(2, DBL2NUM(x), DBL2NUM(y));
+}
+
+// C11: Rotations-Wackeln [pitch, yaw, roll] in Radiant. nil schaltet es ab.
+// Wirkt nur im Bildaufbau (camera.cpp); Picking/Spielerposition bleiben ruhig.
+VALUE rune_camera_shake_rotation_set(VALUE, VALUE v) {
+    if (!app().camera) return v;
+    if (NIL_P(v)) {
+        app().camera->shake_pitch = 0.0f;
+        app().camera->shake_yaw = 0.0f;
+        app().camera->shake_roll = 0.0f;
+        return Qnil;
+    }
+    if (!RB_TYPE_P(v, T_ARRAY) || RARRAY_LEN(v) != 3)
+        rb_raise(rb_eArgError, "Kamera-Rotationswackeln braucht [pitch, yaw, roll] in Radiant");
+    app().camera->shake_pitch = static_cast<float>(NUM2DBL(rb_ary_entry(v, 0)));
+    app().camera->shake_yaw = static_cast<float>(NUM2DBL(rb_ary_entry(v, 1)));
+    app().camera->shake_roll = static_cast<float>(NUM2DBL(rb_ary_entry(v, 2)));
+    return v;
+}
+
+VALUE rune_camera_shake_rotation(VALUE) {
+    const float p = app().camera ? app().camera->shake_pitch : 0.0f;
+    const float y = app().camera ? app().camera->shake_yaw : 0.0f;
+    const float r = app().camera ? app().camera->shake_roll : 0.0f;
+    return rb_ary_new_from_args(3, DBL2NUM(p), DBL2NUM(y), DBL2NUM(r));
+}
+
+// Etappe 48 (XP 203): freier Kamera-Versatz [x, z] in Weltmetern.
+VALUE rune_camera_scroll_set(VALUE, VALUE v) {
+    if (!app().camera) return v;
+    Check_Type(v, T_ARRAY);
+    if (RARRAY_LEN(v) != 2) rb_raise(rb_eArgError, "Camera.scroll erwartet [x, z]");
+    app().camera->scroll_x = static_cast<float>(NUM2DBL(rb_ary_entry(v, 0)));
+    app().camera->scroll_z = static_cast<float>(NUM2DBL(rb_ary_entry(v, 1)));
+    return v;
+}
+
+VALUE rune_camera_scroll(VALUE) {
+    const float x = app().camera ? app().camera->scroll_x : 0.0f;
+    const float z = app().camera ? app().camera->scroll_z : 0.0f;
+    return rb_ary_new_from_args(2, DBL2NUM(x), DBL2NUM(z));
 }
 
 // Bildschirmpixel -> Weltstrahl. Rückgabe: [ox, oy, oz, dx, dy, dz]
@@ -1047,6 +1339,16 @@ VALUE rune_sound_ready(VALUE) {
     return core::sound::ready() ? Qtrue : Qfalse;
 }
 
+// A4 (RGSS Audio.bgm_pos/bgs_pos/se_pos): Position in Samples, 0 ohne Stimme.
+VALUE rune_sound_position(VALUE, VALUE name) {
+    return ULL2NUM(static_cast<unsigned long long>(core::sound::position_of(to_std(name))));
+}
+
+// A4: Länge des angemeldeten Klangs in Samples (0 = unbekannt).
+VALUE rune_sound_length(VALUE, VALUE name) {
+    return ULL2NUM(static_cast<unsigned long long>(core::sound::length_of(to_std(name))));
+}
+
 VALUE rune_sound_loop(int argc, VALUE* argv, VALUE) {
     VALUE name, volume = Qnil;
     rb_scan_args(argc, argv, "11", &name, &volume);
@@ -1073,13 +1375,28 @@ void register_bindings() {
     VALUE mGfx = rb_define_module_under(mRune, "Gfx");
     rb_define_module_function(mGfx, "clear_color=", RUBY_METHOD_FUNC(rune_gfx_clear_color_set), 1);
     rb_define_module_function(mGfx, "box", RUBY_METHOD_FUNC(rune_gfx_box), -1);
+    rb_define_module_function(mGfx, "parse_model", RUBY_METHOD_FUNC(rune_gfx_parse_model), 1);
+    rb_define_module_function(mGfx, "model", RUBY_METHOD_FUNC(rune_gfx_model), -1);
+    rb_define_module_function(mGfx, "clear_models", RUBY_METHOD_FUNC(rune_gfx_clear_models), 0);
     rb_define_module_function(mGfx, "texture", RUBY_METHOD_FUNC(rune_gfx_texture), 4);
     rb_define_module_function(mGfx, "begin_project_textures", RUBY_METHOD_FUNC(rune_gfx_begin_project_textures), 0);
     rb_define_module_function(mGfx, "end_project_textures", RUBY_METHOD_FUNC(rune_gfx_end_project_textures), 0);
     rb_define_module_function(mGfx, "terrain_texture", RUBY_METHOD_FUNC(rune_gfx_terrain_texture), -1);
     rb_define_module_function(mGfx, "terrain_splats", RUBY_METHOD_FUNC(rune_gfx_terrain_splats), 2);
+    // B7: weiche Boden-Übergänge (eigener Setter, terrain_splats bleibt 2-stellig).
+    rb_define_module_function(mGfx, "terrain_blend=", RUBY_METHOD_FUNC(rune_gfx_terrain_blend_set), 1);
+    rb_define_module_function(mGfx, "terrain_blend", RUBY_METHOD_FUNC(rune_gfx_terrain_blend), 0);
     rb_define_module_function(mGfx, "sky", RUBY_METHOD_FUNC(rune_gfx_sky), 2);
     rb_define_module_function(mGfx, "fog", RUBY_METHOD_FUNC(rune_gfx_fog), 3);
+    rb_define_module_function(mGfx, "post", RUBY_METHOD_FUNC(rune_gfx_post), 0);
+    rb_define_module_function(mGfx, "post=", RUBY_METHOD_FUNC(rune_gfx_post_set), 1);
+    rb_define_module_function(mGfx, "freeze_frame", RUBY_METHOD_FUNC(rune_gfx_freeze_frame), 0);
+    rb_define_module_function(mGfx, "transition", RUBY_METHOD_FUNC(rune_gfx_transition), 1);
+    rb_define_module_function(mGfx, "sky_rotation=", RUBY_METHOD_FUNC(rune_gfx_sky_rotation_set), 1);
+    rb_define_module_function(mGfx, "texture_filter", RUBY_METHOD_FUNC(rune_gfx_texture_filter), 0);
+    rb_define_module_function(mGfx, "texture_filter=", RUBY_METHOD_FUNC(rune_gfx_texture_filter_set), 1);
+    rb_define_module_function(mGfx, "water", RUBY_METHOD_FUNC(rune_gfx_water), 0);
+    rb_define_module_function(mGfx, "water=", RUBY_METHOD_FUNC(rune_gfx_water_set), 1);
     rb_define_module_function(mGfx, "sun", RUBY_METHOD_FUNC(rune_gfx_sun), 4);
     rb_define_module_function(mGfx, "sky_look", RUBY_METHOD_FUNC(rune_gfx_sky_look), -1);
     rb_define_module_function(mGfx, "shadows=", RUBY_METHOD_FUNC(rune_gfx_shadows_set), 1);
@@ -1104,6 +1421,10 @@ void register_bindings() {
     rb_define_module_function(mCam, "ray", RUBY_METHOD_FUNC(rune_camera_ray), 2);
     rb_define_module_function(mCam, "shake", RUBY_METHOD_FUNC(rune_camera_shake), 0);
     rb_define_module_function(mCam, "shake=", RUBY_METHOD_FUNC(rune_camera_shake_set), 1);
+    rb_define_module_function(mCam, "shake_rotation", RUBY_METHOD_FUNC(rune_camera_shake_rotation), 0);
+    rb_define_module_function(mCam, "shake_rotation=", RUBY_METHOD_FUNC(rune_camera_shake_rotation_set), 1);
+    rb_define_module_function(mCam, "scroll", RUBY_METHOD_FUNC(rune_camera_scroll), 0);
+    rb_define_module_function(mCam, "scroll=", RUBY_METHOD_FUNC(rune_camera_scroll_set), 1);
 
     VALUE mIn = rb_define_module_under(mRune, "Input");
     rb_define_module_function(mIn, "down?", RUBY_METHOD_FUNC(rune_input_down), 1);
@@ -1126,6 +1447,8 @@ void register_bindings() {
     rb_define_module_function(mSound, "loop", RUBY_METHOD_FUNC(rune_sound_loop), -1);
     rb_define_module_function(mSound, "stop", RUBY_METHOD_FUNC(rune_sound_stop), 1);
     rb_define_module_function(mSound, "ready?", RUBY_METHOD_FUNC(rune_sound_ready), 0);
+    rb_define_module_function(mSound, "position", RUBY_METHOD_FUNC(rune_sound_position), 1);
+    rb_define_module_function(mSound, "length", RUBY_METHOD_FUNC(rune_sound_length), 1);
 
     VALUE mApp = rb_define_module_under(mRune, "App");
     rb_define_module_function(mApp, "quit", RUBY_METHOD_FUNC(rune_app_quit), 0);

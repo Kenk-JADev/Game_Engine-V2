@@ -77,6 +77,50 @@
       "desc": "Bringt 50 Gold beim Öffnen."
     }
   ],
+  "weapons": [
+    {
+      "id": "rune_blade",
+      "name": "Rune Blade",
+      "key": "weapon/rune_blade",
+      "kind": "weapon",
+      "atk": 12,
+      "def": 0,
+      "spi": 0,
+      "agi": 0,
+      "price": 180,
+      "start": 0,
+      "desc": "Ausgewogene Klinge mit Runensiegel.",
+      "element_set": []
+    }
+  ],
+  "armors": [
+    {
+      "id": "warded_cloak",
+      "name": "Warded Cloak",
+      "key": "armor/warded_cloak",
+      "kind": "armor",
+      "slot": "body",
+      "atk": 0,
+      "def": 8,
+      "spi": 0,
+      "agi": 0,
+      "eva": 0,
+      "price": 140,
+      "start": 0,
+      "desc": "Schutzumhang mit Terra-Siegel."
+    }
+  ],
+  "classes": [
+    {
+      "id": "vanguard",
+      "name": "Vanguard",
+      "key": "class/vanguard",
+      "position": "front",
+      "weapons": ["rune_blade"],
+      "armors": ["warded_cloak"],
+      "desc": "Frontkämpfer mit ausgewogenen Werten."
+    }
+  ],
   "enemies": [
     {
       "id": "goblin",
@@ -92,7 +136,13 @@
       "drop": "heiltrank",
       "drop_rate": 0.3,
       "color": 13209632,
-      "desc": "Kleiner grüner Plünderer vom Waldweg."
+      "desc": "Kleiner grüner Plünderer vom Waldweg.",
+      "element_ranks": {
+        "feuer": "B",
+        "eis": "C"
+      },
+      "animation1_id": 1,
+      "animation2_id": 1
     },
     {
       "id": "wolf",
@@ -108,7 +158,13 @@
       "drop": "goldbeutel",
       "drop_rate": 0.15,
       "color": 8421504,
-      "desc": "Grauer Jäger mit schnellen Pfoten."
+      "desc": "Grauer Jäger mit schnellen Pfoten.",
+      "element_ranks": {
+        "feuer": "A",
+        "eis": "D"
+      },
+      "animation1_id": 1,
+      "animation2_id": 1
     },
     {
       "id": "bandit",
@@ -124,7 +180,28 @@
       "drop": "manatrank",
       "drop_rate": 0.2,
       "color": 12632256,
-      "desc": "Wegelagerer mit rostigem Schwert."
+      "desc": "Wegelagerer mit rostigem Schwert.",
+      "element_ranks": {
+        "feuer": "C",
+        "eis": "C"
+      },
+      "animation1_id": 1,
+      "animation2_id": 1,
+      "actions": [
+        {
+          "kind": "basic",
+          "basic": "attack",
+          "rating": 5
+        },
+        {
+          "kind": "basic",
+          "basic": "guard",
+          "rating": 7,
+          "condition": "hp",
+          "param1": 0,
+          "param2": 40
+        }
+      ]
     },
     {
       "id": "kristallwache",
@@ -140,7 +217,36 @@
       "drop": "kristall",
       "drop_rate": 0.5,
       "color": 5734399,
-      "desc": "Wächter des Brunnens - Körper aus blauem Kristall."
+      "desc": "Wächter des Brunnens - Körper aus blauem Kristall.",
+      "element_ranks": {
+        "feuer": "E",
+        "eis": "A"
+      },
+      "animation1_id": 1,
+      "animation2_id": 1,
+      "actions": [
+        {
+          "kind": "basic",
+          "basic": "attack",
+          "rating": 5
+        },
+        {
+          "kind": "skill",
+          "skill": "eisspeer",
+          "rating": 8,
+          "condition": "turn",
+          "param1": 1,
+          "param2": 2
+        },
+        {
+          "kind": "basic",
+          "basic": "guard",
+          "rating": 6,
+          "condition": "hp",
+          "param1": 0,
+          "param2": 50
+        }
+      ]
     }
   ],
   "troops": [
@@ -178,7 +284,8 @@
       "kind": "poison",
       "power": 6,
       "turns": 3,
-      "desc": "Verliert 6 HP pro Runde (3 Runden)."
+      "desc": "Verliert 6 HP pro Runde (3 Runden).",
+      "rating": 5
     },
     {
       "id": "brand",
@@ -186,7 +293,8 @@
       "kind": "poison",
       "power": 4,
       "turns": 2,
-      "desc": "Verliert 4 HP pro Runde (2 Runden)."
+      "desc": "Verliert 4 HP pro Runde (2 Runden).",
+      "rating": 5
     },
     {
       "id": "regen",
@@ -194,7 +302,8 @@
       "kind": "regen",
       "power": 10,
       "turns": 3,
-      "desc": "Heilt 10 HP pro Runde (3 Runden)."
+      "desc": "Heilt 10 HP pro Runde (3 Runden).",
+      "rating": 3
     },
     {
       "id": "schutz",
@@ -202,7 +311,8 @@
       "kind": "def_up",
       "power": 5,
       "turns": 3,
-      "desc": "+5 Verteidigung (3 Runden)."
+      "desc": "+5 Verteidigung (3 Runden).",
+      "rating": 3
     },
     {
       "id": "wut",
@@ -210,7 +320,41 @@
       "kind": "atk_up",
       "power": 6,
       "turns": 3,
-      "desc": "+6 Angriff (3 Runden)."
+      "desc": "+6 Angriff (3 Runden).",
+      "rating": 4,
+      "minus_state_set": [
+        "schlaf"
+      ]
+    },
+    {
+      "id": "schlaf",
+      "name": "Schlaf",
+      "restriction": 2,
+      "turns": 3,
+      "auto_release_prob": 30,
+      "desc": "Handlungsunfähig (3 Runden); kann vorzeitig erwachen.",
+      "kind": "sleep",
+      "rating": 8,
+      "cant_evade": true,
+      "shock_release_prob": 50
+    },
+    {
+      "id": "stille",
+      "name": "Stille",
+      "restriction": 1,
+      "turns": 3,
+      "desc": "Keine Fertigkeiten wirken (3 Runden).",
+      "kind": "silence",
+      "rating": 6
+    },
+    {
+      "id": "paralyse",
+      "name": "Paralyse",
+      "restriction": 2,
+      "turns": 2,
+      "desc": "Handlungsunfähig (2 Runden).",
+      "kind": "paralyze",
+      "rating": 7
     }
   ],
   "skills": [
@@ -221,7 +365,8 @@
       "scope": "enemy",
       "mp": 5,
       "power": 20,
-      "desc": "Wuchtiger Hieb mit 20 Grundschaden."
+      "desc": "Wuchtiger Hieb mit 20 Grundschaden.",
+      "animation2_id": 1
     },
     {
       "id": "wutausbruch",
@@ -257,7 +402,11 @@
       "state": "brand",
       "state_rate": 0.4,
       "turns": 2,
-      "desc": "Feuerschaden; 40 % Chance auf Brand."
+      "desc": "Feuerschaden; 40 % Chance auf Brand.",
+      "element_set": [
+        "feuer"
+      ],
+      "animation2_id": 2
     },
     {
       "id": "eisspeer",
@@ -266,7 +415,11 @@
       "scope": "enemy",
       "mp": 4,
       "power": 12,
-      "desc": "Günstiger Eiszauber mit 12 Grundschaden."
+      "desc": "Günstiger Eiszauber mit 12 Grundschaden.",
+      "element_set": [
+        "eis"
+      ],
+      "animation2_id": 2
     },
     {
       "id": "heilung",
@@ -303,6 +456,171 @@
           ]
         }
       ]
+    }
+  ],
+  "system": {
+    "magic_number": 0,
+    "party_members": [
+      1,
+      2
+    ],
+    "party": [
+      "arik",
+      "mira"
+    ],
+    "windowskin_name": "001-Blue01",
+    "title_name": "",
+    "gameover_name": "",
+    "battle_transition": "",
+    "battleback_name": "",
+    "test_troop_id": 1,
+    "start_map_id": 1,
+    "edit_map_id": 1,
+    "words": {
+      "gold": "G",
+      "hp": "HP",
+      "sp": "SP",
+      "str": "STR",
+      "dex": "DEX",
+      "agi": "AGI",
+      "int": "INT",
+      "atk": "ATK",
+      "pdef": "PDEF",
+      "mdef": "MDEF",
+      "weapon": "Waffe",
+      "armor1": "Schild",
+      "armor2": "Helm",
+      "armor3": "Rüstung",
+      "armor4": "Accessoire",
+      "attack": "Angriff",
+      "skill": "Fertigkeit",
+      "guard": "Verteidigung",
+      "item": "Item",
+      "equip": "Ausrüstung",
+      "level": "Lv",
+      "exp": "EXP",
+      "next_exp": "Nächste",
+      "equipment": "Ausrüstung",
+      "playtime": "Spielzeit",
+      "steps": "Schritte",
+      "buy": "Kaufen",
+      "sell": "Verkaufen",
+      "exit_shop": "Verlassen",
+      "possession": "Im Besitz",
+      "fight": "Kämpfen",
+      "escape": "Flucht",
+      "miss": "Daneben",
+      "new_game": "Neues Spiel",
+      "continue_game": "Fortsetzen",
+      "shutdown": "Beenden",
+      "save": "Speichern",
+      "status": "Status",
+      "end_game": "Spiel beenden",
+      "cancel": "Abbrechen",
+      "to_title": "Zum Titel"
+    },
+    "title_bgm": "",
+    "battle_bgm": "",
+    "battle_end_me": {
+      "name": "",
+      "volume": 100,
+      "pitch": 100
+    },
+    "gameover_me": "",
+    "cursor_se": "",
+    "decision_se": {
+      "name": "",
+      "volume": 80,
+      "pitch": 100
+    },
+    "cancel_se": "",
+    "buzzer_se": {
+      "name": "",
+      "volume": 80,
+      "pitch": 100
+    },
+    "equip_se": {
+      "name": "",
+      "volume": 80,
+      "pitch": 100
+    },
+    "shop_se": {
+      "name": "",
+      "volume": 80,
+      "pitch": 100
+    },
+    "save_se": {
+      "name": "",
+      "volume": 80,
+      "pitch": 100
+    },
+    "load_se": {
+      "name": "",
+      "volume": 80,
+      "pitch": 100
+    },
+    "battle_start_se": {
+      "name": "",
+      "volume": 80,
+      "pitch": 100
+    },
+    "escape_se": {
+      "name": "",
+      "volume": 80,
+      "pitch": 100
+    },
+    "actor_collapse_se": {
+      "name": "",
+      "volume": 80,
+      "pitch": 100
+    },
+    "enemy_collapse_se": {
+      "name": "",
+      "volume": 80,
+      "pitch": 100
+    }
+  },
+  "animations": [
+    {
+      "id": 1,
+      "name": "Treffer",
+      "animation_name": "",
+      "sheet": "",
+      "position": "middle",
+      "frames": 4,
+      "frame_max": 1,
+      "duration": 24,
+      "color": 16769354,
+      "se": "",
+      "desc": "Kurzer Aufblitzer am Ziel."
+    },
+    {
+      "id": 2,
+      "name": "Feuer",
+      "animation_name": "",
+      "sheet": "",
+      "position": "middle",
+      "frames": 6,
+      "frame_max": 1,
+      "duration": 32,
+      "color": 16742954,
+      "se": "",
+      "desc": "Funkenregen in Glutrot."
+    }
+  ],
+  "tilesets": [
+    {
+      "id": 1,
+      "name": "Dorf",
+      "tileset_name": "",
+      "panorama_name": "",
+      "fog_name": "",
+      "battleback_name": "",
+      "texture": "gras",
+      "tile": 2.0,
+      "splats": ["weg", "laub", "fels"],
+      "desc": "Wiesenboden mit Pfaden, Laub und Fels.",
+      "blend": 0.75
     }
   ]
 }

@@ -64,7 +64,7 @@ inline std::vector<EventNpcRow> event_npc_rows(const JsonValue& map) {
         EventNpcRow row;
         row.kind = marker.kind == MapMarkerKind::Npc ? EventNpcKind::Npc : EventNpcKind::Event;
         row.index = marker.index;
-        row.art = marker.kind == MapMarkerKind::Npc ? "NPC" : (marker.sign ? "Schild" : "Event");
+        row.art = marker.kind == MapMarkerKind::Npc ? "NPC" : (marker.sign ? "Schild" : "Evt");
         const std::string fallback = row.art + " #" + std::to_string(row.index + 1);
         if (const JsonValue* item = map_marker_item(map, marker.kind, marker.index))
             row.name = event_npc_name(*item, fallback);

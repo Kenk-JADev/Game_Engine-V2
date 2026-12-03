@@ -41,7 +41,9 @@ Laufzeit neu geladen werden.
 - NPCs und Events in der Kartenansicht auswählen und per Doppelklick bearbeiten;
   Spieler-Startposition per Rechtsklick auf das Gelände setzen
 - RGSS-/Ruby-Script-Editor mit Zeilennummern, Materialbase (PNG/BMP-Import per WIC, auch per Drag & Drop),
-  Datenbank (Helden, Items, Gegner, Truppen, Gold), Sound-Test,
+  Datenbank mit **13 Registerkarten wie RPG Maker XP** (Helden, Klassen,
+  Fertigkeiten, Items, Waffen, Rüstungen, Gegner, Truppen, Zustände,
+  Animationen, Tilesets, Gemeinsame Events, System) samt Startgold, Sound-Test,
   Probleme-Dialog (F10)
 - Playtest: speichert die ausgewählte Karte und startet
   `Rune3D.exe --project <name> --map <karten-id>` als eigenen Prozess.
@@ -108,12 +110,12 @@ ist benutzbar. Der grafische Kampf-Live-Test ist noch offen:
 | Event-Editor, Seiten, Bedingungen | 73 Befehle, 4 Trigger, Self-Switches A-D | ✅ |
 | NPCs / Schilder / Objektpositionen | F5-Platzier-Editor, Text, Wegpunkte und Y-Bodenversatz | ✅ teilweise |
 | Schalter & Variablen | `GameState` | ✅ |
-| Datenbank (Helden, Items, Gegner, Truppen …) | alle vier Sammlungen + Gold per GUI editierbar; keine Skills/Waffen/Zustände | ✅ teilweise |
+| Datenbank: 13 Register, Liste + Formular | F9 mit allen 13 XP-Registern (Etappe 41): alle 13 liest die Engine; Klassen/Waffen/Rüstungen wirken im Kampf, Animationen steuern den Effekt, das System-Register wählt Startparty und Musik, Tilesets sind Boden-Vorlagen; Gemeinsame Events inkl. Befehlsliste editierbar; „Change Maximum" für Listengrößen | ✅ teilweise |
 | Tileset / Boden | Splat-Böden, Höhen-Malwerkzeug | ✅ |
 | Script-Editor (Ruby/RGSS) | Zeilennummern, Syntaxprüfung, opt-in Startscripts; keine Sandbox | ✅ teilweise |
-| Playtest | F4 startet die gewählte Karte im eigenen Spielprozess; keine Sandbox | ✅ teilweise |
+| Playtest | F4 startet im eigenen Spielprozess; Umschalt+F4 wählt Startkarte, Startposition/Blick, Titelbild, Debug und Kampf-Test mit Truppe (B8); keine Sandbox | ✅ |
 | Nebel / Panorama / Wetter | Karten-JSON + Interpreter | ✅ |
-| Kampfsystem | Rundenkampf (`battle.rb`): Angriff/Fertigkeit/Item/Flucht, Fertigkeiten mit MP-Kosten und Zielwahl, Zustände mit Dauer (Gift/Regeneration/Wut/Schutz), Exp mit XP-Stufenaufstieg, Gold/Drops; Zufallskämpfe pro Karte im F2-Dialog; offen: Gegner-Fertigkeiten/-KI, F9-Reiter für `skills`/`states` | ✅ teilweise |
+| Kampfsystem | Rundenkampf (`battle.rb`): Angriff/Fertigkeit/Item/Flucht, Fertigkeiten mit MP-Kosten und Zielwahl, Zustände mit Dauer (Gift/Regeneration/Wut/Schutz), Exp mit XP-Stufenaufstieg, Gold/Drops; Zufallskämpfe pro Karte im F2-Dialog; offen: Gegner-Fertigkeiten/-KI (`skills`/`states` sind seit Etappe 41 in F9 editierbar) | ✅ teilweise |
 | Bewegungsfolgen (Move Routes) | `mover.rb`, XP-Schrittnamen + Codes, Routen im Event-Befehl | ✅ |
 | Self-Switches | A-D, Seiten-Bedingung + Befehle | ✅ |
 | Zahleneingabe (Input Number) | `input_number`-Befehl, Ziffernfeld 1-6 Stellen | ✅ |
@@ -214,11 +216,24 @@ ruby tools\lint_repo.rb                        # Repo-Hygiene
 |---|---|---|
 | Ruby-Modultests | Engine-Logik mit `Rune::*`-Stubs (Events, Seiten, Interpreter, Party, Kampf, Wetter, Scripte, Projekte, Speichern) + Ruby/C++-Vokabular-Sync | `tools/*_test.rb`, Runner `tools/test_all.rb` |
 | Ruby-Laufzeit | Echter Bootstrap, Launcher, Szenenbau, F4/F5, Kampf-Eingabe und Save/Load mit nativen Attrappen | `tools/runtime_boot_test.rb`, `tools/map_objects_test.rb`, `tools/encounter_test.rb` |
-| C++-Logiktest | JSON, Editor-Formulare, Hauptfenster-Geometrie und Kartenaktionsschutz; unter Windows zusätzlich unsichtbare Panel-/Baumtests | `tools/json_test.cpp` |
+| C++-Logiktest | JSON, Editor-Formulare, F9-Registerkatalog und -Geometrie, Hauptfenster-Geometrie und Kartenaktionsschutz; unter Windows zusätzlich unsichtbare Panel-/Baumtests | `tools/json_test.cpp` |
+| F9-Register ↔ Engine | Datenbank mit allen 13 Registern, vorbereitete Register wirkungslos, F9-Vorgaben spielbar, alte Projekte gültig | `tools/database_register_test.rb` |
+| Event-Command-Architektur | Bauplan der drei XP-Tabs (90 Befehle), typisierte Command-Objekte, ein Handler je Typ, Ports und Interpreter | `tools/event_commands_arch_test.rb`, `tools/event_commands_test.rb` |
+| XP-Befehlskatalog (F6) | Portable Abbildung des Bauplans: 90 Befehle, 3 Tabs, 12 Abschnitte, Codes, Felder, `cmd`-Zuordnung und überlappungsfreie Geometrie | `tools/event_command_catalog_test.cpp` |
+| Einstell-Schema + Register (F6) | Nummerierte Schalter-/Variablen-Register 1..999, Einstellfelder je Befehl, Asset-Ordnerfilter | `tools/event_command_settings_test.cpp` |
+| CommandValidator | Prüft Befehlsprogramme gegen Datenbank-Index: Referenz-IDs, Asset-Keys, Block-/Indent-Konsistenz, Sprungmarken | `tools/event_command_validator_test.rb` |
 | Script-/Kartenmodell | RGSS-Dokumente, Einrückung, Markeridentität und Startposition | `tools/editor_workflow_test.cpp` |
 | C++-Terrain | Echte Geländegenerierung, Höhen-/Splat-Budgets, Atlasplan und Fehlerpfade ohne D3D | `tools/terrain_test.cpp` |
+| Playtest-Optionen | Kartenwahl, Position/Blick, Titel/Debug/Kampf, Argumentbau, JSON-Roundtrip, Dialogfläche; ENV-Lesen und Startüberschreibung der Engine | `tools/playtest_options_test.cpp`, `tools/playtest_test.rb` |
+| Undo-Verlauf & Kürzel | Benannte Schritte, Sprung über mehrere, Fensterflächen; Kürzel-Katalog als Vertrag gegen `editor_main.cpp` | `tools/undo_history_test.cpp`, `tools/shortcut_catalog_test.cpp` |
+| Undo in F9/F11 | Schnappschuss mit Nebenteilen (Schalter/Variablen), Vertrag gegen beide Quellen | `tools/document_snapshot_test.cpp` |
+| Editor-Farben | 14 Marker-Farben, Standard = bisheriges Bild, Hex, COLORREF, nur Änderungen speichern | `tools/editor_colors_test.cpp` |
+| Geführter Erststart | Vier Schritte aus echten Daten erkannt, Öffnen nur wenn offen | `tools/first_run_test.cpp` |
+| Windows-Build-Wächter | Liest `editor_main.cpp` mit allen Repo-Headern wie der Compiler: Aufruf vor Deklaration, `static` nach `extern` | `tools/editor_linkage_test.cpp` |
+| Tooltips | 177 Erklärungen je Control und Fensterklasse, Kennungen als Vertrag gegen die Quellen, jedes Fenster hängt sie an | `tools/tooltip_test.cpp` |
+| Kontexthilfe (F1) | Je Fensterklasse ein Abschnitt, Vertrag: keine registrierte Klasse ohne Hilfe | `tools/help_context_test.cpp` |
 | Materialien/Dateien | Verlustfreier JSON-Baum, unter Windows Handle-Konflikte, Junctions und Hardlinks | `tools/material_test.cpp` |
-| Windows-Projektpfade | UTF-8/UTF-16, Projekt-/Kartenscan, F9-Datei-I/O, F4-Kindprozess | `tools/windows_path_test.cpp` (`-Test`) |
+| Windows-Projektpfade | UTF-8/UTF-16, Projekt-/Kartenscan, F9-Datei-I/O, F4-Kindprozess, Playtest-CLI (B8) | `tools/windows_path_test.cpp` (`-Test`) |
 | Windows-Karten/F9 | Echte Dateihandles, simulierte Bestätigungen, Konkurrenz, Unicode, Hardlinks und Junctions | `tools/document_store_test.cpp` (`-Test`) |
 | D3D11-WARP | Software-Renderer, Pixel, Projektwechsel und Atlas-/Terrainreferenzen | `tools/renderer_warp_test.cpp` (`-WarpTest`) |
 | Eingebettete Ruby-Brücke | Echter Editor-Boot, JSON-Erweiterungen, `fileutils`, isolierte Unicode-Laufzeit und WARP-Pixel | `tools/embedded_texture_test.cpp` (`-WarpTest`) |
@@ -277,7 +292,7 @@ game/
   data/              Vorlage-Daten (Karten, Datenbank, Prefabs, Scripte)
 projekte/<name>/     ein Projekt: data/ (Karten, Datenbank, Texturen), saves/
 tools/               Tests, Prüfer, Einmal-Skripte der Etappen
-docs/                architecture.md, BACKLOG.md, HANDOFF_Naechste_KI.md
+docs/                HANDOFF_Naechste_KI.md (Arbeitsdatei), architecture.md, BACKLOG.md
 ```
 
 ## Bedienung
@@ -299,7 +314,9 @@ Eigenschaften, Umbenennen, Neu und Löschen. Auf der Projektwurzel sind nur
 passende Aktionen verfügbar. Beim Wechsel werden offene Objekt-/Event-
 Eingaben und ungespeicherte Änderungen wie bisher abgefragt; bei Abbruch
 bleibt die alte Karte aktiv. **Strg+S** speichert sie über den vorhandenen
-Dateischutz. Objekt-Undo/Redo umfasst weiterhin keine Events oder Böden.
+Dateischutz. Undo/Redo umfasst die ganze Karte — auch Events, Seiten, Befehle
+und Böden (seit Z8); seit B9 hat jeder Schritt einen Namen und ist im Fenster
+„Verlauf" sichtbar.
 
 **NPCs, Events und Spielerstart:** Braune NPCs, Schilder und violette
 Eventpunkte können einzeln angeklickt werden; erst ein schneller Doppelklick
@@ -337,6 +354,10 @@ geprüft werden: [Anleitung](docs/WINDOWS_MAIN_LIVE_TEST.md).
 | Höhe malen | Linksklick = Berg, Shift+Klick = Senke, `+`/`-` = Pinselgröße |
 | R, Entf | Auswahl drehen (+30°), löschen |
 | Strg+Z / Strg+Y, Strg+S | Undo / Redo, Karte speichern |
+| Strg+Umschalt+H | Verlauf: benannte Undo-Schritte, Doppelklick springt bis zur Zeile |
+| F1 | Hilfe zum Fenster, das vorne ist (Hauptfenster: Bedienung; Dialog: Reiter „Dialoge“) |
+| Umschalt+F1 | Direkt zur Kürzel-Übersicht (F1, Reiter 2, mit Suche) |
+| Strg+Z / Strg+Y in F9 und F11 | Einträge und Listen-Operationen zurück; in Eingabefeldern bleibt das Undo des Feldes |
 | G, Esc, Enter | Raster umschalten, Auswahl aufheben, Eigenschaften übernehmen |
 | Doppelklick in der Objektliste | Kamera aufs Objekt richten |
 | PNG/BMP ins Fenster ziehen | Textur importieren |
@@ -465,6 +486,23 @@ Eingaben verhindern die gesamte gemeinsame Übernahme. Die Karte wird
 anschließend im Hauptfenster mit Strg+S gespeichert; mit Fokus im F6-Fenster
 ist das Tastenkürzel für das Hauptfenster abgeschaltet.
 
+**XP-Befehlsauswahl (Etappe 44):** Neben der Befehlstyp-ComboBox öffnet „XP…“
+einen Dialog mit drei Registerkarten wie RPG Maker XP (je zwei Spalten und zwei
+Abschnitten, 90 Befehle). Ein Klick wählt den Befehl, „Übernehmen“ stellt die
+ComboBox auf den passenden Event-String. 60 Befehle sind ausführbar verdrahtet;
+30 sind als „vorbereitet“ markiert und melden ihre Grenze, statt still in eine
+Karte geschrieben zu werden. Siehe [`docs/ROADMAP.md`](docs/ROADMAP.md) (A7).
+
+**XP-Einstellfenster & Bedienung (Etappe 45):** Jeder Befehl hat ein eigenes
+Einstellfenster mit genau seinen Feldern. Schalter und Variablen werden über eine
+nummerierte Liste 1..999 (mit Namen) gewählt, nicht eingetippt; Items/Helden/
+Truppen/… aus der Datenbank; Audio und Bilder über „Durchsuchen…“ aus einem Ordner
+(extern gewählte Dateien werden ins Projekt kopiert). In der Befehlsliste:
+Klick = auswählen, Doppelklick = Bearbeiten, Rechtsklick = Menü
+(Bearbeiten…/Einfügen…/Löschen). Leere Zweige zeigen eine anklickbare Leer-Zeile;
+Doppelklick auf eine Zweig-Kopfzeile (Dann/Sonst/…) oder Leer-Zeile fügt in genau
+diesen Zweig ein (Etappe 46). Siehe [`docs/ROADMAP.md`](docs/ROADMAP.md) (A7).
+
 Nur geänderte Felder werden geschrieben. Unberührte Zahlen, fehlende Felder,
 Zusatzdaten und verschachtelte Zweige bleiben erhalten. Alte Events ohne
 Seitenliste erscheinen zunächst als implizite Seite; erst neue Bedingungen
@@ -572,7 +610,28 @@ werden nicht automatisch umgestellt; für die Demo zieht
 
 ### Datenbank (F9)
 
-F9 übernimmt beim Reiter- oder Eintragswechsel nur geänderte Felder;
+Seit **Etappe 41** hat F9 alle **13 Register von RPG Maker XP** als echte
+Registerkarten (bei wenig Platz oder hoher DPI mehrzeilig) in XP-Reihenfolge:
+Helden, Klassen, Fertigkeiten, Items, Waffen, Rüstungen, Gegner, Truppen,
+Zustände, Animationen, Tilesets, Gemeinsame Events, System. Links die Liste,
+rechts das Formular in zwei Spalten; das Startgold steht unabhängig vom
+Register oben rechts. Die Hinweiszeile sagt pro Register, ob das Spiel die
+Daten schon liest: **Helden, Fertigkeiten, Items, Gegner, Truppen, Zustände
+und Gemeinsame Events** wirken im Spiel; **Klassen, Waffen, Rüstungen,
+Animationen, Tilesets und System** sind vorbereitet und werden vollständig
+gespeichert, aber noch nicht ausgewertet.
+
+**System** ist wie in XP ein einzelner Datensatz (keine Liste, kein
+Neu/Löschen) und liegt als Objekt `system` in `database.json` — Projektstart
+und Kartenbaum stehen weiterhin in `system.json`. **Gemeinsame Events** haben
+Nummer, Name, Auslöser, Schalter und ihre **Befehlsliste als JSON** direkt im
+Dialog; kaputtes JSON wird abgelehnt, ohne die Liste zu verändern.
+Auswahlfelder (Art, Ziel, Auslöser, Rüstungsplatz …) nennen ihre erlaubten
+Werte in der Beschriftung; ein unbekannter Altwert bleibt stehen und wird nur
+nach Rückfrage ersetzt. Details und Prüfanleitung: [`docs/ROADMAP.md`](docs/ROADMAP.md)
+(Abschnitt F9/B5) und [`docs/HANDOFF_Naechste_KI.md`](docs/HANDOFF_Naechste_KI.md).
+
+F9 übernimmt beim Register- oder Eintragswechsel nur geänderte Felder;
 unveränderte Zahlen, optionale Felder und unbekannte Zusatzdaten bleiben
 erhalten. Gold kann auch ohne ausgewählten Eintrag geändert werden. Ganze
 Zahlen werden exakt gespeichert; Kommazahlen akzeptieren Punkt oder Komma.
@@ -625,8 +684,14 @@ Spielstände liegen in `projekte/<name>/saves/slot1..3.json`.
 - [`docs/architecture.md`](docs/architecture.md) — Aufbau, Ruby-API, Etappen
 - [`docs/BACKLOG.md`](docs/BACKLOG.md) — offene Fehler und Grenzen, mit Symptom
   und betroffener Datei
-- [`docs/HANDOFF_Naechste_KI.md`](docs/HANDOFF_Naechste_KI.md) — Arbeitsregeln,
-  Etappen-Tabelle, bekannte Fallstricke
+- [`docs/HANDOFF_Naechste_KI.md`](docs/HANDOFF_Naechste_KI.md) — **die eine
+  Arbeitsdatei**: Stand, Auftragsliste, was nicht getestet werden konnte,
+  Nachprüfliste für Windows, Fallstricke
+- [`docs/ROADMAP.md`](docs/ROADMAP.md) — Etappen A/B/C: F9 mit 13 XP-Registern,
+  Event-Befehle nach den drei XP-Tabs, Engine-Ports. Die früheren
+  Etappen-Notizen (41–49) sind hier aufgegangen.
+- [`docs/XP_VERGLEICH.md`](docs/XP_VERGLEICH.md) — was XP kann, was Rune3D kann,
+  und wo Rune3D bewusst abweicht
 
 ## Arbeitsweise
 

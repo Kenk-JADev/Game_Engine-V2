@@ -56,7 +56,7 @@ module Rpg
                     choices: f('choices', :string_list),
                     cancel_index: f('cancel_index', :integer, required: false, default: -1, min: -1, max: 4),
                     cancel_behavior: f('cancel_behavior', :enum, required: false, default: 'cancel',
-                                       values: %w[cancel disabled]),
+                                       values: %w[cancel disabled branch]),
                     default_index: f('default_index', :integer, required: false, default: 0, min: 0, max: 3),
                     position: f('position', :enum, required: false, default: 'center',
                                 values: %w[left center right]),
@@ -69,7 +69,7 @@ module Rpg
           command('input_number', 103, 1, :dialog, :input_number,
                   fields: {
                     variable_id: f('variable_id', :ref, ref: 'variables'),
-                    digits: f('digits', :integer, required: false, default: 4, min: 1, max: 10)
+                    digits: f('digits', :integer, required: false, default: 4, min: 1, max: 8)
                   },
                   summary: 'Schreibt eine Zahleneingabe in eine Variable.')
 
@@ -141,8 +141,11 @@ module Rpg
                     to_id: f('to_id', :ref, ref: 'variables'),
                     operation: f('operation', :enum,
                                  values: %w[set add subtract multiply divide modulo]),
+                    # A7: neun Quellen wie im Editor (EVENT_SOURCES) und in
+                    # MapCheck. 'self' = bisheriger Wert der Zielvariable;
+                    # 'constant' ist der Katalog-Name für MapChecks 'const'.
                     source: f('source', :enum,
-                              values: %w[constant variable random item actor enemy other]),
+                              values: %w[constant variable random item self actor enemy character other]),
                     value: f('value', :number, required: false),
                     random_min: f('random_min', :integer, required: false, min: 0),
                     random_max: f('random_max', :integer, required: false, min: 0),
@@ -151,7 +154,10 @@ module Rpg
                     actor_id: f('actor_id', :actor_ref, required: false),
                     enemy_slot: f('enemy_slot', :enemy_slot, required: false),
                     other: f('other', :enum, required: false,
-                             values: %w[party_size gold steps timer])
+                             values: %w[party_size gold steps timer map_id]),
+                    # A7: Figur und XP-Wertname der Quelle (Held/Gegner/Figur/Zähler).
+                    character: f('character', :event_ref, required: false),
+                    param: f('param', :string, required: false, allow_empty: true)
                   },
                   summary: 'Verändert einen Bereich von Variablen aus einer typisierten Quelle.')
 
@@ -238,7 +244,9 @@ module Rpg
 
           command('set_event_location', 202, 2, :map, :event_location,
                   fields: character_target_fields.merge(
-                    x: f('x', :integer, min: 0), y: f('y', :integer, min: 0)
+                    x: f('x', :integer, min: 0), y: f('y', :integer, min: 0),
+                    # A7 (XP 202): Blickrichtung 2/4/6/8, leer = behalten.
+                    direction: f('direction', :enum, required: false, values: %w[2 4 6 8])
                   ),
                   summary: 'Setzt die Position eines Events oder des Spielers.')
 
@@ -339,7 +347,7 @@ module Rpg
 
           command('erase_picture', 235, 2, :picture, :picture,
                   fields: {
-                    picture_slot_id: f('picture_slot_id', :integer, min: 1, max: 100),
+                    picture_slot_id: f('picture_slot_id', :integer, min: 1, max: 50),
                     picture_key: f('picture_key', :key, key: 'pictures')
                   },
                   summary: 'Löscht ein Bild über Slot-ID.')
@@ -566,7 +574,7 @@ module Rpg
         def condition_fields
           {
             kind: f('kind', :enum,
-                    values: %w[switch variable self_switch timer actor enemy gold item weapon armor button script]),
+                    values: %w[switch variable self_switch timer actor enemy gold item weapon armor button script character]),
             switch_id: f('switch_id', :ref, ref: 'switches', required: false),
             variable_id: f('variable_id', :ref, ref: 'variables', required: false),
             comparator: f('comparator', :enum, required: false,
@@ -582,7 +590,11 @@ module Rpg
             armor_id: f('armor_id', :ref, ref: 'armors', required: false),
             button: f('button', :integer, required: false, min: 0, max: 255),
             script_key: f('script_key', :key, required: false, key: 'scripts'),
-            expression: f('expression', :string, required: false, allow_empty: true)
+            expression: f('expression', :string, required: false, allow_empty: true),
+            # A7 (XP 111, 13. Art): Figur und ihr Wert.
+            character: f('character', :event_ref, required: false),
+            param: f('param', :enum, required: false,
+                     values: %w[x y screen_x screen_y direction terrain_id])
           }
         end
 
@@ -595,7 +607,7 @@ module Rpg
 
         def picture_fields(include_motion:, include_position: true)
           fields = {
-            picture_slot_id: f('picture_slot_id', :integer, min: 1, max: 100),
+            picture_slot_id: f('picture_slot_id', :integer, min: 1, max: 50),
             picture_key: f('picture_key', :key, key: 'pictures')
           }
           if include_position

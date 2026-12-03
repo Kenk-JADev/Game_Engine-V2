@@ -194,7 +194,7 @@ end
 Party.setup(Database.database)
 
 puts '== Battle: Befehle =='
-check('Reihenfolge wie XP') { Battle::COMMANDS == %w[Angriff Fertigkeit Item Flucht] }
+check('Reihenfolge wie XP') { Battle::COMMANDS == %w[Angriff Fertigkeit Wache Item Flucht] }
 srand(1234)
 check('start(waldweg)') { Party.heal_all
 Battle.start('waldweg') }

@@ -5,6 +5,9 @@
 #  Partikel sind kleine Boxen (Gfx.box) mit Lebenszeit, Geschwindigkeit und
 #  Schwerkraft; das Verblassen passiert über die Grösse (Gfx.box hat kein
 #  Alpha). Update/Draw werden von main.rb pro Frame aufgerufen.
+#  C13: ein optionaler Texturname (`texture:`) macht daraus Textur-Partikel -
+#  die Box trägt dann die Textur (z. B. das `sheet` einer Animation), die
+#  Farbe tönt sie. Ohne Textur bleibt es beim farbigen Box-Partikel.
 #
 #  Kopflos testbar: ruby -I game/engine tools/effects_test.rb
 # ============================================================================
@@ -14,9 +17,14 @@ module Effects
 
   module_function
 
-  # Ausbruch von Partikeln an einem Punkt.
+  # Ausbruch von Partikeln an einem Punkt. `texture` (C13) ist ein optionaler
+  # Texturname: dann trägt jede Partikelbox diese Textur (z. B. das `sheet`
+  # einer Animation) statt nur einer Farbe. Ohne Textur bleibt es beim
+  # bisherigen farbigen Box-Partikel.
   def burst(x, y, z, color: 0xFFD866, count: 14, speed: 2.2, size: 0.14,
-            life: 0.7, gravity: 5.0)
+            life: 0.7, gravity: 5.0, texture: nil)
+    tex = texture.to_s.strip
+    tex = nil if tex.empty?
     count.times do
       winkel = rand * Math::PI * 2
       radial = rand
@@ -25,7 +33,8 @@ module Effects
                  vy: (0.5 + rand * 0.8) * speed * 0.6,
                  vz: Math.cos(winkel) * speed * radial,
                  life: life * (0.7 + rand * 0.6), max: life,
-                 size: size * (0.7 + rand * 0.6), color: color, grav: gravity }
+                 size: size * (0.7 + rand * 0.6), color: color, grav: gravity,
+                 texture: tex }
     end
   end
 
@@ -64,7 +73,14 @@ module Effects
     PARTS.each do |p|
       f = (p[:life] / p[:max]).clamp(0.0, 1.0)
       s = p[:size] * (0.2 + f * 0.8)   # schrumpfen = "verblassen"
-      Rune::Gfx.box(p[:x], p[:y], p[:z], s, s, s, p[:color], 0.0, 0.0, 0.0)
+      if p[:texture]
+        # C13: Textur-Partikel. Das 11. box-Argument ist der Texturname;
+        # ohne Kachelgröße (tile 0) liegt die ganze Textur einmal auf jeder
+        # Fläche (rohe UV). Die Farbe tönt die Textur wie bei jeder Texturbox.
+        Rune::Gfx.box(p[:x], p[:y], p[:z], s, s, s, p[:color], 0.0, 0.0, 0.0, p[:texture])
+      else
+        Rune::Gfx.box(p[:x], p[:y], p[:z], s, s, s, p[:color], 0.0, 0.0, 0.0)
+      end
     end
   end
 end

@@ -141,7 +141,20 @@ module Project
   def self.list = []
 end
 
+# Wetter-Attrappe mit der echten API (weather.rb): type/intensity/set. Die
+# XP-Szenen lesen sie über $game_screen.weather_type/weather_intensity
+# (Spriteset_Map#update), darum gehören sie zum Vertrag dieser Attrappe.
 module Weather
+  @type = 'kein'
+  @intensity = 0.0
+  def self.type = @type
+  def self.intensity = @intensity
+
+  def self.set(name, intensity = 1.0, _duration = 0.0)
+    @type = name.to_s
+    @intensity = intensity.to_f
+  end
+
   def self.load_map(_map); end
   def self.update(*_args); end
   def self.draw; end
@@ -186,6 +199,24 @@ require 'effects'
 require 'fade'
 require 'scripts'
 require 'rgss'
+require 'xp_boot'
+require 'xp_scenes'
+
+# S7: Der Default-Projektstart gehört den XP-Szenen (XP::Scene_Map). Der grosse
+# Teil dieses Tests prüft die Engine-Begegnungslogik und läuft darum gegen den
+# Engine-Fallback (ohne XP-Szenenquelle) - deterministisch und auch kopflos.
+# Am Dateiende wird dieselbe Welt mit XP-Quelle geprüft; volle XP-Szenen
+# sprengen auf ruby.wasm das Stacklimit, darum dort übersprungen (CRuby/CI
+# fährt sie). So sind beide Konfigurationen abgedeckt.
+$xp_szenen_quelle_aus = true
+class << XPBoot
+  alias_method :scene_sources_ohne_schalter, :scene_sources
+  def scene_sources(root = Rune::ROOT)
+    return [] if $xp_szenen_quelle_aus
+
+    scene_sources_ohne_schalter(root)
+  end
+end
 
 # Der Callback simuliert ein Script im Szenen-Frame. Mit aktivem Main-Fiber
 # läuft der über Scene_Map#main -> Graphics.update, nicht mehr über
@@ -648,6 +679,10 @@ check('gehaltenes Enter bestätigt weder Item noch Ziel mehrfach') do
   game_frame
   Rune::Input.keys = [:down]
   game_frame
+  Rune::Input.keys = []
+  game_frame
+  Rune::Input.keys = [:down]
+  game_frame
   Rune::Input.keys = [:enter]
   game_frame
   game_frame # Enter gehalten: Itemliste bleibt offen
@@ -672,7 +707,7 @@ check('Esc führt mit Loslassen von Itemziel über Itemliste zum Befehl zurück'
   prepare
   Party.find('arik').hp = 20
   Battle.start('waldweg', can_escape: false)
-  [:down, nil, :down, :enter, nil, :enter].each do |key|
+  [:down, nil, :down, nil, :down, :enter, nil, :enter].each do |key|
     Rune::Input.keys = key ? [key] : []
     game_frame
   end
@@ -700,7 +735,7 @@ check('Kampf-Item und HP überleben den JSON-Rundlauf mit Project-Attrappe') do
   Party.find('mira').hp = 0
   Battle.start('waldweg')
   Battle.enemies.each { |enemy| enemy.instance_variable_set(:@atk, 0) }
-  [:down, nil, :down, :enter, nil, :enter, :right, :enter].each do |key|
+  [:down, nil, :down, nil, :down, :enter, nil, :enter, :right, :enter].each do |key|
     Rune::Input.keys = key ? [key] : []
     game_frame
   end
@@ -835,7 +870,7 @@ check('misslungene Esc-Flucht verwirft vorgemerkte Items ohne Verbrauch') do
   Battle.singleton_class.send(:define_method, :rand) { 0.9 }
   Party.find('arik').hp = 20
   Battle.start('waldweg')
-  [:down, nil, :down, :enter, nil, :enter, nil, :enter].each do |key|
+  [:down, nil, :down, nil, :down, :enter, nil, :enter, nil, :enter].each do |key|
     Rune::Input.keys = key ? [key] : []
     game_frame
   end
@@ -1114,6 +1149,65 @@ check('der Spieler bleibt während des Textes eingefroren (F5)') do
   Game.interpreter.say(['Bitte stehen bleiben.'])
   game_frame(0.016)
   Rune::Simulation.paused && Game.interpreter.busy_text?
+end
+
+puts '== S7: Default-Projektstart mit XP-Szenenquelle =='
+if RUBY_PLATFORM.match?(/wasm|wasi/)
+  puts '  --   übersprungen auf ruby.wasm: volle XP-Szenen sprengen das Stacklimit'
+else
+  $xp_szenen_quelle_aus = false
+  XPBoot.instance_variable_set(:@scenes_loaded, false)
+  XPBoot.load_scenes!
+  XPBattleBridge.install!
+  Scripts.stop_main   # alter Fiber steckt in der Engine-Karte: neu starten
+  prepare
+
+  # Diagnosen nur im Fehlerfall ausgeben - sie haben die S8-Lücken gefunden
+  # (Weather-Attrappe, Figuren-API, Helden-API) und bleiben dafür nützlich.
+  def diag(text, ok)
+    puts "       #{text}" unless ok
+    ok
+  end
+
+  check('Default-Karte ist XP::Scene_Map aus den Defaultscripts') do
+    diag("szene: #{$scene.class}, quelle: #{Game.xp_szene_quelle?}, " \
+         "fiber: #{Scripts.main_active?}, issues: #{Issues.entries.inspect}",
+         $scene.is_a?(XP::Scene_Map) && Scripts.main_active?)
+  end
+  check('XP-Karte läuft ohne Skriptfehler') do
+    diag(Issues.entries.inspect, Issues.entries.empty?)
+  end
+
+  Rune::Input.keys = [:escape]
+  game_frame
+  esc_menu = !Game.instance_variable_get(:@menu).nil?
+  esc_diag = "menu: #{esc_menu}, szene: #{$scene.class}, issues: #{Issues.entries.inspect}"
+  Rune::Input.keys = []
+  game_frame
+  check('Esc gehört der XP-Karte: kein eingebautes Menü darüber') do
+    diag(esc_diag, !esc_menu)
+  end
+
+  # Der Esc-Check hat das eingebaute Menü geöffnet (Fallback nach Skriptfehler)
+  # bzw. die XP-Menüszene gesetzt. Für die Begegnung braucht es eine freie
+  # Karte: Menü zurücksetzen und den Fiber neu starten.
+  Game.menu_reset! if Game.respond_to?(:menu_reset!)
+  Scripts.stop_main
+  prepare
+  Game.map['encounters']['troops'] = ['waldweg']
+  counter(1)
+  step
+  kampf_ok = Battle.active? && $scene.class <= XP::Scene_Battle
+  kampf_diag = "kampf: #{Battle.active?}, szene: #{$scene.class}, " \
+               "zaehler: #{$game_player.encounter_count}, " \
+               "liste: #{$game_map.encounter_list.inspect}, " \
+               "issues: #{Issues.entries.inspect}"
+  check('Begegnung startet den Kampf und wechselt auf die XP-Kampfszene') do
+    diag(kampf_diag, kampf_ok)
+  end
+  check('Karten-Interpreter ist der der Engine (kein zweiter)') do
+    $game_system.map_interpreter.equal?(Game.interpreter)
+  end
 end
 
 puts($fail.zero? ? 'ENCOUNTER-TEST OK (0 Fehler)' : "ENCOUNTER-TEST FEHLGESCHLAGEN (#{$fail} Fehler)")

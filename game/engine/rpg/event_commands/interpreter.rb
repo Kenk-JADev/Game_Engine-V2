@@ -15,7 +15,13 @@ module Rpg
         def loop? = kind == :loop
       end
 
-      Wait = Data.define(:kind, :seconds)
+      # erneut: Der Befehl wird nach dem Warten nochmal gelesen (XP: ein
+      # blockierender Befehl liefert erst false, dann sein Ergebnis).
+      Wait = Data.define(:kind, :seconds, :erneut) do
+        def initialize(kind:, seconds: 0.0, erneut: false)
+          super(kind: kind, seconds: seconds, erneut: erneut)
+        end
+      end
 
       attr_reader :catalog, :ports, :registry, :dispatcher, :frames, :wait,
                   :random, :event_key
@@ -56,6 +62,34 @@ module Rpg
       def busy? = running? && !@wait.nil?
       def context = @frames.last&.context || @context
 
+      # Befehlszeiger des obersten Frames — XP nennt ihn @index. Nil, wenn
+      # kein Programm läuft. Zusammen mit call_stack ist der komplette
+      # Ausführungszustand von außen lesbar (Tests, Debugger, Editor).
+      def program_counter = @frames.last&.index
+      def depth = @frames.size
+      def wait_kind = @wait&.kind
+      def waiting? = !@wait.nil?
+
+      def current_command
+        frame = @frames.last
+        return nil unless frame
+
+        frame.commands[frame.index]
+      end
+
+      # Aufrufstapel: Programm, Blöcke, Schleifen und Common-Event-Aufrufe in
+      # der Reihenfolge ihrer Entstehung, jeweils mit eigenem Befehlszeiger.
+      def call_stack
+        @frames.map do |frame|
+          { kind: frame.kind, indent: frame.indent, index: frame.index,
+            commands: frame.commands.size, repeats: frame.repeats,
+            program_id: frame.context[:program_id],
+            common_event_id: frame.context[:common_event_id] }
+        end.freeze
+      end
+
+      def common_event_depth = @frames.count { |frame| frame.kind == :common }
+
       def update(delta_seconds = 0.0)
         return self unless running?
 
@@ -78,7 +112,16 @@ module Rpg
           command = frame.commands[frame.index]
           ergebnis = execute(command, frame)
           wende_an(ergebnis, frame, command)
-          break if @wait
+          if @wait
+            # XP (063 - Interpreter 1.rb) zählt den Wartebefehl schon im selben
+            # Update herunter: die Schleife läuft weiter und sieht im nächsten
+            # Durchgang "@wait_count > 0". Deshalb bekommt ein frisch gesetztes
+            # Warten das Delta dieses Updates ebenfalls ab.
+            tick_wait(delta_seconds.to_f)
+            break unless wait_ready?
+
+            @wait = nil
+          end
         end
         self
       end
@@ -127,7 +170,17 @@ module Rpg
         when :break_loop then break_loop
         when :exit_frame then exit_frame
         when :exit_all then beenden
-        when :wait then @wait = Wait.new(kind: ergebnis.value, seconds: ergebnis.data.fetch(:seconds, 0.0).to_f)
+        when :wait
+          # Wie XP (063 - Interpreter 1.rb: nach erfolgreichem Befehl
+          # "@index += 1"): Der Befehl ist ausgeführt, danach wird gewartet.
+          # Ohne diesen Schritt würde derselbe Wait-Befehl ewig neu starten
+          # und das Programm liefe nie zu Ende.
+          # Ausnahme erneut: Wahl/Zahl/Taste/Name liefern ihr Ergebnis erst,
+          # wenn das Fenster zu ist - dann wird derselbe Befehl nochmal gelesen.
+          wiederholen = ergebnis.data.fetch(:erneut, false)
+          frame.index += 1 unless wiederholen
+          @wait = Wait.new(kind: ergebnis.value, seconds: ergebnis.data.fetch(:seconds, 0.0).to_f,
+                           erneut: wiederholen)
         else frame.index += 1
         end
       end
@@ -219,7 +272,9 @@ module Rpg
       end
 
       def tick_wait(seconds)
-        @wait = Wait.new(kind: @wait.kind, seconds: [@wait.seconds - seconds, 0.0].max) if @wait.kind == :time
+        return unless @wait.kind == :time
+
+        @wait = Wait.new(kind: @wait.kind, seconds: [@wait.seconds - seconds, 0.0].max, erneut: @wait.erneut)
       end
 
       def wait_ready?

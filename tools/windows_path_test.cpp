@@ -233,6 +233,54 @@ int main(int argc, char** argv) {
           parse_game({L"Rune3D.exe", L"--project", L"--map", L"--map", L"--project"}, launch) &&
           launch.project == "--map" && launch.map == "--project" &&
           !parse_game({L"Rune3D.exe", L"--project", L"--map", L"ungewollt"}, launch));
+    // B8: Playtest-Optionen. Ohne sie bleibt alles wie bisher; jede Zusatz-
+    // option setzt ein Projekt voraus, Position braucht beide Achsen.
+    check("B8 ohne Optionen bleiben die neuen Felder unbelegt",
+          parse_game({L"Rune3D.exe", L"--project", L"A"}, launch) &&
+          !launch.has_start_x && !launch.has_start_z && !launch.has_start_yaw &&
+          !launch.show_title && !launch.debug && !launch.has_battle);
+    check("B8 Startposition wird als Text durchgereicht",
+          parse_game({L"Rune3D.exe", L"--project", L"A", L"--start-x", L"1.5",
+                      L"--start-z", L"-2"}, launch) &&
+          launch.has_start_x && launch.has_start_z && launch.start_x == "1.5" &&
+          launch.start_z == "-2");
+    check("B8 eine Achse allein wird abgewiesen",
+          !parse_game({L"Rune3D.exe", L"--project", L"A", L"--start-x", L"1"}, launch) &&
+          !parse_game({L"Rune3D.exe", L"--project", L"A", L"--start-z", L"1"}, launch));
+    check("B8 Blickrichtung, Titel, Debug und Kampf werden gelesen",
+          parse_game({L"Rune3D.exe", L"--project", L"A", L"--start-yaw", L"270",
+                      L"--debug", L"--battle", L"1"}, launch) &&
+          launch.has_start_yaw && launch.start_yaw == "270" && launch.debug &&
+          !launch.show_title && launch.has_battle && launch.battle == "1");
+    check("B8 Titelbild ist ein Schalter ohne Wert",
+          parse_game({L"Rune3D.exe", L"--project", L"A", L"--title"}, launch) &&
+          launch.show_title && !launch.debug);
+    check("B8 Unicode und Leerzeichen im Truppennamen bleiben exakt",
+          [&] {
+              std::string erwartet;
+              paths::to_utf8(L"Böse Wölfe", erwartet);
+              return parse_game({L"Rune3D.exe", L"--project", L"A", L"--battle",
+                                 L"Böse Wölfe"}, launch) && launch.battle == erwartet;
+          }());
+    check("B8 Zusatzoptionen ohne Projekt werden abgewiesen",
+          !parse_game({L"Rune3D.exe", L"--title"}, launch) &&
+          !parse_game({L"Rune3D.exe", L"--debug"}, launch) &&
+          !parse_game({L"Rune3D.exe", L"--battle", L"1"}, launch) &&
+          !parse_game({L"Rune3D.exe", L"--start-x", L"1", L"--start-z", L"2"}, launch));
+    check("B8 doppelte Optionen und leere Werte werden abgewiesen",
+          !parse_game({L"Rune3D.exe", L"--project", L"A", L"--title", L"--title"}, launch) &&
+          !parse_game({L"Rune3D.exe", L"--project", L"A", L"--debug", L"--debug"}, launch) &&
+          !parse_game({L"Rune3D.exe", L"--project", L"A", L"--battle", L"1",
+                       L"--battle", L"2"}, launch) &&
+          !parse_game({L"Rune3D.exe", L"--project", L"A", L"--start-x", L""}, launch) &&
+          !parse_game({L"Rune3D.exe", L"--project", L"A", L"--battle", L""}, launch) &&
+          !parse_game({L"Rune3D.exe", L"--project", L"A", L"--battle"}, launch));
+    check("B8 Kampf-Test und Titelbild schließen sich aus",
+          !parse_game({L"Rune3D.exe", L"--project", L"A", L"--title", L"--battle", L"1"}, launch) &&
+          !parse_game({L"Rune3D.exe", L"--project", L"A", L"--battle", L"1", L"--title"}, launch));
+    check("B8 ein optionsähnlicher Truppenname bleibt ein Wert",
+          parse_game({L"Rune3D.exe", L"--project", L"A", L"--battle", L"--title"}, launch) &&
+          launch.battle == "--title" && !launch.show_title);
     check("Karten-ID wird als Dateiname mit .json validiert, nicht als nackte Komponente",
           cli::valid_map_id(L"karte.") && cli::valid_map_id(L"karte ") &&
           cli::valid_map_id(std::wstring(250, L'a')) && !cli::valid_map_id(std::wstring(251, L'a')) &&

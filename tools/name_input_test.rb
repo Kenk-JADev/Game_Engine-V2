@@ -168,8 +168,10 @@ check('Abbruch lässt den alten Namen stehen') do
 end
 check('Abbruch gesperrt: Fenster bleibt offen und meldet') do
   NameInput.start('arik', cancel: false)
-  NameInput.abbruch == false && NameInput.active? && NameInput.meldung.include?('gesperrt')
+  ergebnis = NameInput.abbruch == false && NameInput.active? &&
+             NameInput.meldung.include?('gesperrt')
   NameInput.close
+  ergebnis
 end
 
 puts '== Spielstand =='
@@ -286,7 +288,7 @@ check('UI.name_input übernimmt mit Enter und schließt') do
 end
 Rune::Input.setze!([])
 
-check('alle 73 Befehlstypen im Register der Prüfung') { MapCheck::CMD_TYPES.size == 73 }
+check('alle 104 Befehlstypen im Register der Prüfung') { MapCheck::CMD_TYPES.size == 104 }
 
 puts($fail.zero? ? 'ALLE CHECKS GRUEN' : "#{$fail} CHECK(S) FEHLGESCHLAGEN")
 exit($fail.zero? ? 0 : 1)

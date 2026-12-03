@@ -65,9 +65,13 @@ struct MainWindowLayout {
     int map_height = 0; // tatsächlich verfügbare Höhe in Pixeln
 };
 
+// B1: Die Aufteilung darf gespeichert werden. wanted_left/wanted_right sind
+// logische 96-dpi-Pixel (0 = Prozentregel wie bisher); inspector_visible=false
+// blendet die rechte Spalte aus und gibt die Breite dem Viewport.
 inline MainWindowLayout main_window_layout(int width, int height, int toolbar_height,
                                            int status_height, int wanted_map_height,
-                                           unsigned dpi) {
+                                           unsigned dpi, int wanted_left,
+                                           int wanted_right, bool inspector_visible) {
     MainWindowLayout out;
     const int w = main_layout_size(width), h = main_layout_size(height);
     const auto s = [dpi](int n) { return main_layout_scale(n, dpi); };
@@ -78,6 +82,11 @@ inline MainWindowLayout main_window_layout(int width, int height, int toolbar_he
 
     int left = std::clamp(w * 16 / 100, s(214), s(280));
     int right = std::clamp(w * 19 / 100, s(258), s(340));
+    // Gespeicherte Wunschbreiten schlagen die Prozentregel, bleiben aber im
+    // Fenster: der Viewport behält immer seine Mindestbreite.
+    if (wanted_left > 0) left = s(wanted_left);
+    if (wanted_right > 0) right = s(wanted_right);
+    if (!inspector_visible) right = 0;
     const int min_view = s(140);
     if (static_cast<std::int64_t>(left) + right + min_view > w) {
         // Wenn der Monitor kleiner als die bevorzugten Mindestmaße ist,
@@ -86,6 +95,11 @@ inline MainWindowLayout main_window_layout(int width, int height, int toolbar_he
         const std::int64_t sum = static_cast<std::int64_t>(left) + right;
         left = sum ? static_cast<int>(static_cast<std::int64_t>(budget) * left / sum) : 0;
         right = budget - left;
+        // Ausgeblendeter Inspektor bleibt ausgeblendet, auch auf schmalen Schirmen.
+        if (!inspector_visible) {
+            left = std::min(left, budget);
+            right = 0;
+        }
     }
     out.viewport = {left, top, std::max(0, w - left - right), available};
     out.inspector = {w - right, top, right, available};
@@ -125,6 +139,14 @@ inline MainWindowLayout main_window_layout(int width, int height, int toolbar_he
     const int tree_bottom = std::max(tree_y, bottom - std::min(s(6), bottom - tree_y));
     out.maps_tree = {padding, tree_y, inner_w, tree_bottom - tree_y};
     return out;
+}
+
+// Bisherige Fassung: automatische Breiten, Inspektor sichtbar.
+inline MainWindowLayout main_window_layout(int width, int height, int toolbar_height,
+                                           int status_height, int wanted_map_height,
+                                           unsigned dpi) {
+    return main_window_layout(width, height, toolbar_height, status_height,
+                              wanted_map_height, dpi, 0, 0, true);
 }
 
 // Die Wunschhöhe bleibt bei Fensterverkleinerung erhalten. Nur ein echter

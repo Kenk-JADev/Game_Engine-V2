@@ -3,7 +3,9 @@
 // darf ein unberührtes, möglicherweise extrem großes tile nicht ersetzen.
 #include "editor/map_props_form.h"
 
+#include <cmath>
 #include <cstddef>
+#include <string>
 
 namespace rune::editor {
 
@@ -73,38 +75,58 @@ struct TileFormEdit {
     JsonValue value;
 };
 
+// B7: `blend_before`/`blend_after` sind die Übergangsbreite in Metern. Beide
+// leer (Standard) heißt "nicht angefasst" - alte Aufrufer bleiben unverändert.
 inline TileFormEdit tile_form_prepare(const JsonValue* old, const std::string& texture_before,
                                       const std::string& texture_after, const std::string& tile_before,
-                                      const std::string& tile_after) {
+                                      const std::string& tile_after,
+                                      const std::string& blend_before = std::string(),
+                                      const std::string& blend_after = std::string()) {
     TileFormEdit edit;
     const bool texture_changed = texture_before != texture_after;
     const bool tile_changed = tile_before != tile_after;
+    const bool blend_changed = !blend_after.empty() && blend_before != blend_after;
     if (texture_changed && !world::terrain_valid_texture_name(texture_after)) {
         edit.ok = false; edit.error = "Ungültiger oder zu langer Texturname."; return edit;
     }
     if (old && !old->is_obj()) {
         edit.ok = false; edit.error = "terrain ist kein Objekt; Altdaten bleiben erhalten."; return edit;
     }
-    if (!texture_changed && !tile_changed) return edit;
+    if (!texture_changed && !tile_changed && !blend_changed) return edit;
     const JsonValue* old_texture = old ? old->find("texture") : nullptr;
     const JsonValue* old_tile = old ? old->find("tile") : nullptr;
+    const JsonValue* old_blend = old ? old->find("blend") : nullptr;
     if ((texture_changed && old && !preview_unique(*old, "texture")) ||
-        (tile_changed && old && !preview_unique(*old, "tile"))) {
-        edit.ok = false; edit.error = "Mehrfach vorhandene texture-/tile-Schlüssel bleiben geschützt."; return edit;
+        (tile_changed && old && !preview_unique(*old, "tile")) ||
+        (blend_changed && old && !preview_unique(*old, "blend"))) {
+        edit.ok = false; edit.error = "Mehrfach vorhandene texture-/tile-/blend-Schlüssel bleiben geschützt."; return edit;
     }
     double tile = 0.0;
     if (tile_changed && (!map_props_number(tile_after, tile) || !world::terrain_valid_tile(tile))) {
         edit.ok = false; edit.error = "Kachelgröße muss zwischen 0.01 und 10000 liegen."; return edit;
     }
+    double blend = 0.0;
+    if (blend_changed && (!map_props_number(blend_after, blend) || !std::isfinite(blend) ||
+                          blend < 0.0 || blend > static_cast<double>(world::TERRAIN_BLEND_MAX))) {
+        edit.ok = false;
+        edit.error = "Übergangsbreite muss zwischen 0 und " +
+                     std::to_string(static_cast<int>(world::TERRAIN_BLEND_MAX)) + " Metern liegen.";
+        return edit;
+    }
     edit.replaces_invalid =
         (texture_changed && old_texture && !old_texture->is_null() &&
          (!old_texture->is_str() || !world::terrain_valid_texture_name(old_texture->str))) ||
         (tile_changed && old_tile && !old_tile->is_null() &&
-         (!old_tile->is_num() || !world::terrain_valid_tile(old_tile->number())));
+         (!old_tile->is_num() || !world::terrain_valid_tile(old_tile->number()))) ||
+        (blend_changed && old_blend && !old_blend->is_null() &&
+         (!old_blend->is_num() || !std::isfinite(old_blend->number()) ||
+          old_blend->number() < 0.0 ||
+          old_blend->number() > static_cast<double>(world::TERRAIN_BLEND_MAX)));
     edit.value = old ? *old : JsonValue::make_obj();
     if (texture_changed) edit.value.set("texture", JsonValue::make_str(texture_after));
     if (tile_changed) edit.value.set("tile", JsonValue::make_num(tile, false));
-    edit.changed = texture_changed || tile_changed;
+    if (blend_changed) edit.value.set("blend", JsonValue::make_num(blend, false));
+    edit.changed = texture_changed || tile_changed || blend_changed;
     return edit;
 }
 

@@ -1,8 +1,10 @@
 // Kopfloser Test der echten Geländegenerierung (keine Win32/D3D-Abhängigkeit).
 #include "world/terrain.h"
+#include "world/terrain_blend.h"
 
 #include <algorithm>
 #include <cmath>
+#include <cstddef>
 #include <cstdio>
 #include <cstdint>
 #include <limits>
@@ -194,6 +196,121 @@ int main() {
           !t.generate_splat(240, 240, 512, 7, 0, "gras", many_splats, atlas) && empty(t));
     t.clear();
     check("clear entfernt Terrain und Pinsel", empty(t) && t.generate(240, 120, 64, 7, 0) && t.height_at(0, 0) == 0);
+
+    // B7: weiche Boden-Übergänge statt harter Splat-Ränder.
+    std::puts("== B7: weiche Boden-Übergänge ==");
+    {
+        AtlasInfo a;
+        a.valid = true; a.cols = 2; a.rows = 1;
+        a.cell_of["gras"] = 0; a.cell_of["weg"] = 1;
+        const std::vector<SplatRect> f{{-10, -10, 20, 20, "weg"}};
+        // Abstand zur Kante: innen positiv, außen negativ.
+        check("Kantenabstand ist innen positiv und außen negativ",
+              terrain_splat_depth(0, 0, f[0]) == 10.0f &&
+              terrain_splat_depth(-10, 0, f[0]) == 0.0f &&
+              terrain_splat_depth(-12, 0, f[0]) == -2.0f);
+        // Gewicht: ganz außen 0, auf der Kante 0.5, ganz innen 1.
+        check("Übergangsgewicht wächst weich über die Kante",
+              terrain_blend_weight(-1.0f, 1.0f) == 0.0f &&
+              terrain_blend_weight(0.0f, 1.0f) == 0.5f &&
+              terrain_blend_weight(1.0f, 1.0f) == 1.0f &&
+              terrain_blend_weight(0.25f, 1.0f) > 0.5f &&
+              terrain_blend_weight(-0.25f, 1.0f) < 0.5f);
+        check("ohne Breite bleibt es hart",
+              terrain_blend_weight(0.1f, 0.0f) == 1.0f &&
+              terrain_blend_weight(-0.1f, 0.0f) == 0.0f);
+        check("Übergangsbreite wird geklemmt und Unfug verworfen",
+              terrain_blend_width(-1.0f) == 0.0f && terrain_blend_width(INFINITY) == 0.0f &&
+              terrain_blend_width(1.5f) == 1.5f &&
+              terrain_blend_width(99.0f) == TERRAIN_BLEND_MAX);
+
+        // Weit innen und weit außen gibt es nichts zu mischen.
+        const TerrainBlend innen = terrain_blend_at(0, 0, 0, f, a, 1.0f);
+        const TerrainBlend aussen = terrain_blend_at(-40, 0, 0, f, a, 1.0f);
+        check("Flächeninneres und Außenraum bleiben bei einer Zelle",
+              innen.cell_a == 1 && innen.cell_b == 1 && innen.weight == 0.0f &&
+              aussen.cell_a == 0 && aussen.cell_b == 0 && aussen.weight == 0.0f);
+        // Direkt auf der Kante: halb/halb zwischen Untergrund und Fläche.
+        const TerrainBlend kante = terrain_blend_at(-10, 0, 0, f, a, 1.0f);
+        check("an der Kante mischen Untergrund und Fläche je zur Hälfte",
+              kante.cell_a == 0 && kante.cell_b == 1 && kante.weight == 0.5f && kante.mixed());
+        const TerrainBlend knapp_daneben = terrain_blend_at(-10.25f, 0, 0, f, a, 1.0f);
+        check("knapp außerhalb der Kante dominiert der Untergrund",
+              knapp_daneben.cell_a == 0 && knapp_daneben.cell_b == 1 &&
+              knapp_daneben.weight < 0.5f && knapp_daneben.weight > 0.0f);
+        // Ohne Breite entscheidet die harte Regel (Punkt innerhalb = Fläche).
+        const TerrainBlend hart_innen = terrain_blend_at(-9.9f, 0, 0, f, a, 0.0f);
+        const TerrainBlend hart_aussen = terrain_blend_at(-10.1f, 0, 0, f, a, 0.0f);
+        check("ohne Breite gilt die bisherige harte Regel",
+              hart_innen.cell_a == 1 && hart_innen.weight == 0.0f &&
+              hart_aussen.cell_a == 0 && hart_aussen.weight == 0.0f);
+        // Gleiche Textur beidseits: kein Mischen nötig.
+        const std::vector<SplatRect> gleich{{-10, -10, 20, 20, "gras"}};
+        const TerrainBlend gleiche_tex = terrain_blend_at(-10, 0, 0, gleich, a, 1.0f);
+        check("gleiche Textur beidseits mischt nicht",
+              gleiche_tex.weight == 0.0f && gleiche_tex.cell_a == 0);
+        // Die oberste Fläche gewinnt, der Untergrund ist die darunter.
+        const std::vector<SplatRect> zwei{{-20, -20, 40, 40, "weg"}, {-10, -10, 20, 20, "gras"}};
+        const TerrainBlend oben = terrain_blend_at(-10, 0, 0, zwei, a, 1.0f);
+        check("die oberste Fläche mischt gegen den Untergrund darunter",
+              oben.cell_a == 1 && oben.cell_b == 0 && oben.weight == 0.5f);
+        check("unbekannte Flächentextur fällt auch beim Mischen auf die Basis",
+              terrain_blend_at(-10, 0, 0, std::vector<SplatRect>{{-10, -10, 20, 20, "fehlt"}},
+                               a, 1.0f).cell_b == 0);
+        check("unendliche Punkte mischen nicht",
+              terrain_blend_at(INFINITY, 0, 0, f, a, 1.0f).weight == 0.0f);
+    }
+    {
+        // Der echte Mesh-Aufbau: gleiche Quad-Zahl, aber Vertices an der Kante
+        // tragen zwei Zellen und ein Gewicht.
+        AtlasInfo a;
+        a.valid = true; a.cols = 2; a.rows = 1;
+        a.cell_of["gras"] = 0; a.cell_of["weg"] = 1;
+        const std::vector<SplatRect> f{{-10, -10, 20, 20, "weg"}};
+        Terrain hart, weich;
+        check("weiches Splat-Mesh entsteht mit derselben Quad-Zahl",
+              hart.generate_splat(240, 120, 64, 7, 18, "gras", f, a, 0.0f) &&
+              weich.generate_splat(240, 120, 64, 7, 18, "gras", f, a, 4.0f) &&
+              hart.vertices().size() == weich.vertices().size() &&
+              hart.indices().size() == weich.indices().size() && finite_mesh(weich));
+        std::size_t gemischt = 0, hart_mischung = 0;
+        for (const auto& v : weich.vertices()) if (v.blend > 0.0f) ++gemischt;
+        for (const auto& v : hart.vertices()) if (v.blend > 0.0f) ++hart_mischung;
+        check("nur das weiche Mesh trägt Mischgewichte", gemischt > 0 && hart_mischung == 0);
+        bool alle_gueltig = true;
+        for (const auto& v : weich.vertices()) {
+            if (v.blend <= 0.0f) continue;
+            if (!(v.blend > 0.0f && v.blend < 1.0f)) alle_gueltig = false;
+            if (!(v.uv2[0] >= 0.0f && v.uv2[0] <= 1.0f && v.uv2[1] >= 0.0f && v.uv2[1] <= 1.0f))
+                alle_gueltig = false;
+        }
+        check("Mischgewichte liegen zwischen 0 und 1, zweite UV im Atlas", alle_gueltig);
+        // Die Höhenform darf sich durch das Mischen nicht ändern.
+        check("Mischen ändert die Höhenform nicht",
+              hart.height_at(3, -4) == weich.height_at(3, -4));
+        // Ohne Übergangsbreite bleibt der alte Stand bytegleich.
+        Terrain wieder;
+        check("Breite 0 ist der bisherige Stand",
+              wieder.generate_splat(240, 120, 64, 7, 18, "gras", f, a) &&
+              wieder.vertices().size() == hart.vertices().size() &&
+              wieder.vertices()[100].uv[0] == hart.vertices()[100].uv[0] &&
+              wieder.vertices()[100].blend == 0.0f);
+    }
+
+    // B7: Das Vertexformat muss zu den InputLayout-Offsets im Renderer passen
+    // (POSITION 0, NORMAL 12, COLOR 24, TEXCOORD0 36, TEXCOORD1 44, TEXCOORD2 52).
+    // Der Shader kann hier nicht kompiliert werden - die Offsets schon.
+    {
+        using gfx::MeshVertex;
+        check("Vertexformat passt zum InputLayout des Renderers",
+              offsetof(MeshVertex, pos) == 0 && offsetof(MeshVertex, nrm) == 12 &&
+              offsetof(MeshVertex, col) == 24 && offsetof(MeshVertex, uv) == 36 &&
+              offsetof(MeshVertex, uv2) == 44 && offsetof(MeshVertex, blend) == 52 &&
+              sizeof(MeshVertex) == 56);
+        const MeshVertex leer{};
+        check("ein Mesh ohne Übergang mischt nicht",
+              leer.blend == 0.0f && leer.uv2[0] == 0.0f && leer.uv2[1] == 0.0f);
+    }
 
     std::printf("\n%d Terrain-Checks, %d Fehler\n", count, failures);
     std::puts(failures ? "TERRAIN-TEST FEHLGESCHLAGEN" : "TERRAIN-TEST OK");

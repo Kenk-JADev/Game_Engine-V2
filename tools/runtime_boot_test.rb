@@ -380,7 +380,9 @@ if ARGV[0] == '--playtest-child'
           Battle.enemies.each { |enemy| enemy.instance_variable_set(:@atk, 0) }
           frame.call(:down)   # Fertigkeit
           frame.call(nil)
-          frame.call(:down)   # Item (dritter Befehl seit 20a)
+          frame.call(:down)   # Wache (A6)
+          frame.call(nil)
+          frame.call(:down)   # Item (vierter Befehl seit A6)
           frame.call(:enter)
           frame.call(:enter)  # gehalten: keine zweite Bestätigung
           held_item = Battle.phase == :item && Battle.actions.empty?
@@ -677,11 +679,28 @@ Dir.mktmpdir('rune-laufzeit-') do |root|
         runtime_frame(0.016)
         Rune::Input.keys = []
         scene = Game.instance_variable_get(:@scene)
-        Game.instance_variable_get(:@mode) == :game && $scene.is_a?(Scene_Map) &&
+        # Die Vorlage scripts.json trägt alle 90 XP-Defaults. Damit lädt ein
+        # gepacktes Spiel (nur game/, kein XP-Defaultscript/) die XP-Szenen aus
+        # der Projekt-JSON - wie XP aus Scripts.rxdata. Die Startkarte ist dann
+        # XP::Scene_Map, ohne XP-Quelle bleibt es die Engine-Scene_Map.
+        karte_ok = if Game.xp_szene_quelle?
+                     defined?(XP::Scene_Map) && $scene.is_a?(XP::Scene_Map)
+                   else
+                     $scene.is_a?(Scene_Map)
+                   end
+        Game.instance_variable_get(:@mode) == :game && karte_ok &&
           Game.map_id == 'dorf' && scene.root.children.any? { |n| n.name.start_with?('ed_') } &&
           Rune::Physics.solid_count.positive? && Game.events.size == 6 && Rune::Input.captured?
       ensure
         Rune::Input.keys = []
+      end
+      check('gepacktes Spiel holt die XP-Defaults aus scripts.json (ohne XP-Defaultscript/)') do
+        # Das Paket enthält nur game/ - keine XP-Defaultscript/ im Repo. Die
+        # 90 Defaults müssen aus der Projekt-JSON kommen, sonst wäre ein
+        # ausgeliefertes Spiel ohne XP-Oberfläche. Erst der Spielstart ruft
+        # RGSS.setup -> XPBoot.load! (der Titel-Zweig kehrt vorher zurück).
+        !File.directory?(File.join(root, 'XP-Defaultscript')) &&
+          XPBoot.loaded? && XPBoot.scenes_loaded? && Scripts.main_code?
       end
       check('F4 im echten Spiel-Tick ändert weder Editorzustand noch Kartendatei') do
         map_path = File.join(Project.data_path('dorf'), 'maps', 'dorf.json')

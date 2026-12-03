@@ -88,7 +88,7 @@ class Game_Battler
     # When missing
     else
       # Set damage to "Miss"
-      self.damage = "Miss"
+      self.damage = $data_system.words.miss
       # Clear critical flag
       self.critical = false
     end
@@ -186,13 +186,13 @@ class Game_Battler
         # If state is unchanged
         unless @state_changed
           # Set damage to "Miss"
-          self.damage = "Miss"
+          self.damage = $data_system.words.miss
         end
       end
     # If miss occurs
     else
       # Set damage to "Miss"
-      self.damage = "Miss"
+      self.damage = $data_system.words.miss
     end
     # If not in battle
     unless $game_temp.in_battle
@@ -299,14 +299,14 @@ class Game_Battler
           # If state is unchanged
           unless @state_changed
             # Set damage to "Miss"
-            self.damage = "Miss"
+            self.damage = $data_system.words.miss
           end
         end
       end
     # If miss occurs
     else
       # Set damage to "Miss"
-      self.damage = "Miss"
+      self.damage = $data_system.words.miss
     end
     # If not in battle
     unless $game_temp.in_battle

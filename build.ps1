@@ -397,6 +397,41 @@ if ($Test) {
     & $WorkflowTestExe
     if ($LASTEXITCODE -ne 0) { throw 'Editor-Arbeitsablauftest fehlgeschlagen' }
 
+    Write-Step 'Editor-Einstellungen und Aufteilung portabel prüfen (B1/B9) ...'
+    $SettingsTestExe = Join-Path $BuildDir 'editor_settings_test.exe'
+    $SettingsTestFlags = @(
+        '-std=c++20', '-O1', '-Wall', '-Wextra', '-Werror', '-Wno-unused-parameter',
+        '-Wno-missing-field-initializers',
+        "-I$ProjectRoot\src", "$ProjectRoot\src\editor\json.cpp",
+        "$ProjectRoot\tools\editor_settings_test.cpp", '-o', $SettingsTestExe
+    )
+    & $Gcc @SettingsTestFlags
+    if ($LASTEXITCODE -ne 0) { throw 'editor_settings_test.exe konnte nicht gebaut werden' }
+    & $SettingsTestExe
+    if ($LASTEXITCODE -ne 0) { throw 'Editor-Einstellungstest fehlgeschlagen' }
+
+    Write-Step 'Log-Ringpuffer portabel prüfen (B8) ...'
+    $LogBufferTestExe = Join-Path $BuildDir 'log_buffer_test.exe'
+    $LogBufferTestFlags = @(
+        '-std=c++20', '-O1', '-Wall', '-Wextra', '-Werror', '-Wno-unused-parameter',
+        "-I$ProjectRoot\src", "$ProjectRoot\tools\log_buffer_test.cpp", '-o', $LogBufferTestExe
+    )
+    & $Gcc @LogBufferTestFlags
+    if ($LASTEXITCODE -ne 0) { throw 'log_buffer_test.exe konnte nicht gebaut werden' }
+    & $LogBufferTestExe
+    if ($LASTEXITCODE -ne 0) { throw 'Log-Ringpuffer-Test fehlgeschlagen' }
+
+    Write-Step 'MapCheck-Regelkatalog portabel prüfen (B8) ...'
+    $IssueRulesTestExe = Join-Path $BuildDir 'issue_rules_test.exe'
+    $IssueRulesTestFlags = @(
+        '-std=c++20', '-O1', '-Wall', '-Wextra', '-Werror', '-Wno-unused-parameter',
+        "-I$ProjectRoot\src", "$ProjectRoot\tools\issue_rules_test.cpp", '-o', $IssueRulesTestExe
+    )
+    & $Gcc @IssueRulesTestFlags
+    if ($LASTEXITCODE -ne 0) { throw 'issue_rules_test.exe konnte nicht gebaut werden' }
+    & $IssueRulesTestExe
+    if ($LASTEXITCODE -ne 0) { throw 'MapCheck-Regelkatalog-Test fehlgeschlagen' }
+
     Write-Step 'Echtes Terrain kopflos bauen und prüfen ...'
     $TerrainTestExe = Join-Path $BuildDir 'terrain_test.exe'
     $TerrainTestFlags = @(
@@ -410,6 +445,78 @@ if ($Test) {
     if ($LASTEXITCODE -ne 0) { throw 'terrain_test.exe konnte nicht gebaut werden' }
     & $TerrainTestExe
     if ($LASTEXITCODE -ne 0) { throw 'C++-Terrain-Test fehlgeschlagen' }
+
+    Write-Step 'Tileset-Raster und Grafik-Asset-Browser prüfen (B7) ...'
+    $TilesetTestExe = Join-Path $BuildDir 'tileset_test.exe'
+    $TilesetTestFlags = @(
+        '-std=c++20', '-O1', '-Wall', '-Wextra', '-Werror', '-Wno-unused-parameter',
+        "-I$ProjectRoot\src",
+        "$ProjectRoot\tools\tileset_test.cpp",
+        '-o', $TilesetTestExe
+    )
+    & $Gcc @TilesetTestFlags
+    if ($LASTEXITCODE -ne 0) { throw 'tileset_test.exe konnte nicht gebaut werden' }
+    & $TilesetTestExe
+    if ($LASTEXITCODE -ne 0) { throw 'C++-Tileset-/Asset-Test fehlgeschlagen' }
+
+    Write-Step 'Playtest-Optionen prüfen (B8) ...'
+    $PlaytestOptExe = Join-Path $BuildDir 'playtest_options_test.exe'
+    $PlaytestOptFlags = @(
+        '-std=c++20', '-O1', '-Wall', '-Wextra', '-Werror', '-Wno-unused-parameter',
+        "-I$ProjectRoot\src", "$ProjectRoot\src\editor\json.cpp",
+        "$ProjectRoot\tools\playtest_options_test.cpp",
+        '-o', $PlaytestOptExe
+    )
+    & $Gcc @PlaytestOptFlags
+    if ($LASTEXITCODE -ne 0) { throw 'playtest_options_test.exe konnte nicht gebaut werden' }
+    & $PlaytestOptExe
+    if ($LASTEXITCODE -ne 0) { throw 'C++-Playtest-Optionen-Test fehlgeschlagen' }
+
+    Write-Step 'Undo-Verlauf und Kürzel-Übersicht prüfen (B9) ...'
+    $UndoHistExe = Join-Path $BuildDir 'undo_history_test.exe'
+    $UndoHistFlags = @(
+        '-std=c++20', '-O1', '-Wall', '-Wextra', '-Werror', '-Wno-unused-parameter',
+        "-I$ProjectRoot\src", "$ProjectRoot\tools\undo_history_test.cpp",
+        '-o', $UndoHistExe
+    )
+    & $Gcc @UndoHistFlags
+    if ($LASTEXITCODE -ne 0) { throw 'undo_history_test.exe konnte nicht gebaut werden' }
+    & $UndoHistExe
+    if ($LASTEXITCODE -ne 0) { throw 'C++-Undo-Verlauf-Test fehlgeschlagen' }
+
+    $ShortcutExe = Join-Path $BuildDir 'shortcut_catalog_test.exe'
+    $ShortcutFlags = @(
+        '-std=c++20', '-O1', '-Wall', '-Wextra', '-Werror', '-Wno-unused-parameter',
+        "-I$ProjectRoot\src", "$ProjectRoot\tools\shortcut_catalog_test.cpp",
+        '-o', $ShortcutExe
+    )
+    & $Gcc @ShortcutFlags
+    if ($LASTEXITCODE -ne 0) { throw 'shortcut_catalog_test.exe konnte nicht gebaut werden' }
+    & $ShortcutExe $ProjectRoot
+    if ($LASTEXITCODE -ne 0) { throw 'C++-Kürzel-Katalog-Test fehlgeschlagen' }
+
+    Write-Step 'Dokument-Undo, Farben, Erststart, Tooltips und Kontexthilfe prüfen (B9) ...'
+    foreach ($case in @(
+        @{ Name = 'document_snapshot_test'; Args = @($ProjectRoot) },
+        @{ Name = 'editor_colors_test';     Args = @($ProjectRoot) },
+        @{ Name = 'first_run_test';         Args = @() },
+        @{ Name = 'editor_linkage_test';    Args = @($ProjectRoot) },
+        @{ Name = 'tooltip_test';           Args = @($ProjectRoot) },
+        @{ Name = 'help_context_test';      Args = @($ProjectRoot) },
+        @{ Name = 'dialog_layout_test';     Args = @($ProjectRoot) }
+    )) {
+        $exe = Join-Path $BuildDir ($case.Name + '.exe')
+        $flags = @(
+            '-std=c++20', '-O1', '-Wall', '-Wextra', '-Werror', '-Wno-unused-parameter',
+            '-Wno-missing-field-initializers',
+            "-I$ProjectRoot\src", "$ProjectRoot\src\editor\json.cpp",
+            "$ProjectRoot\tools\$($case.Name).cpp", '-o', $exe
+        )
+        & $Gcc @flags
+        if ($LASTEXITCODE -ne 0) { throw "$($case.Name).exe konnte nicht gebaut werden" }
+        & $exe @($case.Args)
+        if ($LASTEXITCODE -ne 0) { throw "C++-Test $($case.Name) fehlgeschlagen" }
+    }
 
     Write-Step 'WAV-Leser und Pitch prüfen (Etappe 21) ...'
     $WavTestExe = Join-Path $BuildDir 'wav_test.exe'

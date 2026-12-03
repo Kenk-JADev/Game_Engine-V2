@@ -99,11 +99,19 @@ module Pick
         center = c.box_center
         t = ray_sphere(origin, dir, center, c.pick_radius)
       elsif c.respond_to?(:position) && c.respond_to?(:scale) && c.position && c.scale
-        rot = c.respond_to?(:rotation) ? c.rotation : nil
-        if rot && (rot[0].abs > 1e-6 || rot[1].abs > 1e-6 || rot[2].abs > 1e-6)
-          t = ray_rot_box(origin, dir, c.position, c.scale, rot)
+        # B3D: Nodes mit Eltern-Transformation in WELTkoordinaten treffen
+        # (Game.pickables/Maus-Hover); Events ohne world_transform bleiben lokal.
+        if c.respond_to?(:world_transform)
+          pos, rot, scale = c.world_transform
         else
-          t = ray_box(origin, dir, c.position, c.scale)
+          pos = c.position
+          scale = c.scale
+          rot = c.respond_to?(:rotation) ? c.rotation : nil
+        end
+        if rot && (rot[0].abs > 1e-6 || rot[1].abs > 1e-6 || rot[2].abs > 1e-6)
+          t = ray_rot_box(origin, dir, pos, scale, rot)
+        else
+          t = ray_box(origin, dir, pos, scale)
         end
       else
         next
@@ -114,6 +122,32 @@ module Pick
       best = c
     end
 
+    best ? [best, best_t] : nil
+  end
+
+  # B3D: nächster Node im Szenengraph unter dem Strahl — mit WELT-
+  # Transformationen (hierarchische Knoten werden korrekt getroffen). Nur
+  # sichtbare Nodes werden getroffen; Kinder unsichtbarer Eltern bleiben
+  # kandidaten (wie beim Zeichnen). Rückgabe [node, distanz] oder nil.
+  def self.scene(origin, dir, root, max_dist: 120.0)
+    best = nil
+    best_t = max_dist
+    walk = lambda do |node|
+      if node.visible
+        pos, rot, scale = node.world_transform
+        if rot && (rot[0].abs > 1e-6 || rot[1].abs > 1e-6 || rot[2].abs > 1e-6)
+          t = ray_rot_box(origin, dir, pos, scale, rot)
+        else
+          t = ray_box(origin, dir, pos, scale)
+        end
+        if t && t < best_t
+          best_t = t
+          best = node
+        end
+      end
+      node.children.each { |c| walk.call(c) }
+    end
+    walk.call(root)
     best ? [best, best_t] : nil
   end
 end

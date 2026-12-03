@@ -52,7 +52,17 @@ vorgibt.
 | S5 | `Graphics.freeze/transition`, Audio-Pitch | Zeitgesteuerter Test ohne blockierende Schleife |
 | S6 ✅ (Etappe 39) | Szenenadapter: `$scene.main` wird in `update`-Schritte pro Engine-Tick zerlegt (Fiber), sodass `loop do … Graphics.update` nicht blockiert | `script_test`/`xp_scripts_test`: Main-Fiber yieldet pro Frame, kein Root-Fiber-`FiberError` |
 | S7 | Window_*-Klassen (015–031) auf Rune3D-Fenster | je Klasse Ladetest + Sichtprüfung |
-| S8 | `Tilemap`/`Plane`: bewusst Adapter auf 3D-Terrain bzw. Hintergrundebene, nur dokumentierter Teil | Grenzen in `XP_VERGLEICH.md` |
+| S8 (teilweise) | `Tilemap`/`Plane`: bewusst Adapter auf 3D-Terrain bzw. Hintergrundebene, nur dokumentierter Teil. Ergänzt: `XPBoot::BlankMap` setzt die 2D-Felder einer JSON-Karte bei der Erzeugung auf XP-Blank-Werte, damit `XP::Spriteset_Map` nicht mit `nil` rechnet; die Leser bleiben die XP-Originale | Grenzen in `XP_VERGLEICH.md`; `tools/xp_boot_test.rb` (Blank-Werte/Setup), `tools/rgss_graphics_test.rb` (Cache nach `dispose`) |
+
+**Namenshinweis (Label-Kollision):** S7/S8 in *dieser* Tabelle betreffen die
+Window_*-Klassen (S7) und den Tilemap/Plane-Adapter (S8). Die in
+`docs/architecture.md`, `docs/ROADMAP.md` und `docs/BACKLOG.md` als „S7/S8"
+bezeichnete Arbeit ist die **Szenen-/Kampf-Verzahnung**: Default-Karte
+XP-getrieben (`ensure_main_scene!` → `XP::Scene_Map`), Karten-Anhalten über den
+XP-Szenenwechsel, `XPBattleBridge` für `XP::Scene_Battle`, ein
+Karten-Interpreter. Sie ist dort unter „Default-Karte und Kampf: wer
+verarbeitet was" beschrieben und geprüft (`tools/xp_battle_test.rb`). Das
+Window_*-S7 dieser Tabelle ist davon unabhängig und weiter offen.
 
 Volle RGSS-Kompatibilität wird erst behauptet, wenn S1–S8 getestet sind.
 Ergänzend zu S1–S8 liefert Etappe 45 eigene, funktional gleichwertige

@@ -3,6 +3,7 @@
 #include <cstdint>
 #include <vector>
 
+#include "world/terrain_blend.h"
 #include "gfx/mesh_vertex.h"
 #include "math/math.h"
 #include "world/atlas.h"
@@ -25,10 +26,13 @@ public:
     // Etappe 18d: wie generate(), aber mit Boden-Flächen: Jedes Terrain-Quad
     // zeigt dann genau eine Atlas-Zelle (per-Quad-UV). base = Textur für
     // nicht überdeckte Quads. Ohne Flächen verhält sich exakt wie generate().
+    // B7: `blend` ist die Übergangsbreite in Metern (0 = harte Kanten wie
+    // bisher). An einer Splat-Kante tragen die Vertices zwei Atlas-Zellen und
+    // ein Gewicht; der Pixel-Shader mischt sie. Die Quad-Zahl bleibt gleich.
     bool generate_splat(float width, float height, int resolution, uint32_t seed,
                         float amplitude, const std::string& base,
                         const std::vector<SplatRect>& splats,
-                        const AtlasInfo& atlas);
+                        const AtlasInfo& atlas, float blend = 0.0f);
     void clear();
 
     bool  ready() const { return !m_heights.empty(); }

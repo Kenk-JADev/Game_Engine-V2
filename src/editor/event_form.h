@@ -6,6 +6,7 @@
 // ============================================================================
 
 #include "editor/database_form.h" // strikte Zahlenparser
+#include "editor/event_rules.h"   // gemeinsame Zweig-Regeln (Scan/Baum/Anlegen)
 #include "editor/json.h"
 #include "editor/json_validation.h"
 #include "editor/placement_form.h" // Zeilentrennung
@@ -50,7 +51,8 @@ enum EvType {
     ET_TINT_PICTURE, ET_ERASE_PICTURE,
     ET_PLAY_BGM, ET_FADEOUT_BGM, ET_PLAY_BGS, ET_FADEOUT_BGS,
     ET_SAVE_BGM, ET_RESUME_BGM, ET_MEMORIZE_AUDIO, ET_RESTORE_AUDIO,
-    ET_STATE, ET_ACTOR_PARAM, ET_ACTOR_NAME, ET_ACTOR_SKILL, ET_COUNT
+    ET_STATE, ET_ACTOR_PARAM, ET_ACTOR_NAME, ET_ACTOR_SKILL,
+    ET_CONDITIONAL_BRANCH, ET_CHANGE_WEAPONS, ET_CHANGE_ARMORS, ET_CHANGE_WINDOWSKIN, ET_CHANGE_BATTLE_BGM, ET_CHANGE_BATTLE_END_ME, ET_SCROLL_MAP, ET_CHANGE_MAP_SETTINGS, ET_CHANGE_FOG_COLOR_TONE, ET_CHANGE_FOG_OPACITY, ET_SHOW_ANIMATION, ET_CHANGE_TRANSPARENT_FLAG, ET_WAIT_FOR_MOVE_COMPLETION, ET_PREPARE_TRANSITION, ET_STOP_SE, ET_CHANGE_EQUIPMENT, ET_CHANGE_ACTOR_CLASS, ET_CHANGE_ACTOR_GRAPHIC, ET_CHANGE_ENEMY_HP, ET_CHANGE_ENEMY_SP, ET_CHANGE_ENEMY_STATE, ET_ENEMY_RECOVER_ALL, ET_ENEMY_APPEARANCE, ET_ENEMY_TRANSFORM, ET_SHOW_BATTLE_ANIMATION, ET_DEAL_DAMAGE, ET_FORCE_ACTION, ET_ABORT_BATTLE, ET_GAME_OVER, ET_RETURN_TO_TITLE_SCREEN, ET_SET_EVENT_LOCATION, ET_COUNT
 };
 inline constexpr const char* const EV_TYPES[ET_COUNT] = {
     "text", "choices", "log", "wait", "switch", "toggle_switch", "variable",
@@ -66,7 +68,8 @@ inline constexpr const char* const EV_TYPES[ET_COUNT] = {
     "show_picture", "move_picture", "rotate_picture", "tint_picture", "erase_picture",
     "play_bgm", "fadeout_bgm", "play_bgs", "fadeout_bgs",
     "save_bgm", "resume_bgm", "memorize_audio", "restore_audio",
-    "state", "actor_param", "actor_name", "actor_skill"
+    "state", "actor_param", "actor_name", "actor_skill",
+    "conditional_branch", "change_weapons", "change_armors", "change_windowskin", "change_battle_bgm", "change_battle_end_me", "scroll_map", "change_map_settings", "change_fog_color_tone", "change_fog_opacity", "show_animation", "change_transparent_flag", "wait_for_move_completion", "prepare_transition", "stop_se", "change_equipment", "change_actor_class", "change_actor_graphic", "change_enemy_hp", "change_enemy_sp", "change_enemy_state", "enemy_recover_all", "enemy_appearance", "enemy_transform", "show_battle_animation", "deal_damage", "force_action", "abort_battle", "game_over", "return_to_title_screen", "set_event_location"
 };
 inline constexpr const char* const EVENT_TRIGGERS[] = {"action", "touch", "auto", "parallel"};
 inline constexpr const char* const EVENT_OPS[] = {"==", "!=", "<", "<=", ">", ">="};
@@ -75,7 +78,11 @@ inline constexpr const char* const EVENT_OPS[] = {"==", "!=", "<", "<=", ">", ">
 inline constexpr const char* const EVENT_VAR_OPS[] = {"set", "add", "sub", "mul", "div", "mod"};
 // Etappe 20d: Quellen des Operanden für `variable` (XP 122). "const" ist der
 // Default, wenn `source` fehlt; "src" trägt den Namen bei variable/item.
-inline constexpr const char* const EVENT_SOURCES[] = {"const", "variable", "random", "item", "self"};
+// A7: dazu Held, Gegner, Figur auf der Karte und Spielzähler; `param` nennt
+// den XP-Wert (Helden-/Gegnerwert, Figurwert, Zähler). Muss zu
+// MapCheck::VARIABLE_QUELLEN passen (tools/sync_test.rb).
+inline constexpr const char* const EVENT_SOURCES[] = {"const", "variable", "random", "item", "self",
+                                                     "actor", "enemy", "character", "other"};
 inline constexpr size_t EVENT_SOURCES_COUNT = sizeof(EVENT_SOURCES) / sizeof(EVENT_SOURCES[0]);
 // XP-Heldenwertbefehle 311/312/315/316/317 unterstützen Konstanten oder
 // Werte aus einer Spielvariable.
@@ -83,6 +90,58 @@ inline constexpr const char* const EVENT_ACTOR_SOURCES[] = {"const", "variable"}
 inline constexpr size_t EVENT_ACTOR_SOURCES_COUNT = sizeof(EVENT_ACTOR_SOURCES) / sizeof(EVENT_ACTOR_SOURCES[0]);
 inline constexpr size_t EVENT_VAR_OPS_COUNT = sizeof(EVENT_VAR_OPS) / sizeof(EVENT_VAR_OPS[0]);
 inline constexpr size_t EVENT_OPS_COUNT = sizeof(EVENT_OPS) / sizeof(EVENT_OPS[0]);
+// Etappe 48: Auswahlen der neu angebundenen XP-Befehle (Editor-Combos).
+inline constexpr const char* const EVENT_OPERATION[] = {"add", "subtract"};
+inline constexpr size_t EVENT_OPERATION_COUNT = sizeof(EVENT_OPERATION) / sizeof(EVENT_OPERATION[0]);
+inline constexpr const char* const EVENT_STATE_MODE[] = {"add", "remove"};
+inline constexpr size_t EVENT_STATE_MODE_COUNT = sizeof(EVENT_STATE_MODE) / sizeof(EVENT_STATE_MODE[0]);
+inline constexpr const char* const EVENT_SCROLL_DIR[] = {"up", "down", "left", "right"};
+inline constexpr size_t EVENT_SCROLL_DIR_COUNT = sizeof(EVENT_SCROLL_DIR) / sizeof(EVENT_SCROLL_DIR[0]);
+inline constexpr const char* const EVENT_MAP_TARGET[] = {"panorama", "fog", "battleback"};
+inline constexpr size_t EVENT_MAP_TARGET_COUNT = sizeof(EVENT_MAP_TARGET) / sizeof(EVENT_MAP_TARGET[0]);
+inline constexpr const char* const EVENT_EQUIP_SLOT[] = {"weapon", "armor", "accessory"};
+inline constexpr size_t EVENT_EQUIP_SLOT_COUNT = sizeof(EVENT_EQUIP_SLOT) / sizeof(EVENT_EQUIP_SLOT[0]);
+inline constexpr const char* const EVENT_ANIM_TARGET[] = {"player", "this_event", "event"};
+inline constexpr size_t EVENT_ANIM_TARGET_COUNT = sizeof(EVENT_ANIM_TARGET) / sizeof(EVENT_ANIM_TARGET[0]);
+// A7: die 13 Bedingungsarten von XP 111 - "character" liest Position oder
+// Blickrichtung einer Figur. Muss zu MapCheck::BEDINGUNGS_ARTEN passen.
+inline constexpr const char* const EVENT_COND_KIND[] = {
+    "switch", "variable", "self_switch", "timer", "actor", "enemy",
+    "gold", "item", "weapon", "armor", "button", "script", "character"};
+inline constexpr size_t EVENT_COND_KIND_COUNT = sizeof(EVENT_COND_KIND) / sizeof(EVENT_COND_KIND[0]);
+inline constexpr const char* const EVENT_COMPARATOR[] = {"==", "!=", ">", ">=", "<", "<="};
+inline constexpr size_t EVENT_COMPARATOR_COUNT = sizeof(EVENT_COMPARATOR) / sizeof(EVENT_COMPARATOR[0]);
+// A7: Wertlisten der neuen Operanden-Quellen (XP 122) und der Figur-Bedingung
+// (XP 111). Reihenfolge wie MapCheck::HELDEN_WERTE/GEGNER_WERTE/FIGUR_WERTE/
+// SPIEL_ZAEHLER - tools/sync_test.rb vergleicht sie.
+inline constexpr const char* const EVENT_HELD_WERT[] = {
+    "level", "hp", "sp", "exp", "maxhp", "maxsp", "str", "dex", "agi", "int",
+    "atk", "pdef", "mdef", "eva"};
+inline constexpr size_t EVENT_HELD_WERT_COUNT = sizeof(EVENT_HELD_WERT) / sizeof(EVENT_HELD_WERT[0]);
+inline constexpr const char* const EVENT_GEGNER_WERT[] = {
+    "hp", "sp", "maxhp", "maxsp", "str", "dex", "agi", "int", "atk", "pdef", "mdef", "eva"};
+inline constexpr size_t EVENT_GEGNER_WERT_COUNT = sizeof(EVENT_GEGNER_WERT) / sizeof(EVENT_GEGNER_WERT[0]);
+inline constexpr const char* const EVENT_FIGUR_WERT[] = {
+    "x", "y", "screen_x", "screen_y", "direction", "terrain_id"};
+inline constexpr size_t EVENT_FIGUR_WERT_COUNT = sizeof(EVENT_FIGUR_WERT) / sizeof(EVENT_FIGUR_WERT[0]);
+inline constexpr const char* const EVENT_SPIEL_ZAEHLER[] = {
+    "map_id", "party_size", "gold", "steps", "timer", "save_count"};
+inline constexpr size_t EVENT_SPIEL_ZAEHLER_COUNT = sizeof(EVENT_SPIEL_ZAEHLER) / sizeof(EVENT_SPIEL_ZAEHLER[0]);
+// A7: Wertliste einer Operanden-Quelle (Index in EVENT_SOURCES). Rückgabe =
+// Anzahl, out = Liste (nullptr, wenn die Quelle keinen Wertnamen braucht).
+inline int event_operand_params(int source, const char* const** out) {
+    switch (source) {
+        case 5: *out = EVENT_HELD_WERT; return static_cast<int>(EVENT_HELD_WERT_COUNT);
+        case 6: *out = EVENT_GEGNER_WERT; return static_cast<int>(EVENT_GEGNER_WERT_COUNT);
+        case 7: *out = EVENT_FIGUR_WERT; return static_cast<int>(EVENT_FIGUR_WERT_COUNT);
+        case 8: *out = EVENT_SPIEL_ZAEHLER; return static_cast<int>(EVENT_SPIEL_ZAEHLER_COUNT);
+        default: *out = nullptr; return 0;
+    }
+}
+
+// A7 (XP 202): Blickrichtungen einer Figur (Ziffernblock wie XP).
+inline constexpr const char* const EVENT_FIGUR_RICHTUNG[] = {"2", "4", "6", "8"};
+inline constexpr size_t EVENT_FIGUR_RICHTUNG_COUNT = sizeof(EVENT_FIGUR_RICHTUNG) / sizeof(EVENT_FIGUR_RICHTUNG[0]);
 
 // Felder des Befehlsformulars: Name, Wert 1/2/3 und Mehrzeiler. Dasselbe
 // Schema steuert die Anzeige und verhindert, dass ein geschütztes Alt-Feld
@@ -615,8 +674,10 @@ inline JsonValue* event_command_list_mutable(JsonValue& e, size_t page, const Ev
         const JsonValue* typ = command.find("cmd");
         const std::string type = typ && typ->is_str() ? typ->str : "";
         if (step.key == "then" || step.key == "else") {
-            if (type != "if_switch" && type != "if_variable" && type != "if_self_switch" &&
-                type != "if_gold" && type != "if_item" && type != "if_script") {
+            // B4: alle zehn Wenn-Typen, nicht nur die ersten sechs - sonst
+            // bleiben if_actor/if_button/if_battle_result/conditional_branch
+            // ohne bearbeitbare Zweige, obwohl die Engine sie ausführt.
+            if (!event_cmd_has_branches(type)) {
                 error = "Der Wenn-Zweig gehört nicht zu einem Wenn-Befehl."; return nullptr;
             }
             JsonValue* next = command.find(step.key);
@@ -688,6 +749,10 @@ inline EventCommandForm event_command_form_read(const JsonValue& c) {
     };
     auto flag = [&](const char* key, int def) { return event_unique(c, key) ? event_bool_view(c.find(key), def) : -1; };
     auto lines = [&](const char* key) { return event_unique(c, key) ? event_list_view(c.find(key)) : "[mehrfach vorhanden]"; };
+    // Etappe 48: Combo-Schlüssel als Index lesen (operation/direction/target/...).
+    auto wahl = [&](const char* key, const char* const* liste, int anzahl) {
+        return event_unique(c, key) ? event_choice_view(c.find(key), liste, anzahl, -1) : -1;
+    };
     auto actor_operand = [&]() {
         if (!event_unique(c, "source")) f.source = -1;
         else f.source = c.find("source")
@@ -812,6 +877,7 @@ inline EventCommandForm event_command_form_read(const JsonValue& c) {
             else f.op = 0;                           // nur value = set
             // Bei reiner Altform steht der Wert in "add", sonst in "value".
             f.val1 = (f.op == 1 && alt_add && !alt_val) ? num("add") : num("value");
+            f.val2 = text("param");   // A7: XP-Wertname bei actor/enemy/character/other
             break;
         }
         case ET_IF_VARIABLE: f.op = event_unique(c, "op") ? event_choice_view(c.find("op"), EVENT_OPS, 6, 0) : -1; f.val1 = num("value", "0"); break;
@@ -879,6 +945,91 @@ inline EventCommandForm event_command_form_read(const JsonValue& c) {
                             : flag("transparent", 1) == 1 ? "0" : "[ungültig/mehrfach]")
                          : "";
             break;
+        // Etappe 48: die 30 neuen XP-Befehle für das Formular zurücklesen.
+        case ET_CONDITIONAL_BRANCH: {
+            // B4: variantenscharf zurücklesen. Der Schreibzweig nutzt op als
+            // Bedingungsart, name als ID/Name, val1 als Wert, val2 als
+            // Figurwert, val3 als Vergleich, text als Script, flag als an/aus.
+            f.op = wahl("kind", EVENT_COND_KIND, EVENT_COND_KIND_COUNT);
+            const std::string art = (f.op >= 0 && f.op < static_cast<int>(EVENT_COND_KIND_COUNT))
+                                        ? EVENT_COND_KIND[f.op] : std::string();
+            const char* id_key = art == "switch" ? "switch_id"
+                               : art == "variable" ? "variable_id"
+                               : art == "self_switch" ? "letter"
+                               : art == "actor" ? "actor_id"
+                               : art == "item" ? "item_id"
+                               : art == "weapon" ? "weapon_id"
+                               : art == "armor" ? "armor_id"
+                               : art == "button" ? "button"
+                               : art == "script" ? "script_key"
+                               : art == "character" ? "character" : nullptr;
+            if (id_key) f.name = text(id_key);
+            if (art == "script")
+                f.text = event_unique(c, "expression")
+                             ? event_string_view(c.find("expression"), {}, true) : "[mehrfach vorhanden]";
+            if (art == "enemy") f.val1 = num("enemy_slot", "0");
+            else if (art == "timer") f.val1 = num("seconds", "0");
+            else if (art == "variable" || art == "gold" || art == "item" || art == "weapon" ||
+                     art == "armor" || art == "character") f.val1 = num("value", "0");
+            if (art == "character") f.val2 = text("param");
+            if (art == "switch" || art == "self_switch") f.flag = flag("value", 0);
+            f.val3 = text("comparator");
+            break;
+        }
+        case ET_CHANGE_WEAPONS:
+            f.name = text("weapon_id"); f.val1 = num("amount", "1");
+            f.op = wahl("operation", EVENT_OPERATION, EVENT_OPERATION_COUNT); break;
+        case ET_CHANGE_ARMORS:
+            f.name = text("armor_id"); f.val1 = num("amount", "1");
+            f.op = wahl("operation", EVENT_OPERATION, EVENT_OPERATION_COUNT); break;
+        case ET_CHANGE_WINDOWSKIN: f.name = text("skin_key"); break;
+        case ET_CHANGE_BATTLE_BGM:
+            f.name = text("bgm_key"); f.val1 = num("volume", "100"); f.val2 = num("pitch", "100"); break;
+        case ET_CHANGE_BATTLE_END_ME: f.name = text("me_key"); f.val1 = num("volume", "100"); break;
+        case ET_SCROLL_MAP:
+            f.op = wahl("direction", EVENT_SCROLL_DIR, EVENT_SCROLL_DIR_COUNT);
+            f.val1 = num("distance", "1"); f.val2 = num("speed", "4"); break;
+        case ET_CHANGE_MAP_SETTINGS:
+            f.op = wahl("target", EVENT_MAP_TARGET, EVENT_MAP_TARGET_COUNT); f.name = text("asset_key"); break;
+        case ET_CHANGE_FOG_COLOR_TONE:
+            f.val1 = num("r", "0"); f.val2 = num("g", "0"); f.val3 = num("b", "0"); f.text = num("duration", "0"); break;
+        case ET_CHANGE_FOG_OPACITY: f.val1 = num("opacity", "160"); f.val2 = num("duration", "0"); break;
+        case ET_SHOW_ANIMATION:
+            f.op = wahl("target", EVENT_ANIM_TARGET, EVENT_ANIM_TARGET_COUNT);
+            f.name = text("animation_key"); f.val1 = num("event_id", "0"); break;
+        case ET_CHANGE_TRANSPARENT_FLAG: f.flag = flag("transparent", 0); break;
+        case ET_WAIT_FOR_MOVE_COMPLETION: break;
+        case ET_PREPARE_TRANSITION: f.name = text("transition_key"); f.val1 = num("duration", "0"); break;
+        case ET_STOP_SE: break;
+        case ET_CHANGE_EQUIPMENT:
+            f.val1 = num("actor_id", "0"); f.op = wahl("slot", EVENT_EQUIP_SLOT, EVENT_EQUIP_SLOT_COUNT);
+            f.name = text("item_id"); break;
+        case ET_CHANGE_ACTOR_CLASS: f.val1 = num("actor_id", "0"); f.name = text("class_id"); break;
+        case ET_CHANGE_ACTOR_GRAPHIC:
+            f.val1 = num("actor_id", "0"); f.name = text("character_key");
+            f.val2 = text("battler_key"); f.val3 = text("face_key"); break;
+        case ET_CHANGE_ENEMY_HP: case ET_CHANGE_ENEMY_SP:
+            f.val1 = num("slot", "0");
+            f.op = wahl("operation", EVENT_OPERATION, EVENT_OPERATION_COUNT); f.val2 = num("amount", "0"); break;
+        case ET_CHANGE_ENEMY_STATE:
+            f.val1 = num("slot", "0"); f.name = text("state_id");
+            f.op = wahl("operation", EVENT_STATE_MODE, EVENT_STATE_MODE_COUNT); break;
+        case ET_ENEMY_RECOVER_ALL: break;
+        case ET_ENEMY_APPEARANCE: f.val1 = num("slot", "0"); f.flag = flag("hidden", 0); break;
+        case ET_ENEMY_TRANSFORM: f.val1 = num("slot", "0"); f.name = text("enemy_id"); break;
+        case ET_SHOW_BATTLE_ANIMATION:
+            f.name = text("animation_key"); f.val1 = num("target_slot", "-1"); break;
+        case ET_DEAL_DAMAGE: f.val1 = num("target_slot", "0"); f.val2 = num("amount", "0"); break;
+        case ET_FORCE_ACTION:
+            f.val1 = num("slot", "0"); f.name = text("action_key"); f.val2 = num("target_slot", "-1"); break;
+        case ET_SET_EVENT_LOCATION:
+            f.op = wahl("target", EVENT_ANIM_TARGET, EVENT_ANIM_TARGET_COUNT);
+            f.name = text("event_id"); f.val1 = num("x", "0");
+            // XP nennt die Kartenebene y, Rune3D z - beides wird gelesen.
+            f.val2 = c.find("y") ? num("y", "0") : num("z", "0");
+            f.val3 = num("direction", "");
+            break;
+        case ET_ABORT_BATTLE: case ET_GAME_OVER: case ET_RETURN_TO_TITLE_SCREEN: break;
         default: break;
     }
     return f;
@@ -894,7 +1045,7 @@ inline std::vector<const char*> event_command_keys(int type) {
         case ET_WAIT: return {"seconds"};
         case ET_SWITCH: return {"name", "value"};
         case ET_TOGGLE_SWITCH: return {"name"};
-        case ET_VARIABLE: return {"name", "op", "value", "source", "src"};
+        case ET_VARIABLE: return {"name", "op", "value", "source", "src", "param"};
         case ET_IF_SWITCH: return {"name", "value", "then", "else"};
         case ET_IF_VARIABLE: return {"name", "value", "op", "then", "else"};
         case ET_SCRIPT: return {"name", "code"};
@@ -930,6 +1081,7 @@ inline std::vector<const char*> event_command_keys(int type) {
         case ET_IF_ITEM: return {"name", "op", "value", "then", "else"};
         case ET_IF_SCRIPT: return {"code", "name", "then", "else"};
         case ET_IF_ACTOR: case ET_IF_BUTTON: return {"name", "then", "else"};
+        case ET_IF_BATTLE_RESULT: return {"result", "then", "else"};
         case ET_SAVE_ACCESS: case ET_MENU_ACCESS: case ET_ENCOUNTER_ACCESS: return {"allowed"};
         case ET_TIMER: return {"mode", "seconds"};
         case ET_PLAY_BGM: case ET_PLAY_BGS: return {"name", "volume", "pitch"};
@@ -941,6 +1093,38 @@ inline std::vector<const char*> event_command_keys(int type) {
         case ET_ACTOR_PARAM: return {"param", "actor", "amount", "source", "src"};
         case ET_ACTOR_NAME: return {"actor", "name"};
         case ET_ACTOR_SKILL: return {"name", "actor", "mode"};
+        // Etappe 48: die 30 neu an die Engine angebundenen XP-Befehle.
+        case ET_CONDITIONAL_BRANCH:
+            return {"kind", "switch_id", "variable_id", "comparator", "value", "value_variable_id",
+                    "letter", "seconds", "actor_id", "enemy_slot", "item_id", "weapon_id", "armor_id",
+                    "button", "script_key", "expression", "character", "param", "then", "else"};
+        case ET_CHANGE_WEAPONS: return {"weapon_id", "amount", "operation", "include_equipment"};
+        case ET_CHANGE_ARMORS: return {"armor_id", "amount", "operation", "include_equipment"};
+        case ET_CHANGE_WINDOWSKIN: return {"skin_key"};
+        case ET_CHANGE_BATTLE_BGM: return {"bgm_key"};
+        case ET_CHANGE_BATTLE_END_ME: return {"me_key"};
+        case ET_SCROLL_MAP: return {"direction", "distance", "speed"};
+        case ET_CHANGE_MAP_SETTINGS: return {"target", "asset_key", "color"};
+        case ET_CHANGE_FOG_COLOR_TONE: return {"color", "r", "g", "b", "gray"};
+        case ET_CHANGE_FOG_OPACITY: return {"opacity"};
+        case ET_SHOW_ANIMATION: return {"target", "animation_key", "event_id"};
+        case ET_CHANGE_TRANSPARENT_FLAG: return {"transparent"};
+        case ET_WAIT_FOR_MOVE_COMPLETION: return {};
+        case ET_PREPARE_TRANSITION: return {"transition_key"};
+        case ET_STOP_SE: return {"se_key"};
+        case ET_CHANGE_EQUIPMENT: return {"actor_id", "slot", "item_id"};
+        case ET_CHANGE_ACTOR_CLASS: return {"actor_id", "class_id"};
+        case ET_CHANGE_ACTOR_GRAPHIC: return {"actor_id", "character_key", "battler_key", "face_key"};
+        case ET_CHANGE_ENEMY_HP: return {"slot", "operation", "amount", "allow_knockout"};
+        case ET_CHANGE_ENEMY_SP: return {"slot", "operation", "amount"};
+        case ET_CHANGE_ENEMY_STATE: return {"slot", "state_id", "operation"};
+        case ET_ENEMY_RECOVER_ALL: case ET_ENEMY_APPEARANCE: return {"slot"};
+        case ET_ENEMY_TRANSFORM: return {"slot", "enemy_id"};
+        case ET_SHOW_BATTLE_ANIMATION: return {"slot", "animation_key"};
+        case ET_DEAL_DAMAGE: return {"slot", "amount", "element_id"};
+        case ET_FORCE_ACTION: return {"slot", "action_key", "target_slot"};
+        case ET_SET_EVENT_LOCATION: return {"target", "event_id", "x", "y", "z", "direction"};
+        case ET_ABORT_BATTLE: case ET_GAME_OVER: case ET_RETURN_TO_TITLE_SCREEN: return {};
         default: return {};
     }
 }
@@ -1049,6 +1233,18 @@ inline EventEdit event_command_prepare(const JsonValue* existing, const EventCom
         return true;
     };
     auto op_feld = [&]() { return op_feld_mit(EVENT_OPS, static_cast<int>(EVENT_OPS_COUNT)); };
+    // Etappe 48: Combo-Auswahl in einen frei benannten JSON-Schlüssel schreiben
+    // (operation/direction/target/slot/... statt immer "op").
+    auto combo = [&](const char* key, const char* const* liste, int anzahl) {
+        if (after.op < 0 || after.op >= anzahl) return fail("cmd_op", "Bitte eine gültige Auswahl treffen.");
+        if (!fresh && before.op == after.op) return true;
+        if (!unique(key, "cmd_op")) return false;
+        const JsonValue* alt = r.value.find(key);
+        if (alt && !alt->is_null() && event_choice_view(alt, liste, anzahl, -1) < 0)
+            r.replaces_invalid = true;
+        r.value.set(key, JsonValue::make_str(liste[after.op]));
+        return true;
+    };
     const double unlimited = std::numeric_limits<double>::infinity();
     auto num = [&](const char* key, const char* field, const std::string& was, const std::string& now,
                    bool optional = false, const char* fallback = "0", bool integer = false,
@@ -1100,6 +1296,11 @@ inline EventEdit event_command_prepare(const JsonValue* existing, const EventCom
                   bool finite = true, double min = -std::numeric_limits<double>::infinity(),
                   double max = std::numeric_limits<double>::infinity(), bool strict_min = false) {
         return num(key, "cmd_val2", before.val2, after.val2, optional, fallback, integer, finite, min, max, strict_min);
+    };
+    auto v3 = [&](const char* key, bool optional = false, const char* fallback = "0", bool integer = false,
+                  bool finite = true, double min = -std::numeric_limits<double>::infinity(),
+                  double max = std::numeric_limits<double>::infinity(), bool strict_min = false) {
+        return num(key, "cmd_val3", before.val3, after.val3, optional, fallback, integer, finite, min, max, strict_min);
     };
     auto actor_wert_felder = [&](const char* amount_key, const char* amount_field,
                                  const std::string& before_amount, const std::string& after_amount) {
@@ -1178,12 +1379,32 @@ inline EventEdit event_command_prepare(const JsonValue* existing, const EventCom
                 break;
             }
             const std::string quelle = EVENT_SOURCES[after.source];
-            const bool braucht_src = quelle == std::string("variable") || quelle == std::string("item");
+            // A7: Held/Gegner/Figur nennen ihre Quelle ebenfalls über src.
+            const bool braucht_src = quelle == std::string("variable") || quelle == std::string("item") ||
+                                     quelle == std::string("actor") || quelle == std::string("enemy") ||
+                                     quelle == std::string("character");
             if (braucht_src) {
                 ok = text("src", "cmd_text", before.text, after.text, false, false, true);
                 if (!ok) break;
             } else {
                 event_erase(r.value, "src");
+            }
+            // A7: `param` nennt den XP-Wert der Quelle (Held/Gegner/Figur/Zähler).
+            const char* const* wertliste = nullptr;
+            const int wertanzahl = event_operand_params(after.source, &wertliste);
+            if (wertanzahl > 0) {
+                const std::string param = database_trim(after.val2);
+                int idx = -1;
+                for (int k = 0; k < wertanzahl; ++k) if (param == wertliste[k]) idx = k;
+                if (idx < 0) {
+                    ok = fail("cmd_val2", "Bitte einen Wert der Quelle wählen.");
+                    break;
+                }
+                if (!unique("param", "cmd_val2")) { ok = false; break; }
+                if (fresh || before.val2 != after.val2 || !r.value.find("param"))
+                    r.value.set("param", JsonValue::make_str(wertliste[idx]));
+            } else {
+                event_erase(r.value, "param");
             }
             if (fresh || before.source != after.source || r.value.find("source")) {
                 if (quelle == std::string("const")) event_erase(r.value, "source");
@@ -1472,8 +1693,8 @@ inline EventEdit event_command_prepare(const JsonValue* existing, const EventCom
                  boolean("repeat", "cmd_flag", before.flag, after.flag);
             break;
         case ET_INPUT_NUMBER: {
-            ok = name() && v1("digits", true, "1", true, true, 1, 6) &&
-                 v2("initial", true, "0", true, true, 0, 999999) &&
+            ok = name() && v1("digits", true, "1", true, true, 1, 8) &&
+                 v2("initial", true, "0", true, true, 0, 99999999) &&
                  boolean("cancel", "cmd_flag", before.flag, after.flag);
             if (ok && (fresh || before.val1 != after.val1 || before.val2 != after.val2)) {
                 // Der Ruby-Interpreter klemmt initial auf 10^digits-1. Neue
@@ -1488,9 +1709,9 @@ inline EventEdit event_command_prepare(const JsonValue* existing, const EventCom
                     return true;
                 };
                 int digits = 1, initial = 0;
-                if (!valid_whole("digits", 1, 1, 6, digits))
-                    ok = fail("cmd_val1", "Bitte zuerst eine gültige Ziffernzahl von 1 bis 6 eingeben.");
-                else if (!valid_whole("initial", 0, 0, 999999, initial))
+                if (!valid_whole("digits", 1, 1, 8, digits))
+                    ok = fail("cmd_val1", "Bitte zuerst eine gültige Ziffernzahl von 1 bis 8 eingeben.");
+                else if (!valid_whole("initial", 0, 0, 99999999, initial))
                     ok = fail("cmd_val2", "Bitte zuerst einen gültigen nichtnegativen Startwert eingeben.");
                 else {
                     int limit = 1;
@@ -1622,12 +1843,187 @@ inline EventEdit event_command_prepare(const JsonValue* existing, const EventCom
             if (ok) ok = bool_text("transparent", "cmd_val2", before.val2, after.val2);
             break;
         }
+        // Etappe 48: die 30 neu an die Engine angebundenen XP-Befehle. Die
+        // Felder folgen dem, was EventRuntime/MapEffects/Party/Battle lesen.
+        case ET_CONDITIONAL_BRANCH: {
+            ok = combo("kind", EVENT_COND_KIND, static_cast<int>(EVENT_COND_KIND_COUNT));
+            if (!ok) break;
+            const std::string kind = EVENT_COND_KIND[after.op];
+            if (kind == "self_switch") {
+                ok = text("letter", "cmd_name", before.name, after.name, false, false, true);
+                if (ok) ok = boolean("value", "cmd_flag", before.flag, after.flag);
+            } else if (kind == "switch") {
+                ok = name("switch_id");
+                if (ok) ok = boolean("value", "cmd_flag", before.flag, after.flag);
+            } else if (kind == "character") {
+                // A7 (XP 111, 13. Art): Figur + Wert + Vergleich.
+                ok = name("character");
+                if (ok) {
+                    const std::string param = database_trim(after.val2);
+                    int idx = -1;
+                    for (size_t k = 0; k < EVENT_FIGUR_WERT_COUNT; ++k)
+                        if (param == EVENT_FIGUR_WERT[k]) idx = static_cast<int>(k);
+                    if (idx < 0) {
+                        ok = fail("cmd_val2", "Bitte einen Wert der Figur wählen (x/y/screen_x/screen_y/direction/terrain_id).");
+                    } else if (!unique("param", "cmd_val2")) {
+                        ok = false;
+                    } else if (fresh || before.val2 != after.val2 || !r.value.find("param")) {
+                        r.value.set("param", JsonValue::make_str(EVENT_FIGUR_WERT[idx]));
+                    }
+                }
+                if (ok) ok = v1("value", false, "0", false, true, -unlimited, unlimited);
+                if (ok) ok = text("comparator", "cmd_val3", before.val3, after.val3, true, false, false);
+            } else if (kind == "enemy") {
+                ok = v1("enemy_slot", false, "0", true, true, 0, 7);
+            } else if (kind == "timer") {
+                ok = v1("seconds", false, "0", false, true, 0, unlimited);
+                if (ok) ok = text("comparator", "cmd_val3", before.val3, after.val3, true, false, false);
+            } else if (kind == "script") {
+                ok = text("expression", "cmd_text", before.text, after.text, false, true, true);
+                if (ok) ok = text("script_key", "cmd_name", before.name, after.name, true, false, false);
+            } else if (kind == "gold") {
+                ok = v1("value", false, "0", false, true, -unlimited, unlimited);
+                if (ok) ok = text("comparator", "cmd_val3", before.val3, after.val3, true, false, false);
+            } else {
+                // variable/actor/item/weapon/armor/button: ID + Wert + Vergleich.
+                const char* id_key = kind == "variable" ? "variable_id"
+                                   : kind == "actor" ? "actor_id"
+                                   : kind == "item" ? "item_id"
+                                   : kind == "weapon" ? "weapon_id"
+                                   : kind == "armor" ? "armor_id" : "button";
+                ok = name(id_key);
+                if (ok && kind != "actor" && kind != "button") {
+                    ok = v1("value", false, "0", false, true, -unlimited, unlimited);
+                    if (ok) ok = text("comparator", "cmd_val3", before.val3, after.val3, true, false, false);
+                }
+            }
+            break;
+        }
+        case ET_CHANGE_WEAPONS:
+            ok = name("weapon_id") && v1("amount", false, "1", true, true, 1, 999) &&
+                 combo("operation", EVENT_OPERATION, static_cast<int>(EVENT_OPERATION_COUNT)) &&
+                 boolean("include_equipment", "cmd_flag", before.flag, after.flag);
+            break;
+        case ET_CHANGE_ARMORS:
+            ok = name("armor_id") && v1("amount", false, "1", true, true, 1, 999) &&
+                 combo("operation", EVENT_OPERATION, static_cast<int>(EVENT_OPERATION_COUNT)) &&
+                 boolean("include_equipment", "cmd_flag", before.flag, after.flag);
+            break;
+        case ET_CHANGE_WINDOWSKIN: ok = name("skin_key"); break;
+        case ET_CHANGE_BATTLE_BGM: ok = name("bgm_key"); break;
+        case ET_CHANGE_BATTLE_END_ME: ok = name("me_key"); break;
+        case ET_SCROLL_MAP:
+            ok = combo("direction", EVENT_SCROLL_DIR, static_cast<int>(EVENT_SCROLL_DIR_COUNT)) &&
+                 v1("distance", false, "1", true, true, 1, 999) &&
+                 v2("speed", false, "4", true, true, 1, 10);
+            break;
+        case ET_CHANGE_MAP_SETTINGS:
+            ok = combo("target", EVENT_MAP_TARGET, static_cast<int>(EVENT_MAP_TARGET_COUNT)) &&
+                 name("asset_key");
+            break;
+        case ET_CHANGE_FOG_COLOR_TONE:
+            ok = v1("r", false, "0", true, true, -255, 255) &&
+                 v2("g", false, "0", true, true, -255, 255) &&
+                 v3("b", false, "0", true, true, -255, 255);
+            break;
+        case ET_CHANGE_FOG_OPACITY:
+            ok = v1("opacity", false, "0", true, true, 0, 255);
+            break;
+        case ET_SHOW_ANIMATION:
+            ok = combo("target", EVENT_ANIM_TARGET, static_cast<int>(EVENT_ANIM_TARGET_COUNT)) &&
+                 name("animation_key");
+            if (ok) ok = text("event_id", "cmd_val1", before.val1, after.val1, true, false, false);
+            break;
+        case ET_CHANGE_TRANSPARENT_FLAG:
+            ok = boolean("transparent", "cmd_flag", before.flag, after.flag);
+            break;
+        case ET_SET_EVENT_LOCATION:
+            // A7 (XP 202): Ziel wählen, x/y als Kartenebene. Alte z-Werte
+            // werden beim Patch entfernt, damit nicht zwei Ebenen gelten.
+            ok = combo("target", EVENT_ANIM_TARGET, static_cast<int>(EVENT_ANIM_TARGET_COUNT)) &&
+                 v1("x", false, "0", false, true, -1000000, 1000000) &&
+                 v2("y", false, "0", false, true, -1000000, 1000000);
+            if (ok) ok = text("event_id", "cmd_name", before.name, after.name, true, false, false);
+            if (ok) {
+                // Blickrichtung bleibt eine Zahl (2/4/6/8); leer = nicht setzen.
+                const std::string rich = database_trim(after.val3);
+                if (rich.empty()) {
+                    if (fresh || !before.val3.empty()) event_erase(r.value, "direction");
+                } else if (fresh || before.val3 != after.val3) {
+                    JsonValue zahl;
+                    if (!event_number_parse(rich, true, true, zahl) ||
+                        (zahl.number() != 2 && zahl.number() != 4 && zahl.number() != 6 && zahl.number() != 8)) {
+                        ok = fail("cmd_val3", "Blickrichtung: 2 (unten), 4 (links), 6 (rechts) oder 8 (oben).");
+                    } else if (!unique("direction", "cmd_val3")) {
+                        ok = false;
+                    } else {
+                        r.value.set("direction", std::move(zahl));
+                    }
+                }
+            }
+            if (ok && r.value.find("z")) event_erase(r.value, "z");
+            break;
+        case ET_WAIT_FOR_MOVE_COMPLETION: ok = true; break;
+        case ET_PREPARE_TRANSITION: ok = name("transition_key"); break;
+        case ET_STOP_SE: ok = name("se_key", false); break;
+        case ET_CHANGE_EQUIPMENT:
+            ok = name("actor_id") &&
+                 combo("slot", EVENT_EQUIP_SLOT, static_cast<int>(EVENT_EQUIP_SLOT_COUNT)) &&
+                 text("item_id", "cmd_val1", before.val1, after.val1, true, false, false);
+            break;
+        case ET_CHANGE_ACTOR_CLASS:
+            ok = name("actor_id") &&
+                 text("class_id", "cmd_val1", before.val1, after.val1, false, false, true);
+            break;
+        case ET_CHANGE_ACTOR_GRAPHIC:
+            ok = name("actor_id") &&
+                 text("character_key", "cmd_val1", before.val1, after.val1, false, false, true) &&
+                 text("battler_key", "cmd_val2", before.val2, after.val2, true, false, false) &&
+                 text("face_key", "cmd_val3", before.val3, after.val3, true, false, false);
+            break;
+        case ET_CHANGE_ENEMY_HP:
+            ok = v1("slot", false, "0", true, true, 0, 7) &&
+                 v2("amount", false, "0", true, true, -9999999, 9999999) &&
+                 combo("operation", EVENT_OPERATION, static_cast<int>(EVENT_OPERATION_COUNT)) &&
+                 boolean("allow_knockout", "cmd_flag", before.flag, after.flag);
+            break;
+        case ET_CHANGE_ENEMY_SP:
+            ok = v1("slot", false, "0", true, true, 0, 7) &&
+                 v2("amount", false, "0", true, true, -9999999, 9999999) &&
+                 combo("operation", EVENT_OPERATION, static_cast<int>(EVENT_OPERATION_COUNT));
+            break;
+        case ET_CHANGE_ENEMY_STATE:
+            ok = v1("slot", false, "0", true, true, 0, 7) &&
+                 name("state_id") &&
+                 combo("operation", EVENT_STATE_MODE, static_cast<int>(EVENT_STATE_MODE_COUNT));
+            break;
+        case ET_ENEMY_RECOVER_ALL: case ET_ENEMY_APPEARANCE:
+            ok = v1("slot", false, "0", true, true, 0, 7);
+            break;
+        case ET_ENEMY_TRANSFORM:
+            ok = v1("slot", false, "0", true, true, 0, 7) && name("enemy_id");
+            break;
+        case ET_SHOW_BATTLE_ANIMATION:
+            ok = name("animation_key") && v1("target_slot", false, "-1", true, true, -1, 7);
+            break;
+        case ET_DEAL_DAMAGE:
+            ok = v1("target_slot", false, "0", true, true, 0, 7) &&
+                 v2("amount", false, "0", true, true, 0, 9999999);
+            break;
+        case ET_FORCE_ACTION:
+            ok = v1("slot", false, "0", true, true, 0, 7) &&
+                 name("action_key") &&
+                 v2("target_slot", false, "-1", true, true, -1, 7);
+            break;
+        case ET_ABORT_BATTLE: case ET_GAME_OVER: case ET_RETURN_TO_TITLE_SCREEN:
+            ok = true;
+            break;
         default: return event_failure(original, "cmd_type", "Unbekannter Befehlstyp.");
     }
     if (!ok) return r;
-    if (fresh && (after.type == ET_IF_SWITCH || after.type == ET_IF_VARIABLE ||
-                  after.type == ET_IF_SELF_SWITCH || after.type == ET_IF_GOLD ||
-                  after.type == ET_IF_ITEM || after.type == ET_IF_SCRIPT)) {
+    // B4: jeder neue Wenn-Befehl bekommt sofort leere Zweige, damit der Baum
+    // Einfügepunkte zeigt und MapCheck nicht 'then'/'else' fehlt meldet.
+    if (fresh && event_cmd_has_branches(EV_TYPES[after.type])) {
         r.value.set("then", JsonValue::make_arr());
         r.value.set("else", JsonValue::make_arr());
     }
@@ -1694,6 +2090,27 @@ inline EventEdit event_command_remove_or_move(const JsonValue& old, size_t page,
         const size_t to = delta < 0 ? index - 1 : index + 1;
         std::swap(list->arr[index], list->arr[to]);
     }
+    r.changed = true;
+    return r;
+}
+
+// B4: Kopierten Befehl an einer Position einfügen (Befehls-Zwischenablage).
+// `command` wird tief kopiert; der Pfad wird bei Bedarf angelegt (create).
+// Der Index wird auf die Listengröße begrenzt. Kein Typwechsel, keine Migration -
+// der Befehl wandert unverändert (inkl. Zweigen und Zusatzfeldern) in die Liste.
+inline EventEdit event_command_insert_copy(const JsonValue& old, size_t page, const EventCommandPath& path,
+                                           size_t index, const JsonValue& command) {
+    if (!command.is_obj())
+        return event_failure(old, "commands", "Die Zwischenablage enthält keinen gültigen Befehl.");
+    const JsonValue* cmd = command.find("cmd");
+    if (!cmd || !cmd->is_str() || cmd->str.empty())
+        return event_failure(old, "commands", "Der kopierte Befehl hat keinen Typ.");
+    EventEdit r; r.value = old;
+    std::string error;
+    JsonValue* list = event_command_list_mutable(r.value, page, path, true, error);
+    if (!list) return event_failure(old, "commands", error.empty() ? "Befehlsliste nicht gefunden." : error);
+    if (index > list->arr.size()) index = list->arr.size();
+    list->arr.insert(list->arr.begin() + static_cast<std::ptrdiff_t>(index), command);
     r.changed = true;
     return r;
 }

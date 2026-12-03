@@ -38,4 +38,11 @@ class Scene
   def find(name)
     @root.children.find { |c| c.name == name }
   end
+
+  # B3D: nächster Node unter einem Weltstrahl (z. B. aus Rune::Camera.ray).
+  # Nutzt die Welt-Transformationen des Graphen (Pick.scene). [node, distanz]
+  # oder nil. `Pick` wird erst zur Laufzeit gebraucht (boot lädt es nach Scene).
+  def pick(origin, dir, max_dist: 120.0)
+    Pick.scene(origin, dir, @root, max_dist: max_dist)
+  end
 end

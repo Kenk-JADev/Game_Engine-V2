@@ -9,7 +9,11 @@ $LOAD_PATH.unshift(File.join(File.expand_path('..', __dir__), 'game', 'engine'))
 
 module Rune
   module Gfx
-    def self.box(*_a) = nil
+    BOX_CALLS = []
+    def self.box(*a)
+      BOX_CALLS << a
+      nil
+    end
   end
 
   module Log
@@ -58,6 +62,40 @@ check('draw ohne Engine unschädlich') { true }
 
 Effects.clear
 check('clear räumt auf') { Effects.count.zero? }
+
+# --- C13: Textur-Partikel --------------------------------------------------
+Effects.clear
+Effects.burst(0.0, 0.0, 0.0, count: 4, texture: 'funke')
+check('burst mit Textur merkt sie pro Partikel') do
+  Effects.count == 4 && Effects::PARTS.all? { |p| p[:texture] == 'funke' }
+end
+Rune::Gfx::BOX_CALLS.clear
+Effects.draw
+check('draw reicht die Textur als 11. box-Argument weiter') do
+  Rune::Gfx::BOX_CALLS.size == 4 &&
+    Rune::Gfx::BOX_CALLS.all? { |a| a.size == 11 && a[10] == 'funke' }
+end
+
+Effects.clear
+Effects.burst(0.0, 0.0, 0.0, count: 3)
+check('burst ohne Textur bleibt farbig (texture nil)') do
+  Effects::PARTS.all? { |p| p[:texture].nil? }
+end
+Rune::Gfx::BOX_CALLS.clear
+Effects.draw
+check('draw ohne Textur bleibt beim 10-Argument-Aufruf') do
+  Rune::Gfx::BOX_CALLS.size == 3 && Rune::Gfx::BOX_CALLS.all? { |a| a.size == 10 }
+end
+
+Effects.clear
+Effects.burst(0.0, 0.0, 0.0, count: 2, texture: '   ')
+check('leere/Whitespace-Textur gilt als keine Textur') do
+  Effects::PARTS.all? { |p| p[:texture].nil? }
+end
+Effects.clear
+Effects.burst(0.0, 0.0, 0.0, count: 2, texture: '  funke  ')
+check('Texturname wird getrimmt') { Effects::PARTS.all? { |p| p[:texture] == 'funke' } }
+Effects.clear
 
 # --- Integration: Interpreter-Befehl 'effect' -------------------------------
 module Game

@@ -32,11 +32,15 @@ module NameInput
   class << self
     attr_reader :actor_id, :text, :max, :meldung
 
+    # A5: Unicode-Modus (Umlaute/Akzente) - Scene_Name schaltet ihn ein.
+    # Standard bleibt ASCII, damit alte Projekte unverändert bleiben.
+    def unicode? = @unicode == true
+
     def active? = @aktiv
     def cancel? = @cancel
 
     # Rückgabe false = kein Fenster (unbekannter Held).
-    def start(actor_id, max: STANDARD_MAX, cancel: true)
+    def start(actor_id, max: STANDARD_MAX, cancel: true, unicode: false)
       held = Party.held(actor_id)
       if held.nil?
         Rune::Log.warn("NameInput: Held '#{actor_id}' nicht in database.json")
@@ -48,6 +52,7 @@ module NameInput
       @text = held.name.to_s
       @max = max.to_i.clamp(1, MAX_ZEICHEN)
       @cancel = cancel != false
+      @unicode = unicode == true
       @meldung = ''
       @aktiv = true
       Rune::Log.info("NameInput: '#{@text}' (#{@max} Zeichen) fuer #{@actor_id}")
@@ -59,12 +64,17 @@ module NameInput
       @actor_id = nil
       @text = ''
       @meldung = ''
+      @unicode = false
+      true
     end
 
-    # Ein Zeichen tippen (nur A-Z, a-z, 0-9, Leerzeichen).
+    # Ein Zeichen tippen. Standard: A-Z, a-z, 0-9, Leerzeichen.
+    # Im Unicode-Modus (A5) zusätzlich Umlaute/Akzente und weitere
+    # Buchstabensysteme - alles, was Ruby als Buchstabe/Ziffer zählt.
     def buchstabe(zeichen)
       c = zeichen.to_s
-      return false unless c.match?(/\A[A-Za-z0-9 ]\z/)
+      muster = unicode? ? /\A[[:alpha:][:digit:] ]\z/ : /\A[A-Za-z0-9 ]\z/
+      return false unless c.match?(muster)
       return false if @text.size >= @max
 
       @text += c

@@ -54,9 +54,17 @@ module Rune
 
   module Sound
     CALLS = []
+    @positionen = {}
+    @laengen = {}
+    class << self
+      attr_accessor :positionen, :laengen
+    end
     def self.play(name, volume = 1.0) = (CALLS << [:play, name, volume])
     def self.loop(name, volume = 1.0) = (CALLS << [:loop, name, volume])
     def self.stop(name) = (CALLS << [:stop, name])
+    # A4: Abspielposition/Länge in Samples (44100 Hz) wie die Engine.
+    def self.position(name) = @positionen[name].to_i
+    def self.length(name) = @laengen[name].to_i
   end
 
   module Input
@@ -125,6 +133,30 @@ module AudioFiles
     CALLS << [:fade_ms, name, ms]
     @aktiv
   end
+  # A4: Position/Länge kommen aus der Engine-Stimme. Wie im echten Lader
+  # wird der Aufrufname auf den Klangnamen (Dateiname ohne Endung) gekürzt.
+  def self.position(name) = Rune::Sound.position(File.basename(name.to_s, '.*'))
+  def self.laenge(name) = Rune::Sound.length(File.basename(name.to_s, '.*'))
+end
+
+# A2: Kampf-Attrappe. Battle selbst braucht die ganze Kampflogik; für die
+# RGSS-Wrapper genügt der Zustand, den sie lesen (live, keine Kopie).
+module Battle
+  @active = false
+  @enemies = []
+  @actors = []
+  @turn = 0
+  @phase = nil
+  @result = nil
+  @log = []
+  @can_escape = true
+  @can_lose = false
+  class << self
+    attr_accessor :enemies, :actors, :turn, :phase, :result, :log,
+                  :can_escape, :can_lose
+    attr_writer :active
+  end
+  def self.active? = @active
 end
 
 $LOAD_PATH.unshift(File.join(Rune::ROOT, 'game', 'engine'))
@@ -135,6 +167,11 @@ require 'weather'
 require 'fade'
 require 'data'      # Database: RGSS.setup liest seit 19h $data_* aus JSON
 require 'rgss'
+require 'screen_fx'  # A2: $game_screen.start_flash/start_shake wirken hier
+require 'pictures'   # A2: $game_screen.pictures[n] zeigt echte Bilder
+require 'characters' # A2: screen_x/screen_y/terrain_tag des Spielers
+require 'temp_actions' # A2: Nachrichten-Warteschlange aus $game_temp
+require 'graphics'   # A2: Tone/Color für Blitz und Bild-Tönung
 
 $fail = 0
 def check(name)
@@ -349,11 +386,14 @@ check('$game_player: direction/steps wie XP') do
   $game_player.increase_steps
   d == 6 && $game_player.steps == s0 + 1
 end
-check('$data_actors: Hash mit String-IDs aus database.json') do
-  $data_actors.key?('arik') && $data_actors.size == 2
+check('$data_actors: XP-Array mit Integer-Index (Index 0 = nil)') do
+  $data_actors.is_a?(Array) && $data_actors[0].nil? &&
+    $data_actors[1].is_a?(RPG::Actor) && $data_actors[1].name == 'Arik' &&
+    $data_actors.size == 3
 end
-check('$data_items/$data_system besetzt') do
-  $data_items.key?('heiltrank') && $data_system.is_a?(Hash)
+check('$data_items/$data_system im XP-Modell') do
+  $data_items[1].is_a?(RPG::Item) && $data_items[1].name == 'Heiltrank' &&
+    $data_system.is_a?(RPG::System) && $data_system.party_members == [1, 2]
 end
 check('passable?: flach in der Karte -> true') { $game_player.passable?(5.0, 5.0) }
 check('passable?: Richtung 6 über die Kartengrenze -> false') do
@@ -571,6 +611,244 @@ Dir.mktmpdir('rune_rgss') do |tmp|
   check('Rundlauf: Umlaute heil') { zurueck['notiz'] == 'Grüße aus dem Script' }
   check('load_data auf fehlende Datei -> nil') { load_data(File.join(tmp, 'nix.json')).nil? }
 end
+
+puts '== A4: Graphics.width/height und play_movie =='
+check('ohne Fenster gilt der XP-Vertrag 640x480') do
+  Graphics.width == 640 && Graphics.height == 480
+end
+# Fenster-Attrappe: die RGSS-Auflösung folgt dem echten Fenster.
+module Rune
+  module Window
+    def self.width = 1280
+    def self.height = 720
+  end
+end
+check('mit Fenster gelten dessen Pixel') { Graphics.width == 1280 && Graphics.height == 720 }
+check('play_movie meldet statt zu schweigen') do
+  vorher = Issues.all.size
+  Graphics.play_movie('intro.avi') == false && Issues.all.size > vorher
+end
+
+puts '== A4: Input.update / repeat? =='
+Input.repeat_reset
+Rune::Input.pressed = [:space]
+Rune::Input.down = [:space]
+check('frisch gedrückt: repeat? sofort true') { Input.repeat?(Input::C) }
+Rune::Input.pressed = []
+check('gehalten, aber zu kurz: kein Repeat') do
+  19.times { Input.update }
+  Input.repeat?(Input::C) == false
+end
+check('nach 20 Frames: erster Wiederhol-Treffer') do
+  Input.update
+  Input.repeat?(Input::C) == true
+end
+check('danach Pause bis zum Takt') do
+  Input.update
+  Input.repeat?(Input::C) == false
+end
+check('6 Frames später wieder ein Treffer') do
+  5.times { Input.update }
+  Input.repeat?(Input::C) == true
+end
+check('loslassen löscht den Zähler') do
+  Rune::Input.down = []
+  Input.update
+  Input.repeat?(Input::C) == false
+end
+check('ohne update bleibt repeat? == trigger? (alter Vertrag)') do
+  Input.repeat_reset
+  Rune::Input.pressed = [:space]
+  Rune::Input.down = [:space]
+  erste = Input.repeat?(Input::C)
+  Rune::Input.pressed = []
+  zweite = Input.repeat?(Input::C)
+  Rune::Input.down = []
+  erste && !zweite
+end
+
+puts '== A4: Audio.bgm_pos / bgs_pos / se_pos / me_pos =='
+Audio.se_stop
+Audio.me_stop
+Rune::Sound.positionen = { 'musik' => 44_100, 'wind' => 22_050,
+                           'klick' => 441, 'fanfare' => 882 }
+Rune::Sound.laengen = { 'musik' => 441_000 }
+AudioFiles.aktiv = true
+# Reihenfolge wie im Spiel: ein ME verstummt die BGM (XP 249), darum wird
+# die Musik zuletzt gestartet.
+Audio.se_play('Audio/SE/klick.wav', 100, 100)
+Audio.me_play('Audio/ME/fanfare.wav', 100, 100)
+Audio.bgm_play('Audio/BGM/musik.ogg', 80, 100)
+Audio.bgs_play('Audio/BGS/wind.ogg', 60, 100)
+check('bgm_pos liest die Stimme der Musik') { Audio.bgm_pos == 44_100 }
+check('bgs_pos liest die Stimme des Hintergrunds') { Audio.bgs_pos == 22_050 }
+check('se_pos liest den letzten Einmal-Sound') { Audio.se_pos == 441 }
+check('me_pos liest die Fanfare') { Audio.me_pos == 882 }
+check('bgm_laenge macht den Fortschritt messbar') do
+  Audio.bgm_laenge == 441_000 && (Audio.bgm_pos.to_f / Audio.bgm_laenge).round(2) == 0.1
+end
+Audio.bgm_stop
+Audio.bgs_stop
+check('nach Stopp ist die Position 0') { Audio.bgm_pos.zero? && Audio.bgs_pos.zero? }
+AudioFiles.aktiv = false
+
+puts '== A2: $game_party Waffen/Rüstungen =='
+Party.change_equipment_stock('weapons', 'klinge', 2)
+check('weapon_number zählt den Bestand') { $game_party.weapon_number('klinge') == 2 }
+check('weapons ist ein Hash wie in XP') { $game_party.weapons['klinge'] == 2 }
+check('gain_weapon/lose_weapon wirken') do
+  $game_party.gain_weapon('klinge', 1)
+  n1 = $game_party.weapon_number('klinge')
+  $game_party.lose_weapon('klinge', 2)
+  n1 == 3 && $game_party.weapon_number('klinge') == 1
+end
+Party.change_equipment_stock('armors', 'mantel', 1)
+check('armor_number zählt den Bestand') { $game_party.armor_number('mantel') == 1 }
+held = Party.actors.first
+vorher_mantel = $game_party.armor_number('mantel', include_equipment: true)
+held.equipment['armor'] = 'mantel'
+check('include_equipment zählt angelegte Stücke mit') do
+  $game_party.armor_number('mantel', include_equipment: true) == vorher_mantel + 1
+end
+held.equipment['accessory'] = 'mantel'
+check('auch der Zubehörplatz zählt (XP armor_number)') do
+  $game_party.armor_number('mantel', include_equipment: true) == vorher_mantel + 2
+end
+held.equipment['armor'] = nil
+held.equipment['accessory'] = nil
+check('gain_armor/lose_armor wirken') do
+  $game_party.gain_armor('mantel', 2)
+  n1 = $game_party.armor_number('mantel')
+  $game_party.lose_armor('mantel', 3)
+  n1 == 3 && $game_party.armor_number('mantel').zero?
+end
+
+puts '== A2: $game_player Bewegungsstatus und Bildschirm =='
+$game_player.moveto(5.0, 5.0)
+$game_player.update          # Basislinie: der Sprung hierher zählt als Bewegung
+$game_player.update          # gleiche Stelle -> Stand
+check('ohne neue Strecke seit dem letzten update: moving? false') { $game_player.moving? == false }
+Rune::Player.teleport(5.5, 0.2, 5.0)
+$game_player.update
+check('Strecke seit dem letzten update: moving? true') { $game_player.moving? == true }
+$game_player.update
+check('danach wieder Stand') { $game_player.moving? == false }
+check('screen_x/screen_y = Bildmitte (Kamera folgt)') do
+  $game_player.screen_x == Graphics.width / 2 && $game_player.screen_y == Graphics.height / 2
+end
+check('terrain_tag liefert die Bodenhöhe als Geländewert') { $game_player.terrain_tag == 0 }
+
+puts '== A2: $game_map passable? / tile_id / terrain_tag =='
+check('freies Feld ist passierbar') { $game_map.passable?(10.0, 10.0, 6) }
+check('Kartengrenze ist nicht passierbar') { $game_map.passable?(120.0, 10.0, 6) == false }
+check('tile_id ist 0 (Rune3D malt Gelände, keine Kacheln)') { $game_map.tile_id(3, 4).zero? }
+check('terrain_tag liest die Bodenhöhe') { $game_map.terrain_tag(3, 4).zero? }
+
+puts '== A2: $game_screen Blitz/Wackeln/Bilder =='
+ScreenFx.reset
+$game_screen.start_flash(Color.new(255, 128, 0, 200), 10)
+check('start_flash wirkt in ScreenFx mit echtem RGB') do
+  zustand = ScreenFx.flash_aktuell
+  zustand && zustand[:hex] == 0xFF8000 && zustand[:strength] == 200
+end
+$game_screen.start_shake(4, 6, 20)
+check('start_shake wirkt in ScreenFx') do
+  zustand = ScreenFx.shake_aktuell
+  zustand && zustand[:power] == 4 && zustand[:speed] == 6
+end
+check('shake liest den laufenden Versatz') { $game_screen.shake.is_a?(Numeric) }
+Pictures.reset
+bild = $game_screen.pictures[3]
+# Mit geladenen XP-Defaultscripts ist es ein ::Game_Picture, sonst der
+# RGSS-Wrapper - beide sind an dasselbe Bild-Backend gekoppelt.
+check('pictures[n] ist ein Bild-Objekt mit XP-Vertrag') do
+  %i[show move rotate start_tone_change erase].all? { |m| bild.respond_to?(m) }
+end
+check('die Wrapper-Ansicht liefert RGSS::GamePicture mit Nummer') do
+  ansicht = RGSS::GameScreen.new.pictures
+  ansicht[3].is_a?(RGSS::GamePicture) && ansicht[3].number == 3 && ansicht[3].name == ''
+end
+check('show zeigt ein echtes Bild') do
+  bild.show('wolke', 1, 100, 50, 200, 100, 180, 0)
+  Pictures.get(3) && $game_screen.pictures[3].opacity == 180
+end
+check('Leser folgen dem Backend') do
+  b = $game_screen.pictures[3]
+  b.x == 100.0 && b.y == 50.0 && b.zoom_x == 200.0 && b.origin == 1 && b.name == 'wolke'
+end
+check('move setzt ein Ziel über Frames') do
+  $game_screen.pictures[3].move(40, 0, 300, 200, 100, 100, 255, 0)
+  stand = Pictures.get(3)
+  stand[:ziel] && stand[:ziel][:x] == 300.0
+end
+check('rotate stellt die Drehung ein') do
+  $game_screen.pictures[3].rotate(2)
+  Pictures.get(3)[:drehung] == 2.0
+end
+check('start_tone_change tönt das Bild') do
+  $game_screen.pictures[3].start_tone_change(Tone.new(50, -20, 0, 10), 0)
+  Pictures.get(3)[:tone][:r] == 50
+end
+check('die Wrapper-Ansicht zählt nur gezeigte Bilder') do
+  ansicht = RGSS::GameScreen.new.pictures
+  ansicht.size == 1 && ansicht.to_a.first.number == 3
+end
+check('erase löscht das Bild') do
+  $game_screen.pictures[3].erase
+  Pictures.get(3).nil? && RGSS::GameScreen.new.pictures.empty?
+end
+
+puts '== A2: $game_temp Nachrichten-Warteschlange =='
+$game_temp = RGSS::GameTemp.new
+$game_temp.message_text = "Erste Zeile\nZweite Zeile"
+check('message_text lesbar wie in XP') { $game_temp.message_text.start_with?('Erste Zeile') }
+$game_temp.message_text = 'Danach noch eine'
+check('zwei Zuweisungen gehen nicht verloren (Rune3D-Queue)') do
+  $game_temp.message_queue.size == 2 && $game_temp.message_text.start_with?('Erste')
+end
+meldungen = []
+handler = { message: ->(text) { meldungen << text } }
+check('TempActions spielt die erste Nachricht') do
+  TempActions.tick(handler) && meldungen.size == 1 && meldungen.first.include?("Zweite Zeile")
+end
+check('danach wartet die zweite') do
+  TempActions.tick(handler) && meldungen.size == 2 && meldungen.last == 'Danach noch eine'
+end
+check('leere Warteschlange: kein Auftrag') { TempActions.tick(handler) == false }
+$game_temp.message_text = 'Abbruch'
+$game_temp.message_text = nil
+check('nil löscht die Warteschlange wie XP') { $game_temp.message_text.nil? }
+check('ohne Handler bleibt der Text stehen') do
+  $game_temp.message_text = 'Warten'
+  TempActions.tick({}) == false && $game_temp.message_text == 'Warten'
+end
+$game_temp = RGSS::GameTemp.new
+
+puts '== A2: $game_troop / $game_battle =='
+check('Kampf-Globalen sind besetzt') { !$game_troop.nil? && !$game_battle.nil? }
+check('ohne Kampf: leere Truppe') do
+  $game_troop.enemies.empty? && !$game_troop.exist? && $game_battle.turn_count.zero?
+end
+Gegner = Struct.new(:hp) do
+  def alive? = hp.positive?
+  def dead? = !alive?
+end
+Battle.active = true
+Battle.enemies = [Gegner.new(10), Gegner.new(0)]
+Battle.turn = 3
+Battle.result = :sieg
+check('laufender Kampf: Gegner live aus Battle') do
+  $game_troop.size == 2 && $game_troop.exist? && !$game_troop.dead? && $game_troop[0].hp == 10
+end
+check('Runden und Ergebnis kommen durch') do
+  $game_battle.turn_count == 3 && $game_battle.result == :sieg && $game_battle.in_battle?
+end
+Battle.enemies = [Gegner.new(0)]
+check('alle tot: dead? true') { $game_troop.dead? && !$game_troop.exist? }
+Battle.active = false
+Battle.enemies = []
+Battle.result = nil
+check('nach dem Kampf ist die Truppe wieder leer') { $game_troop.enemies.empty? }
 
 puts($fail.zero? ? 'RGSS-TEST OK (0 Fehler)' : "RGSS-TEST FEHLGESCHLAGEN (#{$fail} Fehler)")
 exit($fail.zero? ? 0 : 1)

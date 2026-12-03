@@ -62,7 +62,42 @@ check('Import stellt Defaults vor Projekt-Scripts und ist idempotent') do
   # XP-Konvention: eigene Scripts über Main, Main bleibt letzter Eintrag.
   neu['scripts'].size == 91 && neu['scripts'][-2]['name'] == 'eigenes' &&
     neu['scripts'].last['name'] == '089 - Main' && neu['extra'] == 7 &&
-    zweit.nil? && meldung.include?('bereits')
+    zweit.nil? && meldung.include?('vollständig')
+end
+check('Import ergänzt nur fehlende Defaults - vorhandener Code bleibt unangetastet') do
+  # Custom-Code: ein Entwickler hat 071 - Scene_Map im F11-Editor überschrieben.
+  eigener_code = "# meine Karte\nclass Scene_Map; end\n"
+  doc = { 'scripts' => [
+    { 'name' => '071 - Scene_Map', 'xp_default' => '071', 'autoload' => false,
+      'code' => eigener_code },
+    { 'name' => 'eigenes', 'autoload' => true, 'code' => '1' }
+  ] }
+  neu, meldung = XPScriptsImport.merge(doc)
+  karte = neu['scripts'].find { |h| h['xp_default'] == '071' }
+  main = neu['scripts'].last
+  # 89 fehlende ergänzt (071 war da), eigene Fassung bytegleich, Reihenfolge XP.
+  neu['scripts'].size == 91 && karte['code'] == eigener_code &&
+    karte['autoload'] == false && main['name'] == '089 - Main' &&
+    neu['scripts'][-2]['name'] == 'eigenes' && meldung.include?('89 fehlende') &&
+    neu['scripts'].index { |h| h['xp_default'] == '071' } == 71
+end
+check('Import erkennt ein Default auch am Namen (089 - Main ohne Schlüssel)') do
+  eigener_main = "# mein Einstieg\n"
+  doc = { 'scripts' => [{ 'name' => '089 - Main', 'code' => eigener_main }] }
+  neu, = XPScriptsImport.merge(doc)
+  neu['scripts'].size == 90 && neu['scripts'].last['code'] == eigener_main &&
+    neu['scripts'].count { |h| h['name'].to_s.start_with?('089') } == 1
+end
+check('Projekt-Script ausserhalb 000-089 bleibt Projekt-Script an seinem Platz') do
+  doc = { 'scripts' => [{ 'name' => '100 - Mein Zeug', 'autoload' => true, 'code' => 'x' }] }
+  neu, = XPScriptsImport.merge(doc)
+  neu['scripts'].size == 91 && neu['scripts'][-2]['name'] == '100 - Mein Zeug' &&
+    neu['scripts'].last['name'] == '089 - Main'
+end
+check('vollständige Liste: zweiter Import ändert nichts (idempotent)') do
+  doc = { 'scripts' => XPScriptsImport.entries }
+  neu, meldung = XPScriptsImport.merge(doc)
+  neu.nil? && meldung.include?('vollständig')
 end
 check('C++-Vorgabe (xp_default_scripts.h) entspricht dem Manifest') do
   h = File.read(File.join(Rune::ROOT, 'src', 'editor', 'xp_default_scripts.h'), encoding: 'UTF-8')
@@ -85,9 +120,16 @@ begin
 
   check('scripts.json mit Defaults geladen') { Scripts.load_project }
   ok = Scripts.run_startup
-  check('Defaults landen im Namensraum XP, nicht global') do
-    XP.const_defined?(:Game_Temp, false) && XP.const_defined?(:Scene_Map, false) &&
+  # Die Defaults lädt XPBoot (RGSS.setup) im richtigen Namensraum samt seinen
+  # Brücken. run_startup darf sie nicht ein zweites Mal evaluieren - sonst
+  # überschriebe es die Brücken und erzeugte doppelte XP::Game_*-Klassen.
+  # Der Vertrag mit der echten Kette steht in tools/xp_default_owner_test.rb.
+  check('Defaults laufen nicht im Eval-Durchlauf (XPBoot besitzt sie)') do
+    !XP.const_defined?(:Game_Temp, false) && !XP.const_defined?(:Scene_Map, false) &&
       !Object.const_defined?(:Game_Temp) && !Object.const_defined?(:Scene_Map)
+  end
+  check('Defaults sind trotzdem als Script-Definitionen bekannt (Editor/Aufruf)') do
+    Scripts.defined?('000 - Game_Temp') && Scripts.defined?('071 - Scene_Map')
   end
   check('Engine-Klassen bleiben unberührt') do
     Object.const_get(:Interpreter) == ::Interpreter && !XP.const_defined?(:Window_Selectable, false)

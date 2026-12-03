@@ -139,5 +139,158 @@ check('alter Spielstand ohne gewachsene Werte bleibt ladbar') do
   a.level == 3 && a.max_hp == 120 && a.atk == 14 && a.hp == 40
 end
 
+# ---------------------------------------------------------------- A6: Kurven
+# XP führt die Parameterkurve in RPG::Actor#parameters (Table 6x100) und die
+# Erfahrungsschwelle in exp_list. Ohne diese Angaben bleibt das prozentuale
+# Wachstum oben gültig - das prüft der folgende Block mit eigener Datenbank.
+puts '== A6: Parameterkurve und eigene EXP-Liste =='
+module Database
+  KURVEN_DB = {
+    'actors' => [
+      { 'id' => 'kurve', 'name' => 'Kurve', 'level' => 1,
+        'hp' => 100, 'mp' => 20, 'atk' => 10, 'def' => 8, 'spi' => 5, 'agi' => 8,
+        'exp_list' => [0, 10, 30, 70],
+        'parameters' => {
+          'max_hp' => [100, 120, 145], 'max_mp' => [20, 25, 31],
+          'str' => [20, 24, 29], 'dex' => [16, 18, 21],
+          'agi' => [8, 9, 11], 'int' => [10, 12, 15]
+        } },
+      { 'id' => 'direkt', 'name' => 'Direkt', 'level' => 1,
+        'hp' => 100, 'mp' => 20, 'atk' => 10, 'def' => 8, 'spi' => 5, 'agi' => 8,
+        'parameters' => [[100, 130], [20, 26], [20, 24], [16, 18], [8, 10], [10, 12]] },
+      { 'id' => 'ohne', 'name' => 'Ohne', 'level' => 1,
+        'hp' => 100, 'mp' => 20, 'atk' => 10, 'def' => 8, 'spi' => 5, 'agi' => 8 }
+    ]
+  }.freeze
+  def self.database = KURVEN_DB
+end
+
+Party.setup(Database.database)
+check('exp_list hat Vorrang vor der globalen Kurve') do
+  k = Party.find('kurve')
+  Party.exp_fuer(k, 2) == 10 && Party.exp_fuer(k, 3) == 30 && k.next_exp == 10
+end
+check('ohne exp_list gilt die globale Kurve') do
+  Party.exp_fuer(Party.find('ohne'), 3) == Party.exp_for_level(3)
+end
+check('Stufe 1 der eigenen Liste ist 0') { Party.exp_fuer(Party.find('kurve'), 1).zero? }
+check('oberhalb der Liste fällt sie auf die globale Kurve zurück') do
+  Party.exp_fuer(Party.find('kurve'), 50) == Party.exp_for_level(50)
+end
+check('Aufstieg setzt die Kurvenwerte statt prozentual zu wachsen') do
+  k = Party.find('kurve')
+  Party.level_up!(k)
+  k.level == 2 && k.max_hp == 120 && k.max_mp == 25
+end
+check('XP-Grundwerte werden abgebildet (str->atk, dex->def, int->spi, agi)') do
+  k = Party.find('kurve')
+  k.atk == 24 && k.def == 18 && k.spi == 12 && k.agi == 9
+end
+check('HP/MP bleiben stehen und werden geklemmt (XP)') do
+  k = Party.find('kurve')
+  k.hp == 100 && k.mp == 20
+end
+check('gain_exp steigt über die eigene Schwelle auf') do
+  k = Party.find('kurve')
+  Party.gain_exp(k, 30)
+  k.level == 3 && k.max_hp == 145 && k.atk == 29
+end
+check('XP-Table-Form (6 Zeilen) wird gelesen') do
+  d = Party.find('direkt')
+  Party.level_up!(d)
+  d.level == 2 && d.max_hp == 130 && d.max_mp == 26 && d.atk == 24
+end
+check('ohne Kurve bleibt das prozentuale Wachstum') do
+  o = Party.find('ohne')
+  Party.level_up!(o)
+  o.level == 2 && o.max_hp == 108 && o.atk == 11
+end
+check('kurven_wert klemmt auf die letzte Stufe') do
+  kurve = Party.parameter_kurve(Party.find('kurve'))
+  Party.kurven_wert(kurve, 'max_hp', 99) == 145
+end
+check('parameter_kurve ohne Angaben ist nil') do
+  Party.parameter_kurve(Party.find('ohne')).nil?
+end
+
+# --- XP-Lernliste der Klasse (Game_Actor#setup/level_up) --------------------
+# Database-Attrappe: class_def/skill_def lesen Database.database. Die Lernliste
+# steht in classes[].learnings ({level, skill_id}); skill_id darf ID oder Name.
+module Database
+  @db = {}
+  class << self
+    attr_accessor :db
+    def database = @db
+  end
+end
+LERN_DB = {
+  'actors' => [
+    { 'id' => 'magier', 'name' => 'Magier', 'class_id' => 'mage', 'level' => 1,
+      'hp' => 80, 'mp' => 40, 'atk' => 6, 'def' => 5, 'spi' => 12, 'agi' => 7,
+      'skills' => ['funke'] },
+    { 'id' => 'kurvenmagier', 'name' => 'Kurvenmagier', 'class_id' => 'mage', 'level' => 1,
+      'hp' => 80, 'mp' => 40, 'atk' => 6, 'def' => 5, 'spi' => 12, 'agi' => 7,
+      'parameters' => { 'max_hp' => [80, 90, 100, 110, 120], 'max_mp' => [40, 45, 50, 55, 60],
+                        'str' => [6, 7, 8, 9, 10], 'dex' => [5, 6, 7, 8, 9],
+                        'int' => [12, 14, 16, 18, 20], 'agi' => [7, 8, 9, 10, 11] } },
+    { 'id' => 'ohneklasse', 'name' => 'Ohne', 'level' => 1, 'hp' => 50, 'mp' => 0 },
+  ],
+  'classes' => [
+    { 'id' => 'mage', 'name' => 'Mage', 'learnings' => [
+      { 'level' => 1, 'skill_id' => 'funke' },
+      { 'level' => 2, 'skill_id' => 'feuerball' },
+      { 'level' => 3, 'skill_id' => 'Eislanze' },   # Name statt ID
+      { 'level' => 5, 'skill_id' => 'meteor' },
+    ] },
+  ],
+  'skills' => [
+    { 'id' => 'funke', 'name' => 'Funke' },
+    { 'id' => 'feuerball', 'name' => 'Feuerball' },
+    { 'id' => 'eislanze', 'name' => 'Eislanze' },
+    { 'id' => 'meteor', 'name' => 'Meteor' },
+  ],
+}
+Database.db = LERN_DB
+Party.setup(LERN_DB)
+puts '== XP-Lernliste der Klasse =='
+check('Setup lernt Klassen-Fertigkeiten bis zur Startstufe (Stufe 1)') do
+  Party.skills('magier') == ['funke']
+end
+check('Aufstieg auf Stufe 2 lernt Feuerball') do
+  Party.level_up!(Party.find('magier'))
+  Party.skills('magier').include?('feuerball')
+end
+check('Aufstieg auf Stufe 3 lernt Eislanze (Name wird zur ID aufgelöst)') do
+  Party.level_up!(Party.find('magier'))
+  Party.skills('magier').include?('eislanze')
+end
+check('Stufe 4 hat keine Lernung - keine neue Fertigkeit') do
+  vorher = Party.skills('magier').dup
+  Party.level_up!(Party.find('magier'))
+  Party.skills('magier') == vorher
+end
+check('Stufe 5 lernt Meteor') do
+  Party.level_up!(Party.find('magier'))
+  Party.skills('magier').include?('meteor')
+end
+check('Kurven-Aufstieg lernt ebenfalls (level_up_aus_kurve)') do
+  Party.level_up!(Party.find('kurvenmagier'))
+  Party.skills('kurvenmagier').include?('feuerball')
+end
+check('Held ohne Klasse lernt nichts') do
+  Party.level_up!(Party.find('ohneklasse'))
+  Party.skills('ohneklasse').empty?
+end
+check('Setup mit Startstufe 3 lernt alle Lernungen bis dahin') do
+  tief = Marshal.load(Marshal.dump(LERN_DB))
+  tief['actors'][0]['level'] = 3
+  Database.db = tief
+  Party.setup(tief)
+  Party.skills('magier') == %w[funke feuerball eislanze]
+end
+check('keine doppelten Fertigkeiten (Startliste + Lernung)') do
+  Party.skills('magier').uniq.size == Party.skills('magier').size
+end
+
 puts($fail.zero? ? '== LEVEL-UP-TEST: ALLES GRÜN ==' : "== #{$fail} FEHLER ==")
 exit($fail.zero? ? 0 : 1)

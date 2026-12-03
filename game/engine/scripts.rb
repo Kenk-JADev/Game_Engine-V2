@@ -34,14 +34,14 @@ end
 module Scripts
   @defs = {}
   # Etappe 28b (XP-Logik): EINE geordnete Startliste wie Scripts.rxdata.
-  # Einträge [name, code, :xp | :project] in Script-Editor-Reihenfolge.
+  # Einträge [name, code, :project] in Script-Editor-Reihenfolge. Die
+  # XP-Defaultscripts stehen bewusst nicht darin - sie lädt XPBoot.
   @startup = []
   @reported = {}        # bereits gezeigte Fehler (kein Doppelfenster bei Titel+Start)
   @errors = []          # Fehler des letzten run_startup (XP: höchstens einer)
 
   # Etappe 39: 089 Main steht NICHT in @startup (kein Blockieren des
   # Eval-Durchlaufs), wird aber als Fiber gestartet und pro Frame resumed.
-  XP_BLOCKED = [89].freeze
   @main_code = nil
   @main_name = nil
   @main_fiber = nil
@@ -79,12 +79,16 @@ module Scripts
       # Nur ausdrücklich markierte Scripte automatisch ausführen; alte
       # Event-Scripte bleiben unverändert und laufen nur auf Anfrage.
       next unless h['autoload'] == true
-      if h.key?('xp_default')
-        next if XP_BLOCKED.include?(h['xp_default'].to_s.to_i)
-        @startup << [name, code, :xp]
-      else
-        @startup << [name, code, :project]
-      end
+      # XP-Defaultscripts gehören XPBoot (RGSS.setup): es lädt sie im richtigen
+      # Namensraum (Game_* top-level, Szenen/Fenster XP::) und hängt danach
+      # seine Brücken an. Ein zweites Evaluieren hier würde diese Brücken
+      # wieder mit dem Original überschreiben (z.B. XP::Scene_Battle#main der
+      # XPBattleBridge) und doppelte XP::Game_*-Klassen erzeugen. Darum laufen
+      # sie NICHT im Eval-Durchlauf - hier sind nur die Projekt-Scripts dran,
+      # die den Defaults danach bewusst überschreiben dürfen.
+      next if h.key?('xp_default')
+
+      @startup << [name, code, :project]
     end
     Rune::Log.info("Scripts: #{@defs.size} Projekt-Scripts geladen")
     true
@@ -105,19 +109,15 @@ module Scripts
   # Listenreihenfolge; der Dateiname im Backtrace ist "Section###" wie bei XP
   # und wird für die Meldung auf den Scriptnamen abgebildet. Der ERSTE Fehler
   # bricht das Laden ab (XP: "Script 'X' line N: ... occurred.").
-  # Abweichungen: XP-Defaults laufen im Namensraum XP (sonst überschrieben sie
-  # die Engine-Klassen), 089 Main läuft hier nicht im Eval-Durchlauf, sondern
-  # danach als Fiber (start_main), und das Spielfenster bleibt nach der
-  # Meldung offen (XP beendet sich).
+  # Abweichungen: die XP-Defaults lädt XPBoot im richtigen Namensraum (nicht
+  # dieser Durchlauf - sonst würden seine Brücken überschrieben), 089 Main
+  # läuft hier nicht im Eval-Durchlauf, sondern danach als Fiber (start_main),
+  # und das Spielfenster bleibt nach der Meldung offen (XP beendet sich).
   def run_startup
     @errors = []
-    @startup.each_with_index do |(name, code, kind), index|
+    @startup.each_with_index do |(name, code, _kind), index|
       section = section_name(index)
-      if kind == :xp
-        XP.module_eval(code, section, 1)
-      else
-        TOPLEVEL_BINDING.eval(code, section, 1)
-      end
+      TOPLEVEL_BINDING.eval(code, section, 1)
     rescue StandardError, ScriptError => e
       startup_error(name, e)
       break
@@ -154,7 +154,14 @@ module Scripts
 
     @yielded_this_resume = false
     @main_fiber = Fiber.new do
-      TOPLEVEL_BINDING.eval(code, '089 - Main', 1)
+      # A8/B-3: sind die XP-Szenen geladen, läuft 089 im XP-Namensraum
+      # ($scene = Scene_Title.new trifft XP::Scene_Title). Sonst top-level
+      # (Engine-Szenen / Projekt-Main).
+      if defined?(XPSceneBridge)
+        XPSceneBridge.eval_main(code, '089 - Main')
+      else
+        TOPLEVEL_BINDING.eval(code, '089 - Main', 1)
+      end
     end
     @main_fiber.resume
     Rune::Log.info("Scripts: #{@main_name || '089 - Main'} als Frame-Fiber gestartet")

@@ -712,6 +712,7 @@ void open_placement_dialog(int npc_index) {
     EnumThreadWindows(GetCurrentThreadId(), pl_collect_windows, reinterpret_cast<LPARAM>(&disabled));
     for (HWND window : disabled) EnableWindow(window, FALSE);
     HWND dialog = g_pl.win;
+    tooltip_attach(dialog);   // B9
     ShowWindow(dialog, SW_SHOW);
     SetForegroundWindow(dialog);
     SetFocus(kind);
@@ -721,6 +722,7 @@ void open_placement_dialog(int npc_index) {
     while (IsWindow(dialog)) {
         const BOOL result = GetMessageW(&msg, nullptr, 0, 0);
         if (result <= 0) { quit = result == 0; quit_code = static_cast<int>(msg.wParam); break; }
+        if (help_context_handle_f1(msg)) continue;   // B9: eigene Schleife, eigenes F1
         if (IsDialogMessageW(dialog, &msg)) continue;
         TranslateMessage(&msg);
         DispatchMessageW(&msg);

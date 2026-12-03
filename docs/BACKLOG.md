@@ -18,9 +18,36 @@ Format pro Eintrag:
 
 Bereiche: `Engine`, `Editor`, `Ruby`, `Tests`, `Werkzeuge`, `Doku`.
 
+Die Arbeitsdatei für die nächste KI ist
+[`HANDOFF_Naechste_KI.md`](HANDOFF_Naechste_KI.md): Stand, priorisierte
+Auftragsliste, Testgrenzen und Windows-Nachprüfliste. Sie benennt auch drei
+Karteileichen dieser Liste (F9-Registerkarte und F9-Scrollleisten sind seit B5
+erledigt, der Splat-Weichübergang seit B7).
+
 ---
 
 ## Offen
+### [Editor] Diskriminierte Unions für MoveStep/ForceAction/Targets — offen (A7)
+- Symptom: MoveStep, ForceAction und die Ziel-Angaben (Targets) zeigen weiter
+  alle Felder gleichzeitig statt nur die der gewählten Variante.
+- Vermutung/Analyse: ConditionalBranch (13 Arten) und ControlVariables
+  (9 Quellen) sind seit A7 echte Unions (`ec_cond_field_visible`,
+  `ec_variable_param_visible`, `ec_location_field_visible`); dasselbe Muster
+  braucht es für die restlichen Varianten. Das Rücklesen von `conditional_branch`
+  war zusätzlich falsch (las `kind` ins Namensfeld) und ist jetzt variantenscharf.
+- Betroffene Stellen: `src/editor/event_command_settings.h`,
+  `event_command_settings_win.h`, `event_form.h`.
+- Gefunden in: Etappe 45, präzisiert in Etappe 48, teilbehoben in A7.
+
+### [Editor] F9-Registerkarte zum Pflegen aller Schalter-/Variablennamen — offen (Etappe 45)
+- Symptom: Namen werden aktuell je Befehl im Einstellfenster vergeben; eine
+  zentrale Liste aller 999 Nummern zum Umbenennen fehlt.
+- Vermutung/Analyse: `NumberedRegistry` + `database.json["switches"/"variables"]`
+  sind vorhanden; eine F9-Registerkarte (Muster database_catalog) kann sie pflegen.
+- Betroffene Stellen: `src/editor/database_catalog.h`, `editor_main.cpp` (F9),
+  `src/editor/event_numbered_registry.h`.
+- Gefunden in: Etappe 45.
+
 ### [Engine] Level-Up ohne Klassentabellen — bewusste Grenze (Runde 22)
 - Symptom: Stufenaufstieg wächst prozentual (8 % HP/MP, 5 % je
   Angriffswert), XP rechnet dagegen aus `RPG::Class`-Kurven je Stufe.
@@ -61,16 +88,6 @@ Bereiche: `Engine`, `Editor`, `Ruby`, `Tests`, `Werkzeuge`, `Doku`.
   Nicht durch ein CI-Grün als auf dem User-Rechner bestätigt ausgeben.
 - Betroffene Stellen: `script_dialog_win.h`, `map_interaction.h`,
   `editor_main.cpp`, `build.ps1`, `tools/editor_ui_smoke.cpp`.
-
-### [Engine] Zeitstempel in system.json nicht absturzsicher — offen (Dateischutz)
-- `Project.touch` liest und schreibt mit demselben Handle, überspringt
-  Konflikte mit dem Editor bzw. anderen Spielen und verändert fehlerhafte
-  oder mehrdeutige Daten nicht. Die eigentliche Ruby-In-place-Schreiboperation
-  ist aber nicht atomar: Abbruch, Stromausfall oder Schreibfehler können
-  weiterhin zu einer unvollständigen Datei führen. Backups verwenden.
-- Eine später abgestimmte atomare Ablage/Transaktion muss die bestehende
-  `last_played`-Kompatibilität und den Editor-DocumentStore berücksichtigen.
-- Betroffene Stellen: `game/engine/project.rb`, `src/editor/document_store_win.h`.
 
 ### [Tests/Ruby/Engine] Ruby-Start auf dem Zielrechner bestätigen — offen (Live)
 - Symptom: Der User sah beim Editorstart `LoadError: cannot load such file -- json`.
@@ -121,8 +138,8 @@ Bereiche: `Engine`, `Editor`, `Ruby`, `Tests`, `Werkzeuge`, `Doku`.
 - Parteigesichter gibt es seit Runde 25 als prozedurale Flächen
   (`UI.gesicht`, Menü und Statusseite).
 - Es fehlen: **Equip** (es gibt keine Waffen/Rüstungen in der Datenbank),
-  Gesichter in der Spielstand-Vorschau und im Kampfstatus (dort weiterhin
-  Textzeilen; Slot-Infos bleiben Text), Quest-/Fortschrittsanzeige,
+  Gesichter im Kampfstatus (dort weiterhin Textzeilen; die Spielstand-
+  Vorschau zeigt sie seit A9), Quest-/Fortschrittsanzeige,
   Anwenden von Fertigkeiten außerhalb des Kampfes (XP erlaubt das
   ebenfalls nicht), `@@menu_index`-Gedächtnis (Rune3D startet immer bei 0).
 - Betroffene Stellen: `game/main.rb` (`menu_items`, `update_menu_screen`,
@@ -151,10 +168,66 @@ Bereiche: `Engine`, `Editor`, `Ruby`, `Tests`, `Werkzeuge`, `Doku`.
 - Betroffene Stellen: `src/main.cpp`, `src/core/window.cpp`, `game/main.rb`,
   `tools/encounter_test.rb`, `docs/WINDOWS_BATTLE_LIVE_TEST.md`.
 
+### [Engine] F9-Register ohne Spielwirkung — erledigt (B5), Restlücken offen
+- Ursprüngliches Symptom: F9 pflegte seit Etappe 41 alle 13 XP-Register, aber
+  `classes`, `weapons`, `armors`, `animations`, `tilesets` und `system` wurden
+  nur gespeichert. Die Hinweiszeile sagte ausdrücklich "noch ohne Wirkung".
+- erledigt (B5): `weapons`, `armors` und `classes` wirken. Eine Waffe zählt am
+  Waffenplatz (nicht mehr am Datenfeld `kind`, das F9 als Waffenart pflegt),
+  Rüstungen beachten ihren Platz (`shield/head/body` -> Rüstung, `accessory`
+  -> Schmuck), die Klasse begrenzt die erlaubte Ausrüstung und ihre
+  Kampfposition dämpft körperliche Treffer (100/85/70 %).
+- erledigt (B5): `animations` steuert den Effekt in Kampf (XP 337) und Karte
+  (XP 207) über `game/engine/animations.rb`. ✅ C13: auch das Bild wirkt —
+  `sheet` (XP `animation_name`) wird als Textur-Partikel gezeichnet
+  (`Animations.werte['sheet']` → `Effects.burst(texture:)` → `Gfx.box` mit
+  roher UV); ohne gepflegte Farbe gilt Weiss, ohne geladene Textur bleibt der
+  Effekt farbig.
+- erledigt (B5): `system` wählt die Startparty und spielt Titel-/Kampfmusik,
+  Game-Over-, Cursor- und Abbruch-Klang (`game/engine/system_settings.rb`).
+- erledigt (B5): `tilesets` ist eine benannte Boden-Vorlage (`terrain.tileset`,
+  sonst die erste Vorlage); `texture`/`tile` füllen die Lücken der Karte
+  (`game/engine/tilesets.rb`).
+- Restlücken: ein Vorlagen-Wähler in F7 (bisher wird `terrain.tileset` in der
+  Karte gepflegt); die Textur-Partikel für `animations.sheet` sind seit C13
+  erledigt. Die XP-Lernliste der
+  Klasse ist seit A9-Nachzug in der Engine umgesetzt (`Party.lernen_bei_stufe`)
+  und wird seit B5/B9 auch in F9 gepflegt (Feldtyp `Learnings`,
+  „Stufe:Fertigkeit"-Paare). Die typisierte Schicht aus Etappe 40
+  (`game/engine/rpg/`) zeigt das Zielmodell, ist aber nicht angeschlossen.
+- Betroffene Stellen: `src/editor/database_catalog.h` (Register-Status),
+  `game/engine/party.rb`, `game/engine/battle.rb`, `game/main.rb` (Menü),
+  `game/engine/rpg/*` (Etappe 40), `game/engine/textures.rb`.
+- Gefunden in: Etappe 41 (bewusste Grenze, damit die Editor-Etappe klein bleibt).
+
+### [Editor] F9-Fenster hat keine Scrollleisten — offen (Bedienung/DPI)
+- Symptom: Das Datenbankfenster ist jetzt 980x786 (96-DPI-Einheiten) und wird
+  auf die Arbeitsfläche begrenzt. Auf kleinen Schirmen oder bei 150/200 %
+  Skalierung können untere Bedienelemente (Speichern, Neu laden, Status)
+  abgeschnitten sein; das Fenster ist nicht veränderbar und nicht scrollbar.
+- Vermutung/Analyse: F6 löst das mit `event_layout.h` plus Scrollleisten und
+  Fokus-Nachführung. F9 nutzt nur `event_layout_center`; eine gleiche
+  Behandlung (Rand-Resize, Scrollbereich, Rad/Shift-Rad) steht aus.
+- Betroffene Stellen: `src/editor/editor_main.cpp` (`open_database_dialog`,
+  `database_proc`), `src/editor/database_layout.h`, `src/editor/event_layout.h`.
+- Gefunden in: Etappe 41 (Geometry-Tests prüfen die Fläche, nicht den Schirm).
+
+### [Tests/Editor] F9 mit 13 Registern auf Windows interaktiv prüfen — offen (Live)
+- Registerkarten bei 1024x640 und 100/125/150/200 %, Registerwechsel mit
+  offenen Eingaben, Auswahlfelder mit ungültigen und unbekannten Altwerten,
+  JSON-Befehlsliste gemeinsamer Events, System-Einzeldatensatz, Dateikonflikt
+  und das Zusammenspiel mit F2 ("Neu laden") prüfen.
+- Anleitung und Abhakliste: `docs/ETAPPE_41_F9_DATENBANK.md`. Portable Tests
+  und eine Windows-Zielkompilierung sind kein GUI-/DPI-/Hardwaretest.
+- Betroffene Stellen: `src/editor/editor_main.cpp`, `database_catalog.h`,
+  `database_layout.h`, `database_form.h`, `tools/json_test.cpp`.
+- Gefunden in: Etappe 41.
+
 ### [Editor] Weitere Dialoge am RPG Maker XP orientieren — offen (Design)
 - Symptom/Wunsch: Das Hauptfenster wurde in 19w als erster Bereich am
-  Screenshot-Vorbild ausgerichtet. Projekt-, Datenbank-, Event-, Material-,
-  Tileset- und Script-Dialoge wurden in dieser Etappe nicht neugestaltet.
+  Screenshot-Vorbild ausgerichtet; die Datenbank F9 folgte in Etappe 41
+  (13 Registerkarten, Liste links, Formular rechts). Projekt-, Event-,
+  Material-, Tileset- und Script-Dialoge sind weiter im alten Aufbau.
 - Vermutung/Analyse: Jeder Bereich braucht eine eigene Funktions-/Datenprüfung;
   vorhandene 3D-Funktionen, kleine Fenster und hohe DPI bleiben zu beachten.
 - Ideen aus den Screenshots: Datenbank mit Kategorien, Liste und Formular;
@@ -265,12 +338,28 @@ Bereiche: `Engine`, `Editor`, `Ruby`, `Tests`, `Werkzeuge`, `Doku`.
   seit 19l erledigt (siehe Erledigt-Eintrag 19l).
 - Betroffene Stellen: `game/engine/battle.rb`, `docs/architecture.md` (19i).
 - Gefunden in: Etappe 19i (Roadmap aus 19e, XP-Defaultscript als Referenz).
+### [Engine] `Graphics.play_movie` ohne Video-Backend — offen (bewusste Grenze, A4)
+- Symptom: `Graphics.play_movie("intro.avi")` gibt `false` zurück, warnt im Log
+  und meldet ins Issue-Backlog (F10). Es wird nichts abgespielt.
+- Vermutung/Analyse: Der Mixer (`src/core/sound.cpp`) spielt nur PCM, das
+  Grafik-Backend kann Einzelbilder. Ein Video-Pfad braucht Demux + Decoder
+  (z. B. Theora/WebM) und einen Frame-Upload pro Bild - eigenes Vorhaben.
+  Bis dahin ist die Meldung ehrlicher als ein stilles No-Op.
+- Betroffene Stellen: `game/engine/rgss.rb` (`Graphics.play_movie`),
+  `src/core/sound.cpp`, `src/gfx/`.
+- Gefunden in: A4 (RGSS-Rest-API).
+
 ### [Engine] RGSS-Schicht deckt noch nicht alles ab — offen (Feature-Fehlend)
 - Stand 20a: `$data_skills`/`$data_states` ergänzt; `$game_*` komplett inkl.
   `$game_temp`, `$data_actors/items/skills/states/system`
   (Hashes mit String-IDs), `Sprite/Window/Viewport/Bitmap` (über die UI-
   Primitive), `$scene` mit `Graphics.scene_update`, `$game_player.passable?`
   echt (Kartengrenzen + Geländestufe) - siehe Erledigt-Eintrag 19h.
+- A2/A4 erledigt: `Graphics.width/height`, `Input.update`/`repeat?`,
+  `Audio.*_pos`, `$game_party`-Bestandsnamen, `$game_player.moving?`/
+  `screen_x/y`, `$game_map.passable?`/`tile_id`/`terrain_tag`,
+  `$game_screen.start_flash`/`start_shake`/`pictures`,
+  `$game_temp.message_text`-Warteschlange, `$game_troop`/`$game_battle`.
 - Es fehlen weiterhin: `Tilemap`/`Plane` (3D-Terrain ersetzt Kachel-Ebenen),
   Bitmap aus Dateien laden (nur Farbe/Text-Merker), Viewport-Clipping,
   Sprite-Tonwerte (tone), Marshal-Format (bleibt JSON), Audio-Pitch,
@@ -455,6 +544,925 @@ Bereiche: `Engine`, `Editor`, `Ruby`, `Tests`, `Werkzeuge`, `Doku`.
 - Gefunden in: Runde 12 (Y4-Nachgang).
 
 ## Erledigt
+### [Editor] Hilfe-Fenster ließ sich ziehen, aber der Inhalt blieb stehen — erledigt (P1 3.1)
+- Symptom: Das Hilfe-Fenster hat `WS_THICKFRAME`, `help_proc` behandelte aber
+  kein `WM_SIZE`. Ziehen am Rand vergrößerte nur den Rahmen; die Inhalte
+  blieben auf dem 720x520-Entwurf.
+- Fix: `help_layout.h` rechnet alle Control-Flächen aus der Clientgröße
+  (`help_layout`, 96-DPI-Einheiten, Mindestgröße 480x280). `help_dialog_win.h`
+  setzt sie bei `WM_SIZE` neu (`help_layout_apply`) und begrenzt das Ziehen
+  über `WM_GETMINMAXINFO`. Beim Erzeugen werden die Außenmaße jetzt mit
+  `AdjustWindowRectExForDpi` aus der Clientgröße bestimmt, statt Rahmen und
+  Titel von den 720x520 abzuziehen. Suchzeile/Trefferzahl, Dialogspalte und
+  Knopfreihe wachsen mit; der Entwurf 720x520 liefert exakt die alten Kanten.
+- Betroffene Stellen: `src/editor/help_layout.h`,
+  `src/editor/help_dialog_win.h`, `tools/help_context_test.cpp`.
+- Tests: `help_context_test` prüft Entwurf, Mindestgröße, große Fläche,
+  Überlappungen und den WM_SIZE/GETMINMAXINFO-Vertrag.
+- Gegenprobe: künstlich aufgeblähte Inhaltshöhe in `help_layout` → 5 Prüfungen
+  rot (Entwurf, Mindestgröße, Begrenzung, große Fläche, Überlappung), danach
+  zurückgebaut.
+- Offen: Windows-Sichtprüfung bei 100/125/150/200 % und echtes Randziehen.
+  Die DPI-Umschaltung selbst ist in P1 3.2 erledigt (nächster Eintrag).
+
+### [Editor] Neue Dialoge wuchsen bei DPI-Wechsel nicht mit — erledigt (P1 3.2)
+- Symptom: Hilfe, Verlauf, Farben, Erststart und Playtest-Optionen wurden nur
+  zur DPI des Hauptfensters erzeugt (`ui_px`) und hatten kein
+  `WM_DPICHANGED`. Bei Monitorwechsel/System-DPI blieben Kinder, Font und
+  Tooltip-Breite auf der alten DPI. Die Schrittknöpfe des Erststarts waren
+  24 statt 28 hoch; die Fenster wurden teils mit Clientmaßen statt Außenmaßen
+  erzeugt, wodurch unten Controls abgeschnitten wurden.
+- Fix: `dialog_layout.h` bündelt `DIALOG_BUTTON_HEIGHT = 28`,
+  `dialog_scale/rescale` und `dialog_outer_size`. `dialog_win.h` (dünne
+  Win32-Schicht) rechnet `AdjustWindowRectExForDpi`, skaliert direkte Kinder,
+  tauscht einen fensterlokalen Font und übernimmt das vorgeschlagene
+  Fensterrechteck. Alle fünf Fenster behandeln `WM_DPICHANGED` und werden mit
+  Außenmaßen erzeugt. `tooltip_win.h` setzt `TTM_SETMAXTIPWIDTH` über
+  `tooltip_apply_dpi`/`tooltip_update_dpi` bei jedem DPI-Wechsel neu. Der
+  Erststart nutzt Zeilenabstand 92, 38 hohe Hinweise und Knopfreihe 410/28
+  ohne Überlappung. Hilfe listet lange Einträge in 260 statt 220 Einheiten;
+  die zweizeiligen Hinweise in Farben/Verlauf sind 38 statt 30 hoch.
+- Weitere Sichtbefunde aus echten Screenshots: Sound-Test und Projektwechsel
+  nutzen jetzt dieselbe Client→Außen-Rechnung; der Projekt-Hinweis ist außerdem
+  zwei Zeilen hoch. Die 13 Register im F9-Dialog haben 54 statt 46 Einheiten
+  Höhe, damit die zweite Zeile nicht mehr über die erste läuft. Die
+  Tileset-Inhaltsfläche ist 478 statt 450 hoch, damit die untere Knopfreihe
+  nicht unter der horizontalen Scrollleiste verschwindet. Im Inspektor heißt
+  der Event-Typ jetzt „Evt" statt des abgeschnittenen „Event", der F5-Button
+  „Objekte (F5)" statt „NPCs/Objekte (F5)", und die F6-Seitenvorschau nutzt
+  das kurze „[immer/+]" statt „[immer/weitere Bedingungen]". Im F11-Editor
+  sind Schlüsselwörter/Konstanten fett und Kommentare kursiv; Strg+Leertaste
+  vervollständigt Ruby-/RGSS-Begriffe über `script_complete`
+  (portabel in `script_syntax.h`, geprüft in `json_test.cpp`).
+- Betroffene Stellen: `src/editor/dialog_layout.h`, `dialog_win.h`,
+  `help_dialog_win.h`, `undo_history_win.h`, `colors_dialog_win.h`,
+  `first_run_dialog_win.h`, `first_run_layout.h`, `playtest_dialog_win.h`,
+  `tooltip_win.h`, `help_layout.h`, `editor_main.cpp`, `build.ps1`.
+- Tests: `tools/dialog_layout_test.cpp` (22 Prüfungen: Maße, Außenmaß,
+  Erststart-Reihen, Quellverträge) ist in `build.ps1` eingetragen; der letzte
+  Lauf war 22/22 grün. Die angepassten `first_run_test`, `playtest_options_test`,
+  `help_context_test`, `undo_history_test` und `editor_colors_test` bleiben
+  grün.
+- Gegenprobe: mit dem bereits kompilierten Test (ohne neuen Build) wurden
+  nacheinander `tooltip_update_dpi` im Erststart, `dialog_client_to_outer` im
+  Playtest-Dialog und `FIRST_RUN_BUTTON_HEIGHT` im Erststart entfernt; jedes
+  Mal wurde genau der zugehörige Quellvertrag rot, danach zurückgebaut.
+- Offen: Windows-Sichtprüfung 100/125/150/200 % und Monitorwechsel; kein
+  Commit/CI in diesem ZIP. `docs/preview_dialogs_3_2.svg` ist eine
+  schematische Vorschau (Bildgenerierung scheiterte an fehlendem Guthaben).
+  Der abschließende Build lief dagegen grün; echte Screenshots aller Fenster
+  liegen unter `docs/screens/` und haben die oben genannten Sichtfehler
+  aufgedeckt und bestätigt.
+
+### [Editor] 3D-Kartenbau: XP-Draufsicht und direkte Auswahl — umgesetzt, Abnahme offen
+- Symptom/Wunsch: Der Editor hatte zwar freie Kamera, Ziehen, Raster, Strg-Z
+  und Duplizieren, aber keine XP-typische Kartenansicht von oben. Der
+  vorhandene Extracode bot Strg+D nicht, das Duplikat sprang fest einen Meter
+  weit, und ein Objekt mit Y-Versatz konnte nicht einfach auf das Gelände
+  gesetzt werden.
+- Umsetzung: `editor_camera.h` rechnet Perspektive und echte Orthografie
+  portabel. Renderer, Terrain-Picking, Objekt-Picking, Marker-Picking, Hover,
+  Pinselstrich, Kontextmenü und beide Drag-Wege nutzen denselben
+  `EditorViewRay` mit pixelgenauem Ursprung. Die Draufsicht hat eine eigene,
+  nicht degenerierte Kamerabasis (Welt-Z als „oben"), W/A/S/D und rechte
+  Maustaste schieben die Karte, Rad/Q/E ändert die sichtbare Spannweite.
+  `Strg+0` schaltet um und stellt die perspektivische Kamera wieder her, `F`
+  zentriert Objekt, Event oder NPC. `Strg+D` geht über den vorhandenen
+  Undo-/Auswahlpfad und versetzt die Kopie um das aktuelle Raster. Im
+  Kontextmenü gibt es „Auf Gelände absetzen": `object_drop_to_terrain_prepare`
+  entfernt nur den optionalen Y-Versatz, weil die Geländehöhe bereits
+  automatisch folgt. Nachzug: Pfeiltasten verschieben jetzt auch den
+  ausgewählten Event-/NPC-Marker um eine Rasterzelle
+  (`map_marker_nudge_target`, ein Undo-Schritt); `Umschalt+R` dreht in
+  5-Grad-Schritten statt 15/30 Grad. Das vierte XP-Zeichenwerkzeug
+  **Füllen** ist ebenfalls ergänzt: ein Klick erzeugt über
+  `splat_edit(0, 0, Kartenbreite, Kartenhöhe, ...)` genau eine Bodenfläche
+  statt einer Stempelflut — derselbe Terrain-Budgetpfad, ein Undo-Schritt.
+  Werkzeugleiste, Zeichnen-Menü, Einstellungen (Form 3), Hilfe und portable
+  Formtests sind nachgezogen. Zusätzlich schaltet `G` das Raster jetzt wirklich
+  aus (`grid_off`, `active_grid() == 0`) statt nur auf 0,01 m: Objekte, Marker,
+  Setzen, Pinsel, Höhe und neue Events folgen dann frei dem Cursor; das lokale
+  Raster in der Ansicht verschwindet. `object_drag_prepare` behandelt 0 als
+  gültigen Frei-Modus, negative Werte bleiben ungültig. Das vierte
+   XP-Werkzeug **Auswahl** zieht jetzt ein geländefolgendes Rechteck auf;
+   portable `map_area_select` findet Objekte und Event/NPC-Marker im Bereich,
+   `Entf` löscht alle (ein Undo-Schritt) und `Strg+D` dupliziert die Objekte
+   um eine Rasterzelle (ebenfalls ein Undo-Schritt). `Strg+X`/`Strg+C`/`Strg+V`
+   übertragen Objekte und Events des Bereichs an eine neue Kartenstelle;
+   `map_area_clipboard.h` arbeitet transaktional auf einer Kartenkopie. Objekte
+   UND Events bilden die gemeinsame Ankernmitte, wodurch ihre relative Anordnung
+   erhalten bleibt und auch reine Event-Auswahlen funktionieren. IDs und Namen
+   werden nacheinander eindeutig vergeben. Fehler erzeugen weder Kartenänderung
+   noch leeren Undo-Schritt; das Bearbeiten-Menü kennt Bereichsauswahl und
+   Bereichsablage. NPCs bleiben bewusst außen vor (keine stabile ID);
+   Ausschneiden wird bei enthaltenen NPCs abgelehnt, statt sie ohne Kopie zu
+   löschen.
+- Betroffene Stellen: `src/editor/editor_camera.h` und
+  `map_area_clipboard.h` (neu), `object_props_form.h`, `map_interaction.h`,
+  `editor_main.cpp`, `shortcut_catalog.h`, `help_text.h`, `tools/json_test.cpp`.
+- Tests: portable ortho-/Perspektivstrahlen, Zoomgrenzen, Duplikat- und
+  Absetzverträge sowie ein Quellvertrag für Rendering/Picking/Menüs sind
+  ergänzt. `build.ps1` hat beide EXEs erfolgreich erzeugt. **Offen:** Testlauf,
+  Sabotage-Gegenproben und Windows-Sichtprüfung der Draufsicht.
+
+### [Editor] Neue Events immer leer — Vorlagen ergänzt, Abnahme offen
+- Symptom/Wunsch: XP-typische Bausteine wie Truhe oder Tür mussten jedes Mal
+  aus leeren Seiten, Item-Befehl, Self-Switch und Bedingung zusammengesetzt
+  werden.
+- Umsetzung: `event_templates.h` erzeugt portabel leeres Event, Text-NPC,
+  Truhe, Tür und Schalter. Truhe/Tür/Schalter nutzen das XP-Muster Aktion →
+  Self-Switch A → bedingte zweite Seite; die Truhe gibt einen Heiltrank und
+  zeigt danach „Die Truhe ist leer.“. Das Kontextmenü auf freiem Boden in der
+  Ereignisebene bietet alle vier Vorlagen. `ev_new_event_from_template` ist
+  auch der Pfad des bisherigen leeren Events: Rasterposition, freie ID und
+  Name, F6-Auswahl und ein benannter Undo-Schritt bleiben gemeinsam.
+- Tests: `tools/json_test.cpp` prüft Befehle, Seiten/Self-Switch-Bedingung,
+  eindeutige IDs/Namen, Serialisierung und unveränderte Karte bei Fehlern;
+  Quellverträge sichern Menü und gemeinsamen Erzeugungspfad. Der Editor-Build
+  ist erfolgreich. **Offen:** Testlauf und Windows-Sichtprüfung.
+
+### [Editor] F1 half überall gleich, Felder waren unkommentiert — erledigt (B9, Teil 3)
+- Symptom: F1 öffnete immer denselben langen Text. Wer in der Datenbank stand,
+  musste darin erst die Datenbank suchen. Und Felder wie „Anzahl ändern",
+  „Terrain-Tag" oder „Startscript" hatten keinen Hinweis — nur die
+  Werkzeugleiste brachte Texte mit.
+- Fix:
+  * `help_context.h`: 25 Abschnitte, einer je Fensterklasse (Hauptfenster,
+    F2, Neue Karte, F6, F9, F11, F7, F3, F5, Projekt, F8, Playtest-Status,
+    Playtest-Optionen, Probleme, Log, Befehlsauswahl, Befehls-Einstellungen,
+    Asset-/Grafik-Browser, Script-Suche, Script-Fehler, Hilfe, Verlauf, Farben,
+    Erste Schritte). Das Hilfe-Fenster hat jetzt drei Reiter; F1 fragt
+    `GetForegroundWindow`, ordnet über den Klassennamen zu und springt auf den
+    Abschnitt. Hauptfenster und unbekannte Fenster bleiben beim Überblick.
+    Hilfe → „Dialoge..." öffnet die Liste von Hand.
+  * **Modale Dialoge fragen F1 selbst ab.** Platzieren (F5), Playtest-Optionen,
+    Grafik- und Asset-Browser sowie die gemeinsame `modal_loop` (F2, Neue Karte)
+    haben eine eigene Nachrichtenschleife — die F-Tasten-Abfrage der
+    Hauptschleife läuft dort nicht. `help_context_handle_f1` wird in jeder
+    dieser Schleifen vor `IsDialogMessageW` gefragt; Umschalt+F1 bleibt auch
+    dort die Kürzel-Übersicht.
+  * `tooltip_catalog.h` + `tooltip_win.h`: 177 kurze Erklärungen in 24
+    Fenstern. Ein Tooltip-Control je Fenster, `TTF_SUBCLASS` — die
+    Nachrichtenschleifen müssen nichts nachreichen. Angehängt werden sie über
+    `EnumChildWindows`, also auch in den Scroll-Panels; unbekannte Kennungen
+    bleiben ohne Text statt mit Ratespiel.
+  * **Die Fensterklasse ist Teil des Schlüssels.** Beim Ausbauen fiel auf, dass
+    Control-Kennungen nur je Fenster eindeutig sind: 8401 ist im Platzier-Dialog
+    die Art und im Asset-Browser der Ordner, 8420 die Übernehmen-Taste bzw. die
+    Bilderliste, 8500 ein Befehlsfeld bzw. der dritte Erststart-Knopf. Ohne die
+    Klasse hätte ein Fenster den Text des anderen gezeigt.
+- Betroffene Stellen: `src/editor/help_context.h`, `src/editor/tooltip_catalog.h`,
+  `src/editor/tooltip_win.h`, `src/editor/help_dialog_win.h`,
+  `src/editor/help_layout.h`, `src/editor/help_text.h`,
+  `src/editor/shortcut_catalog.h`, `src/editor/editor_main.cpp`,
+  `src/editor/script_dialog_win.h`, `src/editor/playtest_dialog_win.h`,
+  `src/editor/undo_history_win.h`, `src/editor/colors_dialog_win.h`,
+  `src/editor/first_run_dialog_win.h`, `src/editor/placement_dialog.h`,
+  `src/editor/graphic_browser_win.h`, `src/editor/event_asset_browser_win.h`,
+  `src/editor/event_command_dialog_win.h`,
+  `src/editor/event_command_settings_win.h`, `src/editor/script_search_win.h`,
+  `src/editor/script_backtrace_win.h`.
+- Tests: `tools/help_context_test.cpp` (22) und `tools/tooltip_test.cpp` (19).
+  Beide prüfen nicht nur den Katalog, sondern als **Vertrag gegen die Quellen**:
+  jede registrierte Fensterklasse braucht einen Abschnitt (Ausnahmen:
+  Scroll-Panel, Zeilenrand, 3D-Ansicht), jede Tooltip-Kennung muss mit genau
+  dem Wert definiert sein, jede Katalog-Klasse muss registriert sein, und
+  jedes der 25 Fenster muss `tooltip_attach` aufrufen.
+- Gegenprobe: ein entfernter Hilfe-Abschnitt wird als „ohne Hilfe:
+  RuneEditorColorsDlg" gemeldet; eine verschobene Kennung als „Katalog 8057,
+  Quelle 8056"; ein entfernter `tooltip_attach`-Aufruf als „fehlt: …"; eine
+  falsch zugeordnete Fensterklasse als doppelte Kennung innerhalb der Klasse;
+  eine entfernte F1-Abfrage in einer modalen Schleife als „fehlt: …".
+- Offen: Windows-Pixel-Sichtprüfung der neuen Fenster und Reiter.
+
+### [Editor] B9 Teil 2 brach den Windows-Build — erledigt (B9, Nachtrag)
+- Symptom: CI-Lauf zu `d0f33ed` — „Windows-Build (Rune3D + RuneEditor)" scheitert
+  im Schritt „Bauen", die anderen drei Stufen sind grün. Alle portablen Tests
+  liefen durch, die Win32-Attrappen auch: der Fehler steckt erst in der echten
+  Übersetzungseinheit `editor_main.cpp` mit ihren eingebundenen Headern.
+- Ursache (zwei Fehler, beide nur im Windows-Build sichtbar):
+  * `sc_snapshot`/`sc_push_undo` wurden in `script_dialog_win.h` von
+    `sc_paste`/`sc_duplicate`/`sc_move_to` aufgerufen, aber erst 70 Zeilen
+    tiefer definiert — C++ verlangt die Deklaration vor dem ersten Aufruf.
+  * `first_run_refresh` war in `editor_main.cpp` nicht-statisch
+    vorwärtsdeklariert und im Fenster-Header `static` definiert — „was
+    declared 'extern' and later 'static'".
+- Fix: zwei Vorwärtsdeklarationen direkt bei den übrigen `sc_*`-Deklarationen;
+  `first_run_refresh` ist wie `undo_history_refresh` nicht mehr `static`.
+- Neuer Wächter: `tools/editor_linkage_test.cpp` (18) liest `editor_main.cpp`
+  **so wie der Compiler** — mit allen Repo-Headern in der richtigen Reihenfolge,
+  jede Datei einmal — und prüft zwei Regeln: (A) jede freie Funktion ist vor
+  dem ersten Aufruf deklariert, (B) keine `static`-Definition nach einer
+  nicht-statischen Deklaration. Klassenmitglieder, Lambdas und Aufrufe über
+  Objekt/Pfeil/Namensraum bleiben außen vor; der Scanner prüft sich zuerst
+  selbst (neun Prüfungen gegen kurze Beispielquellen).
+- Gegenprobe: beide Fehler einzeln zurückgebaut — der Wächter meldet sie mit
+  Datei und Zeile („erster Aufruf …, Deklaration/Definition erst …" bzw.
+  „static-Definition … nach nicht-statischer Deklaration …").
+- Stolpersteine beim Bau des Wächters (für künftige Scans dieser Art):
+  Include-Zeilen müssen VOR dem Entfernen von Literalen gelesen werden;
+  ein nackter Block `{ … }` braucht einen Rahmen, sonst hebt sein `}` eine
+  Ebene zu viel auf; `std::string s(n, '\0');` im Funktionsrumpf sieht aus wie
+  eine Funktionsdeklaration (most vexing parse) und darf keinen Anker setzen.
+- Betroffene Stellen: `src/editor/script_dialog_win.h`,
+  `src/editor/first_run_dialog_win.h`, `tools/editor_linkage_test.cpp`,
+  `build.ps1`, `.github/workflows/ci.yml`, `README.md`.
+- Offen: unverändert — kontextsensitives F1 je Dialog, Tooltips, Undo über
+  mehrere Dokumente hinweg, Windows-Pixel-Sichtprüfung der neuen Fenster.
+
+### [Editor] Kein Undo in F9/F11, feste Marker-Farben, kein Einstieg für Neulinge — erledigt (B9, Teil 2)
+- Symptom: In der Datenbank und im Script-Editor gab es kein Strg+Z — ein
+  versehentlich gelöschter Eintrag war vor dem Speichern nur durch Neuladen
+  zu retten (was alle anderen Änderungen mitnahm). Die Marker-Farben der
+  3D-Ansicht standen fest im Code. Ein neuer Nutzer stand vor einem leeren
+  Editor ohne Hinweis, dass zuerst ein Projekt und eine Karte nötig sind.
+- Fix:
+  * `document_snapshot.h` (portabel): Schnappschuss aus Hauptdokument plus
+    benannten Nebenteilen. Nötig, weil F9 die 999 Schalter-/Variablen-Namen
+    in eigenen Registern hält und erst beim Speichern ins JSON schreibt —
+    ein Undo nur der Wurzel hätte sie verloren. Die Nebenteile werden nicht
+    ins Hauptdokument gemischt (kein erfundenes Feld beim Rückgängig).
+  * F9: Schnappschuss vor jeder Änderung, Neu, Löschen, Kopieren, „Anzahl
+    ändern"; Strg+Z/Y in der Nachrichtenschleife (WM_KEYDOWN geht ans
+    fokussierte Control, nicht an den Dialog). In Eingabefeldern bleibt das
+    native Undo des Feldes.
+  * F11: Schnappschuss vor Neu/Löschen/Einfügen/Duplizieren/Verschieben;
+    Strg+Z/Y wirkt nicht im Codefeld und nicht im Namensfeld.
+  * `editor_colors.h` + `colors_dialog_win.h`: 14 Farben, Standard = exakt die
+    bisherigen Konstanten. Modusloser Dialog mit Muster, Hex-Feld und
+    Windows-Farbwähler; Änderungen sind sofort im Bild. Gespeichert wird nur,
+    was geändert ist; fremde Schlüssel in `colors` bleiben erhalten.
+  * `first_run.h` + `first_run_dialog_win.h`: vier Schritte mit Häkchen und
+    Sprungknöpfen, Stand aus den echten Daten. Öffnet sich nur, solange etwas
+    offen ist und nicht abgestellt wurde. Der Playtest-Schritt wird gemerkt.
+- Betroffene Stellen: `src/editor/document_snapshot.h`,
+  `src/editor/editor_colors.h`, `src/editor/colors_layout.h`,
+  `src/editor/colors_dialog_win.h`, `src/editor/first_run.h`,
+  `src/editor/first_run_layout.h`, `src/editor/first_run_dialog_win.h`,
+  `src/editor/editor_settings.h`, `src/editor/editor_main.cpp`,
+  `src/editor/script_dialog_win.h`, `src/editor/shortcut_catalog.h`,
+  `src/editor/help_text.h`.
+- Tests: `tools/document_snapshot_test.cpp` (19), `tools/editor_colors_test.cpp`
+  (25), `tools/first_run_test.cpp` (22). Neue portable Stufe in `build.ps1` und
+  `.github/workflows/ci.yml`.
+- Der Farbvertrag hat eine übersehene Stelle gefunden: der Umriss beim
+  Aufziehen einer Fläche (Rechteck/Ellipse) benutzte die Pinsel-Farben weiter
+  fest. Zusätzlich wurde das Cursor-Raster als 14. Farbe aufgenommen.
+- Gegenprobe: ein entfernter `sc_push_undo`-Aufruf wird vom Vertrag gemeldet.
+- Offen: kontextsensitives F1 je Dialog, Tooltips, Undo über mehrere Dokumente
+  hinweg; Windows-Pixel-Sichtprüfung der neuen Fenster.
+
+### [Editor] Undo ohne sichtbaren Verlauf, Kürzel nur teilweise dokumentiert — erledigt (B9, Teil 1)
+- Symptom: Strg+Z wirkte, aber niemand sah, WAS der nächste Schritt zurücknimmt —
+  die Stapel hielten anonyme Karten-Schnappschüsse. Mehrere Schritte zurück
+  hieß blind oft drücken. Die Kürzel standen verstreut: ein Teil im F1-Text,
+  ein Teil in Menüzeilen, ein Teil nur im Code; F1 war eine MessageBox ohne
+  Scrollen und ohne Suche.
+- Fix:
+  * `undo_history.h` (portabel): benannte Schritte, Limit 50, Redo-Zweig
+    verfällt bei neuer Änderung, gleicher Stand erzeugt keinen Schritt.
+    Zeilen (neueste zuerst, danach die wiederholbaren) und ein Plan je Zeile,
+    damit „bis hierhin" genau die richtige Anzahl Schritte ausführt.
+  * 22 Aufrufstellen benannt („Boden gemalt", „Event angelegt", „Objekt mit
+    Pfeiltaste verschoben" …); Statuszeile nennt den Namen.
+  * `undo_history_win.h`: modusloses Fenster (Strg+Umschalt+H, Ansicht-Menü),
+    Doppelklick springt bis zur Zeile. Bricht ab, wenn offene Eingaben erst
+    übernommen werden müssen - das Fenster zeigt dann den echten Stand.
+    Kartenwechsel leert auch ein offenes Fenster.
+  * `shortcut_catalog.h` (portabel): 45 Kürzel in 7 Gruppen mit Kontext
+    (Editor / 3D-Ansicht / F6 / F11 / Mal-Modus). `help_text.h` enthält den
+    bisherigen Bedienungstext wortgleich, `help_dialog_win.h` zeigt beides in
+    zwei Reitern; Umschalt+F1 öffnet direkt die Kürzel, Suchfeld filtert.
+  * Bewusst **Strg+Umschalt+H** für den Verlauf, nicht Strg+Umschalt+Z:
+    Letzteres erwarten viele als „Wiederholen".
+- Betroffene Stellen: `src/editor/undo_history.h`,
+  `src/editor/undo_history_win.h`, `src/editor/shortcut_catalog.h`,
+  `src/editor/help_text.h`, `src/editor/help_dialog_win.h`,
+  `src/editor/help_layout.h`, `src/editor/editor_main.cpp`.
+- Tests: `tools/undo_history_test.cpp` (26), `tools/shortcut_catalog_test.cpp`
+  (21, Vertrag gegen `editor_main.cpp`). Neue portable Stufe in `build.ps1`
+  und `.github/workflows/ci.yml`.
+- Gegenproben: erfundene Menü-Kennung und ein fehlender F7-Eintrag werden
+  gemeldet; die Alias-Falle (`current` und `out` dieselbe Variable) wurde erst
+  durch den Test sichtbar und ist behoben. Der F-Tasten-Vertrag prüfte anfangs
+  nur F12, weil F1..F11 in einer Tabelle stehen - jetzt zählt auch `case VK_Fn:`.
+- Offen: Undo in F9 (Datenbank) und F11 (Script-Editor); Windows-Pixel-
+  Sichtprüfung der beiden neuen Fenster.
+
+### [Editor] Playtest ohne Optionen (nur aktuelle Karte, immer mit Titel) — erledigt (B8)
+- Symptom: F4 startete immer die aktuelle Editor-Karte von deren Startpunkt aus
+  und immer über den Titel. Eine bestimmte Stelle testen hieß hinlaufen; einen
+  Kampf testen hieß Zufallskämpfe provozieren. Debug-Modus gab es nicht.
+- Fix:
+  * `playtest_options.h` (portabel): Kartenwahl (aktuell / Projektstart / feste
+    Karte), Position X/Z, Blick in Grad, Titel, Debug, Kampf-Test mit Truppe;
+    Prüfung (endlich, ±1e6, Position paarweise, Kampf braucht Truppe, Kampf
+    schließt Titel aus), Argumentbau, Klartext-Kurzfassung, JSON-Roundtrip.
+  * `playtest_dialog_win.h` + `playtest_layout.h`: Dialog auf Umschalt+F4 und
+    Datei → „Playtest-Optionen...". Häkchen grauen ihre Felder aus; „Starten"
+    übernimmt und startet, „Nur speichern" übernimmt ohne Start. **F4 bleibt
+    ein Tastendruck** und startet mit den gespeicherten Werten. Eigene
+    Fensterklasse (`...OptionsDlg`), weil `RuneEditorPlaytestDlg` dem
+    Statusfenster mit anderer WndProc gehört.
+  * `win_project_cli.h`: `--start-x/--start-z/--start-yaw/--title/--debug/
+    --battle`, Umsetzung in `RUNE_PLAYTEST_*`. Ohne Optionen bytegleich zum
+    alten Aufruf; Zusatzoptionen brauchen `--project`, Position nur paarweise,
+    keine Duplikate, Titel+Kampf abgewiesen.
+  * `game/engine/playtest.rb` + `game/main.rb`: ENV einmal lesen und löschen
+    (F5 im Spiel wiederholt die Optionen nicht), Startkoordinaten überschreiben,
+    `$DEBUG` setzen, Kampf über `Game.battle_start` (XP-Szenenwechsel S8 bleibt
+    intact). Ein nacktes `game/` ohne ENV startet unverändert.
+  * `editor_settings.h`: Feld `playtest`, geschrieben nur wenn geändert —
+    alte Einstellungsdateien bleiben unverändert.
+  * Statusfenster „Playtest läuft" zeigt die aktiven Optionen; F1 nennt
+    Umschalt+F4.
+- Betroffene Stellen: `src/editor/playtest_options.h`,
+  `src/editor/playtest_layout.h`, `src/editor/playtest_dialog_win.h`,
+  `src/editor/playtest_win.h`, `src/editor/editor_settings.h`,
+  `src/editor/editor_main.cpp`, `src/core/win_project_cli.h`,
+  `game/engine/playtest.rb`, `game/engine/boot.rb`, `game/engine/backend.rb`,
+  `game/main.rb`.
+- Tests: `tools/playtest_options_test.cpp` (43), `tools/playtest_test.rb`,
+  `tools/windows_path_test.cpp` (+10 CLI-Verträge). Neue portable Stufe in
+  `build.ps1` und `.github/workflows/ci.yml`. `backend_test.rb` verlangt die
+  Klassifikation des neuen Moduls (`:backend`) samt `require` in `boot.rb`.
+- Offen: Windows-Pixel-Sichtprüfung des Dialogs und ein echter Kampf-Testlauf
+  (kopflos ist die Rechnung geprüft, nicht die Pixel).
+
+### [Editor] Tileset ohne Grafikvorschau, Asset-Browser ohne Bild, harte Boden-Kanten — erledigt (B7)
+- Symptom: F7 zeigte nur eine Texturliste und eine quadratische Einzelvorschau —
+  kein XP-Kachelraster, keine Terrain-Tags. Der Asset-Browser
+  (`event_asset_browser_win.h`) war eine reine Textliste ohne Bildvorschau und
+  ohne Drag&Drop. Boden-Flächen hatten harte Ränder: `generate_splat` wählte pro
+  Quad genau eine Atlas-Zelle über die Quad-Mitte.
+- Fix:
+  * `tileset_grid.h` (portabel): 8-Spalten-Raster, Bildprüfung, Kachelausschnitte,
+    Klick-Treffer, Tilemap-ID ab 384, Autotile-Plätze/Frames und
+    Nachbarschaftsmaske, Terrain-Tags 0..7, Vorschau-Skalierung. F7 hat eine
+    vierte Spalte mit Raster, Gitterlinien, Auswahlrahmen, Terrain-Ziffer,
+    Kachelgröße 32/48/64 px, Tag-Editor und „Tileset speichern"
+    (`system.json` → `tileset`, über denselben DocumentStore-Weg wie der
+    Kartenbaum).
+  * `asset_catalog.h` (portabel) + `graphic_browser_win.h`: 11 Bildsammlungen
+    mit Ordnerstruktur, Bildvorschau (WIC, Transparenz-Schachbrett, Pixelmaße)
+    und Drag&Drop-Import. Vorhandenes wird nie überschrieben (`asset_free_name`).
+    Der bisherige `ec_browse_asset` bleibt für Audio zuständig;
+    `ec_browse_asset_rich` verzweigt über `ec_asset_is_audio`.
+  * `terrain_blend.h` (portabel) + `MeshVertex.uv2/blend` + Shader-`lerp`:
+    weiche Übergänge per smoothstep über die Splat-Kante, ohne zusätzliche
+    Quads oder Textur. Breite 0 ist bytegleich zum alten Aufbau.
+  * Einheitliche Verweise: `terrain.blend` läuft durch Karte → F9-Vorlage →
+    Vorgabe (`Tilesets.uebergang`), F9-Register Tilesets hat `blend` und
+    optional `image`, F7 das Feld „Übergang (m)". Ruby:
+    `Rune::Gfx.terrain_blend=` / `Rune::Gfx.terrain_blend` — eigener Setter,
+    damit `terrain_splats` seine 2-stellige Signatur behält und eigene
+    Aufrufe weiter gelten.
+- Betroffene Stellen: `src/editor/tileset_grid.h`, `src/editor/asset_catalog.h`,
+  `src/editor/graphic_browser_win.h`, `src/world/terrain_blend.h`,
+  `src/editor/tile_form.h`, `src/editor/terrain_preview.h`,
+  `src/editor/tileset_layout.h`, `src/editor/database_catalog.h`,
+  `src/editor/editor_main.cpp`, `src/gfx/mesh_vertex.h`, `src/gfx/renderer.cpp`,
+  `src/world/terrain.cpp`, `src/app.h`, `src/ruby/vm.cpp`,
+  `game/engine/tilesets.rb`, `game/main.rb`.
+- Tests: `tools/tileset_test.cpp` (50), `tools/terrain_test.cpp` (70),
+  `tools/tilesets_test.rb`, `tools/json_test.cpp` (1702). Neue portable Stufe
+  in `build.ps1` und `.github/workflows/ci.yml`.
+- Offen: Windows-Pixel-Sichtprüfung von Raster, Vorschau und Drag&Drop (kopflos
+  ist die Rechnung geprüft, nicht die Pixel).
+- Nachtrag (Buildfehler, behoben): Der erste Windows-Lauf scheiterte, weil
+  `graphic_browser_win.h` INNERHALB von `namespace rune::editor` eingebunden
+  wird und sein `#include "editor/asset_catalog.h"` dort zum ersten Mal zog —
+  der Header öffnet selbst einen Namespace, also entstand
+  `rune::editor::rune::editor::AssetEntry` und alle Namen waren unsichtbar.
+  Fix: `asset_catalog.h` auf Dateiebene vorziehen (`#pragma once` macht den
+  zweiten Include zum No-Op). Damit das nicht erst nach einem 5-Minuten-
+  Windows-Lauf auffällt, prüft `tools/lint_repo.rb` jetzt portabel, ob ein
+  Header, der einen eigenen Namespace öffnet, zum ersten Mal innerhalb eines
+  Namespace-Blocks eingebunden wird (mittelbare Includes eingeschlossen,
+  bereits auf Dateiebene eingebundene Header zählen als abgedeckt).
+  Regel für neue Win32-Header: portable Header mit eigenem Namespace immer
+  oben in `editor_main.cpp` einbinden, nie nur im Win32-Header.
+
+### [Editor] F9 konnte die XP-Lernliste einer Klasse nicht pflegen — erledigt (B5/B9)
+- Symptom: `classes[].learnings` wirkte zwar in der Engine (`Party.lernen_bei_stufe`,
+  A9-Nachzug), aber F9 hatte kein Feld dafür — die Lernliste war nur extern editierbar.
+- Fix: eigener Feldtyp `DatabaseFieldKind::Learnings` (`database_form.h`) mit
+  verlustfreier Anzeige „Stufe:Fertigkeit" (komma-getrennt) und Parse zu
+  `[{level, skill_id}]`; `skill_id` als ID oder Name. Alte numerische `skill_id`
+  werden als Zahl angezeigt, nicht darstellbare Altdaten gesperrt statt ersetzt.
+  Feld ist optional (alte Klassen ohne Lernliste bleiben unverändert). In der
+  Klassen-Feldtabelle (`database_catalog.h`) eingehängt; `sync_test.rb` erkennt den
+  Feldtyp und die Optional-Markierung.
+- Tests: `tools/json_test.cpp` (9 neue Checks: Parse, Round-Trip, Altdaten, Commit;
+  1660/0), `tools/level_up_test.rb` (Engine unverändert grün).
+- Betroffene Stellen: `src/editor/database_form.h`, `src/editor/database_catalog.h`,
+  `tools/json_test.cpp`, `tools/sync_test.rb`.
+
+### [Editor] Karten konnten nicht per Drag&Drop umgehängt werden — erledigt (B3, Teil)
+- Symptom: Der Kartenbaum konnte nur ein-/ausrücken (Tab); ein Knoten ließ sich
+  nicht unter eine beliebige andere Karte ziehen (XP-Umhängen).
+- Fix: portabler Kern `map_tree_move`/`map_tree_reorder`/`map_tree_block_size`
+  (`map_tree.h`) verschiebt den Teilbaum (Knoten + Block tieferer Stufen) an eine
+  neue Position/Tiefe und normalisiert; kopflos geprüft
+  (`tools/editor_workflow_test.cpp`). Win32: `maptree_drag_drop` (modale
+  Zieh-Schleife ab `TVN_BEGINDRAG`, Drop-Target-Highlight, Esc/Fangverlust bricht
+  ab) hängt als Kind der Zielkarte ein.
+- **Folgefix (Deckungsgleichheit + Persistenz):** Der erste Wurf ordnete nur die
+  Tiefen um, nicht Dateiliste/Namen — Namen liefen von den Tiefen weg und wurden
+  falschen IDs gespeichert; zudem hielt `map_tree` nur Tiefen, die Ordnung ging
+  beim Neustart verloren. Jetzt ordnet `maptree_move` Dateiliste, Namen und
+  Tiefen mit DEMSELBEN Block (`map_tree_reorder`), löst `cur_map` über den
+  Dateinamen neu auf und speichert die Reihenfolge als `map_order` in
+  `system.json`; `scan_maps` wendet sie über `map_tree_order_permutation` wieder
+  an. Kopflos geprüft (Blockgröße, generisches Umordnen, Deckungsgleichheit,
+  Permutation; Stub-Tests für Drop-Zielrechnung und Lockstep+cur_map-Remap).
+- **Startkarte festlegen:** Rechtsklick → `maptree_set_start` übernimmt die
+  Startposition der Karte (`map["start"]`, sonst Kartenmitte) und schreibt
+  `system.json` über `project_start_prepare`; Startkarte fett, Menü-Häkchen,
+  3D-Marker aufgefrischt. (Statuszeile nutzt `.c_str()` — `status_mode` nimmt
+  `const wchar_t*`, kein `std::wstring`.)
+- **Neue Karte als Unterkarte:** Rechtsklick → `open_map_new(parent_file)` merkt
+  die Elternkarte vor; nach dem Anlegen hängt `apply_new_from_dlg` die neue Karte
+  mit derselben Zielrechnung wie Drag&Drop hinter die Elternkarte (Tiefe =
+  Eltern+1, `maptree_move` speichert Tiefen + Reihenfolge). Stub-geprüft.
+- **Kopieren/Einfügen:** „Karte kopieren" legt die Quelldatei in `g.map_clipboard`;
+  `maptree_paste` liest die Quelle (nach `prepare_map_departure`), erzeugt eine
+  frische `weltNN`-ID, setzt Name + „ (Kopie)", schreibt eine neue Karte (darf
+  keine bestehende ersetzen) und hängt sie als Geschwister gleicher Tiefe hinter
+  den Quellen-Teilbaum (`maptree_move`). Mehrfaches Einfügen möglich. Stub-geprüft
+  (Geschwister von Wurzel/Blatt, großer Teilbaum) + Compile-Stub mit echten
+  Signaturen.
+- Nachtrag (B3-Rest, erledigt): Mehrfachauswahl, Karten-Gruppen (Ordner) und
+  Icon je Karte. Zwei Sichten auf dasselbe Dokument: `rows`/`depth` sind der
+  Baum MIT Ordnern, `files`/`names` bleiben die reine Kartenliste in
+  Baumreihenfolge (`map_tree_document.h`). Auswahl-Wurzelrechnung, Verschieben
+  und Löschen stehen portabel in `map_tree_rows.h` und sind kopflos geprüft
+  (`tools/editor_workflow_test.cpp`, 160 Prüfungen). Gespeichert wird in
+  `system.json`: `map_groups`, `map_order` (mit `gruppe:`-Schlüsseln),
+  `map_tree` (Tiefen) und `map_icons`. Die Engine liest keines dieser Felder —
+  sie sind reine Editor-Sicht, Spiellogik bleibt unberührt.
+- Betroffene Stellen: `src/editor/map_tree.h`, `src/editor/map_tree_document.h`,
+  `src/editor/map_tree_rows.h`, `src/editor/map_tree_icons.h`,
+  `src/editor/editor_main.cpp`, `tools/editor_workflow_test.cpp`.
+
+### [Engine] XP-Lernliste der Klasse wirkte nicht beim Stufenaufstieg — erledigt (A9-Nachzug)
+- Symptom: `classes[].learnings` war im Datenmodell vorhanden (RPG::Class,
+  Loader), aber `Party.level_up!`/`setup` lernte darüber keine Fertigkeiten —
+  ein Held bekam seine Klassen-Fertigkeiten nie automatisch.
+- Fix: `Party.lernen_bei_stufe(actor, stufe, bis:)` lernt beim Setup alle
+  Lernungen bis zur Startstufe und beim Aufstieg (beide Pfade: prozentual und
+  Parameterkurve) genau die der neuen Stufe; `skill_id` darf ID oder Name sein
+  (Auflösung über `skill_def`). Abwärtskompatibel: ohne Klasse/Lernliste nichts.
+- Offen (Folgeschritt): ein F9-Feld, das die Lernliste pflegt.
+- Betroffene Stellen: `game/engine/party.rb`, `tools/level_up_test.rb`.
+
+### [Editor/Engine] F10-Problemliste ohne Severity-Filter — erledigt (B8, Teil)
+- Symptom: Der Probleme-Dialog (F10) listete alle Meldungen ungefiltert; keine
+  Unterscheidung Fehler/Warnung, keine Ort-Information für einen Sprung zum
+  Auslöser.
+- Fix: Combo „Alle Probleme / Nur Fehler / Nur Warnungen" im Probleme-Dialog
+  (`pb_matches`/`pb_refresh`, `IDPB_FILTER`); die Auswahl bleibt über einen
+  Neu-Scan erhalten, die Kopfzeile zeigt „X von Y Problem(e)". Backend in
+  `Issues`: `filter(severity:, area:)`, `counts` und optionale `location`
+  (`map`/`event`/`path`/`object`/`command`) je Meldung, abwärtskompatibel.
+- Nachzug: **Doppelklick springt zum Auslöser.** Der Scan verortet jeden Fund
+  (`IssueLocation`: Event-/Objekt-Index, Seite, Oberbefehl); `pb_jump_to` wählt
+  Objekt-Funde in der Objektliste und öffnet Event-Funde in F6 mit Seite und
+  Oberbefehl (offene Eingaben werden vorher aufgelöst). `g_pb.shown` bildet die
+  gefilterten Zeilen auf `g_issues` ab.
+- Offen (Folgeschritt): „alle beheben"-Hinweise, MapCheck-Regeln sichtbar.
+- Betroffene Stellen: `src/editor/editor_main.cpp` (Probleme-Dialog/Scan),
+  `game/engine/issues.rb`, `tools/issues_test.rb`.
+
+### [Editor] Keine Log-Ansicht im Editor — erledigt (B8)
+- Symptom: `core::log_info/warn/error` schrieben nur nach stdout, OutputDebugString
+  und die Logdatei. Im Editor gab es keinen Weg, die letzten Meldungen zu sehen,
+  ohne die Datei extern zu öffnen; Warnungen/Fehler beim Laden, Import oder
+  Playtest blieben unsichtbar.
+- Fix: begrenzter, thread-sicherer Ringpuffer `core/log_buffer.h` (500 Zeilen,
+  älteste fallen heraus); `core/log.cpp` speist ihn bei jeder Zeile und bietet
+  `log_recent(min_level)`/`log_buffer_size()`/`log_clear_buffer()`. Modusloser
+  Dialog „Log" (Ansicht-Menü „Log anzeigen...", `open_log_dialog`/`log_proc`)
+  mit Schwere-Filter (Combo „Alle Zeilen / Warnungen + Fehler / Nur Fehler"),
+  „Aktualisieren" und sichtbarer neuester Zeile; Kopfzeile „X von Y Logzeile(n)".
+- Tests: `tools/log_buffer_test.cpp` (Kapazitätsgrenze, Filter, Reihenfolge,
+  Schwere-Klemmen 0..2, clear, Kapazität 0 -> 1) — in CI und build.ps1 registriert.
+- Betroffene Stellen: `src/core/log_buffer.h`, `src/core/log.cpp`/`.h`,
+  `src/editor/editor_main.cpp` (Log-Dialog, Ansicht-Menü, F1-Hilfe).
+
+### [Engine] Animationen ohne Textur-Partikel (`animations.sheet`) — erledigt (C13)
+- Symptom: Eine im F9-Register „Animationen" gepflegte Animation erschien nur
+  als farbiger Box-Partikeleffekt; das Bild-Feld `sheet` (XP `animation_name`)
+  wurde gelesen, aber nicht gezeichnet.
+- Fix: reine Ruby-Leitung, das Backend kann längst Texturboxen (`Gfx.box` mit
+  Texturname als 11. Argument, Kachel 0 = rohe UV, ganze Textur pro Fläche).
+  `Animations.sheet` löst `sheet`/`animation_name` (trimmt, leer -> nil);
+  `Animations.werte` trägt `sheet` und wählt Weiss als Farbe, wenn eine Textur
+  ohne eigens gepflegte Farbe vorliegt (eine gepflegte Farbe tönt weiter).
+  `Animations.spiele` reicht `texture:` an `Effects.burst`; das merkt die
+  Textur pro Partikel und `Effects.draw` gibt sie als 11. box-Argument weiter.
+  Ohne geladene Textur zeichnet `Gfx.box` automatisch farbig weiter (graceful).
+  Kampf (`Battle`) und Karte (`MapEffects`) erben die Textur ohne eigene Änderung.
+- Tests: `tools/animations_test.rb` (sheet-Lesart, Weiss-Standard, Tönung,
+  Weitergabe an Effects) und `tools/effects_test.rb` (Textur pro Partikel,
+  11. box-Argument, leer/Whitespace -> nil, Trimmen) — beide grün.
+- Betroffene Stellen: `game/engine/animations.rb`, `game/engine/effects.rb`.
+
+### [Editor] MapCheck-Regeln nicht sichtbar, keine Beheben-Hinweise — erledigt (B8)
+- Symptom: Der Probleme-Dialog (F10) zeigte Funde, aber nicht, welche Regeln
+  der Scan überhaupt prüft und wie man sie behebt. Wer eine Meldung einordnen
+  oder korrigieren wollte, musste den Quelltext von `issues_scan_map` bzw.
+  `mapcheck.rb` lesen.
+- Fix: portabler Katalog `src/editor/issue_rules.h` — 23 Regeln in 8 Bereichen
+  (Objekte, Block-Zonen, Erreichbarkeit, Zufallskämpfe, Gelände, Atmosphäre,
+  Events, Befehle, je mit typischer Schwere 1/2) plus `issue_area_hints()`:
+  je Bereich ein knapper „alle beheben"-Hinweis (welcher Dialog/welches Feld).
+  `issue_rules_text()` zeigt erst die Regeln, dann die Hinweise. Der Katalog
+  beschreibt die Prüfungen und den Korrekturweg, implementiert/behebt sie nicht
+  (die Prüfung bleibt beim Scan, Spiegel von `game/engine/mapcheck.rb`). Neuer
+  Knopf „Regeln & Hinweise" im F10-Dialog (`IDPB_REGELN`) zeigt den Text.
+- Tests: `tools/issue_rules_test.cpp` (Wohlformung, Bereichsabdeckung,
+  zusammenhängende Gruppierung, Textmarker Fehler/Warnung, F10-Verweis,
+  Hinweis-Abdeckung je Bereich) — in CI und build.ps1 -Test registriert.
+- Betroffene Stellen: `src/editor/issue_rules.h`, `src/editor/editor_main.cpp`
+  (Probleme-Dialog: Knopf + Handler).
+
+### [Editor] RGSS-Backtrace nur erste Zeile, kein Auswahlfenster — erledigt (B8)
+- Symptom: Strg+G in F11 sprang nur zur ERSTEN brauchbaren Angabe einer
+  eingefügten Fehlermeldung (`script_error_parse`). Der Aufrufstack (weitere
+  Frames) war nicht sichtbar; man konnte nicht gezielt zu einer anderen
+  Frame-Zeile springen.
+- Fix: portabler Mehrframe-Parser `script_error_parse_backtrace` (in
+  `script_error.h`) liefert alle brauchbaren Zeilen in Reihenfolge, je mit
+  Methodenname (`script_error_method` liest `in 'update'` / ``in `update'``).
+  `sc_goto_error` springt bei einer einzelnen Angabe direkt wie bisher und
+  öffnet bei mehreren Frames das moduslose Fenster „Backtrace – Fehlerzeile
+  wählen" (`script_backtrace_win.h`, IDs 6151–6154). Doppelklick/„Springen"
+  löst die Angabe auf (`script_error_resolve`), zeigt das Script
+  (`sc_show_script`) und markiert die Zeile (`sc_mark_error_line`).
+- Tests: `tools/json_test.cpp` (Methodenname inkl. Backtick/Leerzeichen/leer/
+  ohne Schlussquote, Mehrframe-Reihenfolge, Kopfzeile ohne Methode, Section-
+  Frames, Überspringen nicht brauchbarer Zeilen, Zeile 0, Einzelframe) — 1676/0.
+  Win32-Hülle zusätzlich mit Compile-Stub geprüft.
+- Betroffene Stellen: `src/editor/script_error.h`, `src/editor/script_dialog_win.h`
+  (sc_goto_error), `src/editor/script_backtrace_win.h`, `src/editor/editor_main.cpp`.
+
+### [Engine] 3D in Ruby nur immediate-mode, flacher Szenengraph — erledigt (B3D)
+- Symptom: Ruby konnte 3D nur über unmittelbare `Rune::Gfx.box/model`-Aufrufe
+  pro Frame nutzen. Der `Node`-Szenengraph zeichnete Kinder an ABSOLUTEN
+  Positionen (keine Eltern-Transformation), kannte nur Boxen, und es gab keine
+  wiederverwendbare 3D-Mathematik (jedes Script rechnete selbst, z. B. Pick).
+- Fix: `game/engine/vec3.rb` (`Vec3`) bündelt Vektor-/Rotationsrechnung exakt in
+  der Engine-Konvention (Zeilenvektoren, `Rx*Ry*Rz`), inkl. 3x3-Matrizen,
+  Euler-Zerlegung (Gimbal-Lock) und hierarchischer Komposition. `Node` erbt jetzt
+  Versatz/Drehung/Skalierung vom Elternknoten (`world_transform`, `add` setzt
+  `parent`); eine identische Wurzel lässt bestehende flache Karten-Szenen
+  unverändert. `Node.new(mesh: id)` zeichnet OBJ-Meshes statt Boxen.
+  `Pick.scene`/`Scene#pick` treffen den nächsten sichtbaren Node über Welt-
+  Transformationen (mit `Rune::Camera.ray` für Maus-Picking in 3D).
+- Tests: `tools/vec3_test.rb` (21 Checks) und `tools/node3d_test.rb` (19 Checks)
+  — beide grün, über test_all.rb (CI) und ruby_wasm --all (72 OK/7 bekannte
+  WASI-Grenzen). `vec3` in Backend::ROLLEN + boot.rb require (backend_test grün).
+- Betroffene Stellen: `game/engine/vec3.rb`, `node.rb`, `scene.rb`, `pick.rb`,
+  `backend.rb`, `boot.rb`.
+
+### [Engine] 3D-API war aus dem Script-Editor nicht erreichbar — erledigt (B3D)
+- Symptom: Die B3D-API stand nur Engine-intern. Projekt-Skripte im Script-Editor
+  (F11, Namensraum `XP`) kamen nicht an die laufende Szene heran (`Game.@scene`
+  war privat), konnten Nodes nicht wieder abhängen, und der Maus-Hover
+  (`Game.pickables` → `Pick.closest`) traf verschachtelte Nodes nur lokal.
+- Fix: öffentlicher Zugriff `Game.scene` (nil-sicher, nil auf dem Titel);
+  `Node#remove` hängt einen Knoten samt Teilbaum aus dem Elter aus;
+  `Pick.closest` nutzt `world_transform`, sobald ein Kandidat ihn anbietet
+  (Nodes in Weltmaß, Events unverändert lokal). Damit erreichen Skripte die
+  laufende Welt: `Game.scene.add(Node.new(...))`, Zeichnen/Update übernimmt der
+  bestehende Loop. Beispiel in `docs/architecture.md` („3D aus dem Script-Editor").
+- Tests: `tools/node3d_test.rb` (+`Node#remove`, `Pick.closest` Weltmaß) und
+  `tools/menu_test.rb` (echtes `main.rb`: `Game.scene` aus `XP`-Code erreichbar,
+  Node in laufender Szene, Welt-Transformation, `remove`). `menu_test` läuft nur
+  unter echtem Ruby (CI), da der WASI-Stack für den Kaltstart zu klein ist.
+- Betroffene Stellen: `game/main.rb` (`Game.scene`), `game/engine/node.rb`
+  (`remove`), `game/engine/pick.rb` (`closest`).
+
+### [Engine] UI (Menü/Titel/Text) gehört den XP-Defaultscripts, nicht main.rb — vorbereitet (B-XP)
+- Symptom: Menü, Titelmenü und Text waren fest in `main.rb` verdrahtet (Esc-Menü,
+  `draw_menu`, `enter_title!`). Auch wenn die XP-Defaultscripts geladen sind und
+  der Main-Fiber sie treibt, legte die Engine ihr eingebautes Esc-Menü über die
+  XP-Szenen — die UI kam nicht aus dem Script-Editor wie in RPG Maker XP.
+- Fix (Mechanik): `Game.xp_ui_active?`/`xp_menu_scene?`/`xp_map_scene?`.
+  `menu_szene?` erkennt XP-UI-Szenen (hält die Welt an, gibt ihnen den Frame);
+  das eingebaute Esc-Menü öffnet nur noch, wenn NICHT `XP::Scene_Map` die Karte
+  treibt (die XP-Scene_Map öffnet das Menü selbst via `$game_temp.menu_calling`).
+  Der Titel zeichnet eine XP-Titelszene über `Graphics.draw`. Fallback bleibt:
+  Engine-Scene_Map/kein Fiber → eingebautes Menü unverändert; stirbt der XP-Fiber,
+  übernimmt die Engine-UI wieder (`main_active?` → false).
+- Tests: `tools/xp_ui_test.rb` (18 Checks, lädt echtes main.rb ohne Kaltstart).
+  WASI --all 73 OK/7 bekannte Grenzen, keine Regression (encounter_test grün).
+- Custom-Code-Schutz: Erkennung über Vererbungskette (`is_a?(XP::Scene_Map)` /
+  `ancestors`), damit Entwickler-Unterklassen und Reopens von XP-Szenen korrekt
+  deferralisieren; eigene Nicht-XP-Szenen fallen auf den Engine-Pfad zurück.
+  Ladereihenfolge schützt Overrides (Defaults vor eigenen Projekt-Skripten).
+- **S7/S8 umgesetzt — Default-Karte XP-getrieben, Kampf verzahnt:**
+  `ensure_main_scene!`/`neue_karten_szene` setzen `XP::Scene_Map`. Klassenwahl
+  über `xp_szene_quelle?` (Szenen geladen + 089), nicht über den lebenden Fiber:
+  `Game.setup` baut die Karte vor `start_main` — daran war der erste Versuch
+  wirkungslos geblieben.
+- Karten-Anhalten über den XP-Mechanismus (`break if $scene != self`):
+  `Game.battle_start` wechselt eine treibende XP-Karte auf `XP::Scene_Battle`.
+  `XPBattleBridge` (`xp_scenes.rb`) gibt dieser Szene nur den Lebenszyklus:
+  Kampf aus den XP-Flags starten (falls nicht schon aktiv), in Frames warten,
+  `battle_proc` mit XP-Code 0/1/2 aufrufen, zurück auf die Karte. Die Engine
+  simuliert/zeichnet den 3D-Kampf genau einmal (A10: kein 2D-Spriteset_Battle).
+- Ein Karten-Interpreter: `$game_system.map_interpreter` = `Game.interpreter`,
+  damit XP `running?` denselben Stand sieht (kein Kampf mitten im Event).
+  `Interpreter#update` ist für den XP-Aufruf ohne dt pro Frame idempotent;
+  Aufrufe mit dt drehen unverändert.
+- `XPBoot::BlankMap` (präpendiert) setzt die 2D-Felder einer JSON-Karte einmal
+  bei der Erzeugung auf XP-Blank-Werte (`RPG::Tileset.new`/`RPG::Map.new`) —
+  die Leser bleiben die XP-Originale, `setup`/Custom-Code überschreibt normal.
+  Vorher: `Spriteset_Map` rechnete mit nil (`autotile_names[i]`, `display_x/4`,
+  `fog_zoom/100.0`). `RPG::Cache` liefert nach `dispose` ein frisches Bitmap.
+- Fallbacks: ohne XP-Quelle die Engine-Karte; `xp_szene_fallback!` holt sie
+  bei totem Fiber zurück (XP-Szenen haben kein `update(dt)`).
+- Custom-Code: `XPBattleBridge.install!` nach den Defaults, vor
+  `Scripts.run_startup` — Projekt-Overrides/Unterklassen gewinnen; `BlankMap`
+  ruft `super` und überschreibt keine Leser.
+- XP-Lese-API für Figuren (`FigureSprite` in Event/Npc) und Helden
+  (`XPActor` in Party::Actor), beide per `include` — Engine-Felder und
+  Projekt-Erweiterungen gewinnen. Figuren: 2D-Sprite unsichtbar, die Engine
+  zeichnet 3D (A10). Helden: eine Quelle (Party-Felder), Kampfwerte über
+  `Operands.kampfwert`/`Combat`, Zustände über `Party.state_def`, Ausrüstung
+  über die drei Rune3D-Plätze. Ohne diese Namen liefen Spriteset_Map und
+  Scene_Menu in NoMethodError — gefunden vom CRuby-Lauf, nicht kopflos.
+- Helden-Vertrag als permanenter Test: `xp_boot_test` sammelt alle
+  `actor.`/`@actor.`-Namen der 90 Defaults und prüft `respond_to?`.
+- Tests: `tools/xp_battle_test.rb` neu (29 Checks, inzwischen 35), `xp_boot_test`
+  (Blank-Werte/Setup/Interpreter-Identität/Helden-API+Vertrag/Figuren-API),
+  `rgss_graphics_test` (Cache), `encounter_test` (Engine-Fallback + XP-Quelle;
+  letztere auf ruby.wasm übersprungen, **CRuby/CI fährt sie grün**: Default-
+  Karte XP, kein Skriptfehler, Esc ohne Doppelmenü, Begegnung → Kampfszene,
+  ein Interpreter). WASI --all 74 OK/7 bekannte Grenzen.
+- Offen: Windows-Sichtprüfung der Renderung (2D-Sprites/Fenster über der
+  3D-Welt, Kampfübergang, Rückkehr auf die Karte); XP-Untermenüs
+  (Equip/Status) erst am Fenster geprüft.
+- Betroffene Stellen: `game/main.rb` (`neue_karten_szene`, `xp_szene_quelle?`,
+  `kampf_szene_uebernehmen!`, `xp_szene_fallback!`, `menu_szene?`, Esc-Block,
+  Titel-Draw), `game/engine/xp_scenes.rb` (`XPBattleBridge`),
+  `game/engine/xp_boot.rb` (`BlankMap`), `game/engine/rgss.rb`
+  (`map_interpreter`), `game/engine/interpreter.rb` (Frame-Takt),
+  `game/engine/graphics.rb` (`RPG::Cache`), `docs/architecture.md`
+  („Default-Karte und Kampf: wer verarbeitet was").
+
+## XP-Defaults im Projekt + Laden/Namenseingabe über XP — ✅ erledigt
+
+- **Ownership-Fehler behoben:** `Scripts.run_startup` evaluierte Einträge mit
+  `xp_default` ein zweites Mal in den Namensraum `XP`. `XPBoot` hatte sie
+  schon geladen und seine Brücken angehängt — der zweite Durchlauf
+  überschrieb `XP::Scene_Battle#main` der `XPBattleBridge` mit dem Original
+  (Quelle wechselte von `xp_scenes.rb:152` auf `Section043`) und erzeugte
+  doppelte `XP::Game_*`-Klassen. Das betraf jedes neue Projekt, denn der
+  Editor legt alle 90 Defaults an. Defaults laufen jetzt nur in `XPBoot`,
+  `run_startup` fährt nur Projekt-Scripts (die danach bewusst überschreiben
+  dürfen); `XP_BLOCKED` und der tote `:xp`-Zweig sind weg.
+- **Import inkrementell:** `XPScriptsImport.merge` ergänzt nur fehlende
+  Defaults und lässt vorhandene bytegleich (Custom-Code-Schutz für ein im
+  F11-Editor überschriebenes Default). Ein Projekt mit nur `089 - Main`
+  bekommt die übrigen 89 — früher brach der Import ab, sobald ein Default da
+  war, weshalb er nie wirkte. Nur `000`–`089` zählen als Default, Erkennung
+  auch am Namen, kein Doppel-Main, Main bleibt letzter Eintrag.
+- **Vorlage + Demo** tragen alle 90 Defaults (92 Einträge); die drei
+  bisherigen Einträge sind bytegleich erhalten, `089` bleibt die eigene
+  Rune3D-Fassung. Damit zeigt F11 alle 90 und ein gepacktes Spiel (nur
+  `game/`) lädt die XP-Szenen aus der JSON — wie XP aus `Scripts.rxdata`.
+- **Laden/Namenseingabe auf XP:** Befehl füllt `Game_Temp`
+  (`shop_calling`/`shop_goods`, `name_calling`/`name_actor_id`/`name_max_char`),
+  `XP::Scene_Map#update` ruft `call_shop`/`call_name`, `XPDialogBridge` bindet
+  `Shop`/`NameInput` an `XP::Scene_Shop#main`/`XP::Scene_Name#main` und geht
+  zurück zur Karte. `Game_Temp.shop_goods` fehlte bisher ganz. Gewartet wird
+  auf das Ruf-Flag **oder** den offenen Dialog (XP hält am Flag an; nur auf
+  `Shop.active?` zu warten ließe das Event zu früh weiterlaufen).
+  `shop_modal?`/`name_modal?` erkennen jetzt auch die XP-Szenen, damit die
+  Engine ihren Dialog nicht danebenzeichnet. Warenübersetzung JSON ↔ XP
+  (`[typ, index, preisart, preis]`) über `RGSS.data_id`/`data_key`; `price`
+  gesetzt = eigener Preis, sonst Datenbankpreis.
+- **Fallback bleibt:** ohne XP-Quelle (`XPDialogBridge.aktiv?` falsch) läuft
+  der bisherige Engine-Weg unverändert; leere Warenliste/unbekannter Held
+  öffnen kein Fenster, sondern gehen zurück zur Karte.
+- Tests: `tools/xp_default_owner_test.rb` neu (11 Checks, echte Kette),
+  `tools/xp_dialog_test.rb` neu (27 Checks inkl. echtem `call_shop`/`call_name`),
+  `xp_scripts_test` (inkrementell/idempotent/Custom-Code), `xp_battle_test`
+  (+6 Modal-Checks), `runtime_boot_test` (gepacktes Spiel lädt Defaults aus
+  der JSON; Startkarte ist jetzt `XP::Scene_Map` statt Engine-`Scene_Map`).
+  WASI `--all` 76 OK/7 bekannte Grenzen.
+- **Test-Anpassungen (CI-Befunde, keine Code-Fehler):** `menu_test` erwartete,
+  dass `shop`/`name_input` die Engine-Szene setzen — mit aktiver XP-Quelle
+  setzen sie die `Game_Temp`-Flags. Die Checks prüfen jetzt den aktiven Weg
+  und zwei zusätzliche Checks den Engine-Fallback mit ausgeschalteter
+  XP-Quelle. `runtime_boot_test` erwartete die Engine-`Scene_Map` als
+  Startkarte; ein gepacktes Spiel lädt die XP-Szenen aus der JSON, also ist es
+  `XP::Scene_Map`. Der neue Paket-Check steht hinter dem Spielstart
+  (`Game.setup` kehrt im Titel-Zweig vor `RGSS.setup` zurück).
+- **CI: Run 46824691272 success 4/4** (Ruby-Engine 83 OK / 0 Fehler /
+  1 übersprungen, Windows-Build 84 OK / 0 Fehler / 0 übersprungen,
+  Ruby 3.4.13; C++-Logik und Repo-Hygiene grün).
+- Offen: Windows-Sichtprüfung der XP-Dialoge steht weiter aus.
+
+## Laden mit Waffen/Rüstungen + XP-Untermenüs am Fenster — ✅ erledigt
+
+- **Laden (XP 302, alle drei Warentypen):** der Typ gehört zur Identität einer
+  Ware (`:item`/`:weapon`/`:armor`) — Item und Waffe dürfen dieselbe ID tragen.
+  `kind` im Befehl wählt ihn, `XPDialogBridge.waren_aus_xp` reicht ihn weiter.
+  Eine Wahrheit pro Sammlung (`Party.items` bzw. `Party.equipment_stock`),
+  Verkaufsliste in XP-Reihenfolge (Items, Waffen, Rüstungen), Verkauf = halber
+  Datenbankpreis, vom Ladenpreis gedeckelt. `typ:` ist optional (Default
+  `:item`), bestehende Aufrufe bleiben gültig. `Scene_Shop` zeigt die Menge aus
+  der Ware statt aus `Party.item_count` (sonst zeigte eine Waffe immer x0).
+- **XP-Untermenüs: fünf Lücken an der Index/String-Grenze gefunden und
+  behoben.** Geprüft wurde nicht die API (die war vollständig: 55 Actor-Namen,
+  29 Party-Namen), sondern was die Fenster zeichnen — dazu wird
+  `Bitmap#draw_text` mitgelesen:
+  1. `$data_*` nahm nur Integer → `Window_EquipItem` stürzte mit `TypeError`
+     ab. `RPG::Adapter::DataArray` nimmt Index **und** String-ID; damit geht
+     auch Projekt-Code wie `$data_items['heiltrank']` im F11-Editor.
+  2. `RPG::Armor#kind` war der String `"armor"` statt Platz 0..3 (Rune3D
+     pflegt `slot`) → keine Rüstung wurde gefunden; `mdef` fehlte ganz.
+  3. `weapon_set`/`armor_set` waren leer → Ausrüstungsliste leer. Gefüllt aus
+     `classes[].weapons/armors`; **leer heißt hier „alle“**, weil Rune3D eine
+     leere Liste nicht einschränkt (`Party.equipment_allowed?`).
+  4. `item_number`/`weapon_number`/`armor_number` (und `gain_*`/`lose_*`,
+     `use_item`) suchten `"1"` statt `"heiltrank"` → immer 0. Übersetzung
+     jetzt in den RGSS-Wrappern, an einer Stelle.
+  5. `weapon_id`/`armorN_id` lieferten String-IDs; XP braucht Indizes und vier
+     nach `kind` getrennte Plätze. `armorN_id` liefert nur bei passendem
+     `kind` eine ID (sonst stünde ein Umhang unter „Schild“). `equip` nimmt
+     Index und String-ID.
+- `equippable?` war `!item.nil?` und prüft jetzt echt über
+  `Party.equipment_allowed?` — dieselbe Klassenquelle wie der Engine-Pfad.
+- Tests: `tools/xp_submenu_test.rb` neu (37 Checks, Fensterinhalt wird
+  mitgelesen), `shop_test` +18 Checks, `xp_boot_test`-Ausrüstungscheck auf den
+  XP-Vertrag gebracht (Index statt String). WASI `--all` 77 OK/7 bekannte
+  Grenzen, lint 0 Fehler. **CI success 4/4** (Run 46824691272).
+- Betroffene Stellen: `game/engine/shop.rb`, `game/engine/scene_shop.rb`,
+  `game/engine/xp_scenes.rb` (Warentyp), `game/engine/rgss.rb` (ID-Grenze),
+  `game/engine/rgss_data.rb` (`DataArray`, Armor-`kind`/`mdef`, Klassen-Sets),
+  `game/engine/xp_boot.rb` (Ausrüstungsleser, `equippable?`).
+- Offen: Windows-Sichtprüfung der Fenster (kopflos ist der Text geprüft, nicht
+  die Pixel).
+- Nachtrag (erledigt): Die englischen XP-Standardtexte sind jetzt Daten.
+  `RPG::System::Words` hat 41 Felder (20 XP-Namen + 21 Rune3D-eigene) mit
+  deutschen Vorgaben; 13 XP-Defaults lesen `$data_system.words` (24
+  Ersetzungen), `database.json` → `system.words` überschreibt sie, F9 zeigt
+  das Feld am Ende des Registers System. Neue Felder werden dort immer
+  ANGEHÄNGT, weil die Feldindizes positionsabhängig sind.
+  `tools/xp_defaults_ship.rb` frischt die mitgelieferten Defaults 000–088 auf
+  und bewahrt dabei Projekt-Skripte und ein projekt-eigenes 089 (idempotent,
+  `.bak`); `XPScriptsImport.merge` überschreibt nie. Geprüft mit
+  `tools/xp_words_test.rb` (19 Prüfungen, auch „die Fenster zeichnen den
+  Wortschatz wirklich").
+- Betroffene Stellen: `game/engine/scripts.rb` (Ownership),
+  `game/engine/xp_scenes.rb` (`XPDialogBridge`), `game/engine/xp_boot.rb`
+  (`install!`), `game/engine/interpreter.rb` (`ware_als_xp`, XP-Zweige,
+  Wartelogik), `game/engine/rgss.rb` (`shop_goods`), `game/main.rb`
+  (`shop_modal?`/`name_modal?`), `tools/xp_scripts_import.rb`,
+  `game/data/scripts.json`, `projekte/dorf/data/scripts.json`.
+
+### [Engine] Spielstand ohne RGSS-Zustand, Slot-Vorschau ohne Gesichter, touch nicht atomar — erledigt (A9)
+- Symptom: Gespeichert wurden nur Karte/Position/Schalter/Variablen/Party;
+  `$game_system`-Musik/Optionen, Bildschirmton, Wetter und Bilder (231-235)
+  gingen beim Laden verloren. Die Slot-Vorschau (`Scene_File`) zeigte nur
+  Text, keine Gesichter. `Project.touch` schrieb `system.json` in-place
+  (Abbruch konnte eine verkürzte Datei hinterlassen).
+- Fix: neues Modul `SaveState` (`game/engine/save_state.rb`) sammelt den
+  RGSS-Anteil als JSON-Hash `rgss` (game_system/screen/pictures) und stellt ihn
+  beim Laden NACH `enter_map` wieder her; defensiv (`defined?`/`respond_to?`),
+  alte Spielstände ohne `rgss` laden weiter. `Project.save_info` liefert
+  `faces`, `Scene_File` zeichnet `face_key` (`Textures.draw_image`) oder
+  `UI.gesicht`. `Project.touch` liest/parsen unter `flock` und schreibt atomar
+  über `write_json` (Temp-Datei + Austausch); `last_played`-Kompatibilität und
+  das Überspringen gesperrter/beschädigter Dateien bleiben.
+- Betroffene Stellen: `game/engine/save_state.rb` (neu), `game/engine/project.rb`,
+  `game/engine/scene_file.rb`, `game/main.rb`, `game/engine/boot.rb`,
+  `game/engine/backend.rb`, `tools/save_test.rb`, `tools/project_test.rb`.
+
+### [Engine] Interpreter verschluckte 29 der 30 Registry-Befehle — erledigt (A2/A4)
+- Symptom: Karten-Events mit `conditional_branch`, `change_weapons`,
+  `scroll_map`, `show_animation`, `game_over` … taten nichts; nur
+  `return_to_title_screen` (der letzte Typ der Kette) wirkte.
+- Ursache: In Ruby hat jeder `when`-Zweig einen eigenen Rumpf. Die Kette
+  `when 'a'` / `when 'b'` / … / `when 'z' then code` führt `code` NUR für `z`
+  aus - kein Fall-Through wie in C. Die Tests der Etappe 48 liefen über den
+  typisierten `Rpg`-Interpreter und sahen den JSON-Weg nie.
+- Fix: jede `when`-Zeile bekommt `then return if runtime_befehl(cmd)`;
+  `tools/sync_test.rb` findet leere `when`-Ketten,
+  `tools/event_commands_engine_test.rb` fährt alle 30 Typen durch
+  `Interpreter#update` und prüft Stichproben mit echter Wirkung.
+- Betroffene Stellen: `game/engine/interpreter.rb`, `tools/sync_test.rb`,
+  `tools/event_commands_engine_test.rb`.
+- Gefunden in: A7 (Character-Bedingung im Dann-Zweig), behoben in A2/A4.
+
+### [Engine] XP-Brücke meldete Erfolg, obwohl nichts lief — erledigt (A2/A4)
+- Symptom: Nach einem `game_over`- oder `menu`-Befehl setzte ein folgender
+  `switch`/`variable`-Befehl nichts mehr, ohne Fehler.
+- Ursache: `XP::Interpreter#update` bricht bei gesetzten Szenen-Flags sofort
+  ab. `XPCommandBridge.execute` gab trotzdem den Interpreter zurück (truthy),
+  der Engine-Zweig (`xp_ausfuehren(cmd) || …`) wurde übersprungen.
+- Fix: `xp_blockiert?` prüft die Flags und liefert `nil`, damit die Engine den
+  Befehl selbst ausführt. Zusätzlich `engine_operand?`: Operanden-Quellen
+  `self`/`actor`/`enemy`/`character`/`other` liest immer `Operands` (XP kennt
+  die Rune3D-Zustände nicht; ein fehlender Gegner wäre dort der Wert 0).
+- Betroffene Stellen: `game/engine/xp_command_bridge.rb`.
+- Gefunden in: A7 (Gegnerquelle ohne Kampf), behoben in A2/A4.
+
+### [Ruby] CommandValidator + neue Beispielwerte (Etappe 47) — erledigt
+- Symptom: Es gab keinen benannten, wiederverwendbaren Validator, der beim Laden
+  von Maps/Common Events IDs + Asset-Keys + Block-/Indent-Konsistenz gegen einen
+  Datenbank-Index prüft; Beispielwerte waren alt (Tor_Offen/202/Map 12).
+- Fix: `command_validator.rb` (Adapter über Loader, `resources_from_database`,
+  `validate`/`valid?`, `Rpg.validate_event_commands`); neue Beispielwerte
+  (101 Tor_Smaragdwald_Offen, 205 Alchemie_Punkte, Map 7 (14,22),
+  bgm_ancient_citadel, se_crystal_chime) in Config + Tests + Docs.
+- Abdeckung: `tools/event_command_validator_test.rb` 13/0 (via test_all im CI);
+  test 107/0, arch 1542/0, engine 110/0, json 1031/0, catalog 32/0, settings 29/0.
+- Doku: `docs/ETAPPE_47_COMMAND_VALIDATOR.md`.
+- Betroffene Stellen: `game/engine/rpg/event_commands/command_validator.rb`,
+  `event_commands.rb`, `rpg.rb`, `game/config/event_commands.json`,
+  `tools/event_commands_*_test.rb`, `tools/event_command_validator_test.rb`.
+
+### [Editor] Zweige/leere Slots anklickbar zum Einfügen (F6) — erledigt (Etappe 46)
+- Symptom: „Dann:“/„Sonst:“-Kopfzeilen und leere Zweige waren nicht sinnvoll
+  anklickbar; Einfügen lief nur über die Befehlstyp-Combo + „Einfügen“, leere
+  Zweige hatten keine sichtbare Zeile.
+- Fix: `ev_flatten_empty` hängt je leerem/fehlendem Zweig eine Leer-Zeile
+  `(leer - hier einfuegen)` an; Doppelklick auf insertable Kopfzeile/Leer-Zeile
+  öffnet den XP-Picker und fügt in diesen Zweig ein; Doppelklick auf Befehl
+  bearbeitet weiter. Ziel-Label nennt Doppelklick. Schutz nicht insertbarer
+  Zweige unverändert. Serialisierung bleibt `event_command_prepare`.
+- Abdeckung: Cross-Kompilat sauber; json_test 1031/0, catalog 32/0, settings 29/0,
+  arch 1542/0, engine 110/0; Hygiene unauffällig.
+- Doku: `docs/ETAPPE_46_BRANCH_INSERT_SLOTS.md`.
+- Betroffene Stellen: `src/editor/editor_main.cpp`.
+- Offen für den Windows-Rechner: Sicht-/DPI-Test.
+
+### [Editor] XP-Einstellfenster je Befehl, nummerierte Listen, Asset-Ordnerwahl, XP-Befehlsliste — erledigt (Etappe 45)
+- Symptom: F6 hatte nur Freitextfelder; Schalter/Variable mussten eingetippt
+  werden, Audio/Bilder likewise; die Befehlsliste war nicht XP-artig bedienbar.
+- Fix: Einstellfenster je Befehl (`event_command_settings_win.h` + portables
+  Schema `event_command_settings.h`); nummerierte Register 1..999 für
+  Schalter/Variablen (`event_numbered_registry.h`, `database.json`); Ref-Auswahl
+  aus der Datenbank; Asset-Ordnerwahl mit Kopie ins Projekt
+  (`event_asset_browser_win.h`); Befehlsliste Klick/Doppelklick/Rechtsklick-Menü;
+  Picker öffnet beim Übernehmen das Einstellfenster. Serialisierung bleibt
+  `event_command_prepare` (verlustfrei, Engine-lesbar).
+- Abdeckung: `tools/event_command_settings_test.cpp` (29/0, CI `-Werror`);
+  Cross-Kompilat sauber; json_test 1031/0, befehle_test 0, arch 1542/0, engine 110/0.
+- Doku: `docs/ETAPPE_45_COMMAND_SETTINGS_UI.md`.
+- Betroffene Stellen: `src/editor/editor_main.cpp`, `event_command_dialog_win.h`,
+  `event_command_settings.h/.h_win`, `event_numbered_registry.h`,
+  `event_asset_browser_win.h`, `.github/workflows/ci.yml`.
+- Offen für den Windows-Rechner: Sicht-/DPI-Test (siehe Doku).
+
+### [Editor] F6 zeigt den XP-Bauplan der drei Tabs — erledigt (Etappe 44)
+- Symptom: Der Event-Editor nutzte weiter seine eigene flache Befehlsliste; die
+  drei XP-Tabs mit je zwei Spalten und zwei Abschnitten gab es nur als Daten
+  (`Rpg::EventCommands::Layout`) und als Tabelle in der Doku.
+- Fix: F6 bekommt neben der Befehlstyp-ComboBox einen „XP…“-Button, der einen
+  eigenen Dialog mit **drei Registerkarten** öffnet (je zwei Spalten, zwei
+  Abschnitte, 90 Befehle in XP-Reihenfolge). Portabler Katalog
+  `src/editor/event_command_catalog.h` (generiert aus `layout.rb` über
+  `tools/gen_event_command_catalog.rb` + `.py`), Geometrie
+  `event_command_layout.h`, Win32-Dialog `event_command_dialog_win.h`.
+  „Übernehmen“ stellt die ComboBox auf den passenden Event-String. 60 Befehle
+  sind verdrahtet, 30 als „vorbereitet“ gekennzeichnet (Rpg-Schicht führt sie,
+  das Karten-Event noch nicht — siehe Etappe 43).
+- Abdeckung: `tools/event_command_catalog_test.cpp` (32 Prüfungen, 0 Fehler,
+  CI-Schritt mit `-Werror`); Cross-Kompilat des Editors sauber; `json_test`
+  1031/0, `befehle_test` 0 Fehler, `event_commands_arch_test` 1542/0.
+- Doku: `docs/ETAPPE_44_EVENT_COMMAND_TABS_UI.md`.
+- Betroffene Stellen: `src/editor/editor_main.cpp`,
+  `src/editor/event_command_catalog.h`, `event_command_layout.h`,
+  `event_command_dialog_win.h`, `.github/workflows/ci.yml`.
+- Offen für den Windows-Rechner: Sicht-/DPI-Test (96/120/144/192 DPI,
+  Tab-Umbruch, Übernehmen). CI-Grün ersetzt keinen interaktiven GUI-Test.
+
+### [Ruby] Event-Command-Ports sind nicht an das laufende Spiel angeschlossen — erledigt (Etappe 43)
+- Symptom: `Rpg::EventCommands` führte alle 90 XP-Befehle typisiert aus, aber
+  gegen Null-/Memory-/Recording-Adapter. Ein `play_se` oder `change_hp`
+  veränderte das laufende Spiel nicht.
+- Fix: `game/engine/rpg/event_commands/engine_ports.rb` — 19 Adapter auf
+  `GameState`, `Party`, `Battle`, `$game_system`, `$game_temp`, `Pictures`,
+  `ScreenFx`, `Weather`, `Fade`, `Mover`, `Shop`, `NameInput`, `MessageWindow`,
+  `Interpreter`, `Game`. Factory `Rpg.build_engine_event_interpreter`.
+  Blockierende Fenster (Wahl/Zahl/Taste/Laden/Name) warten frame-weise und
+  werden erneut gelesen (`Result.wait(:ui, erneut: true)`). Was die Engine
+  nicht kann, meldet `EnginePorts.fehlt` ins Log und in eine Liste.
+  Kleine Engine-Erweiterungen: `Battler#remove_state/#clear_states`,
+  `Interpreter#choose/#choice_index/#number_input`.
+- Abdeckung: `tools/event_commands_engine_test.rb` (163 Prüfungen, 0 Fehler),
+  `event_commands_arch_test` 1542/0, `event_commands_test` 107/0.
+- Doku: `docs/ETAPPE_43_ENGINE_PORTS.md`.
+- Betroffene Stellen: `game/engine/rpg/event_commands/engine_ports.rb`,
+  `game/engine/rpg.rb`, `game/engine/battle.rb`, `game/engine/interpreter.rb`.
+
 ### [Engine] Esc-Menü kann über offenem Textfenster aufgehen — erledigt (Runde 16, Z5)
 - Symptom: Während ein Event-Text offen ist, öffnet Esc das Pause-Menü über
   dem Text; nach Schliessen des Menüs liegt das Textfenster wieder darunter.

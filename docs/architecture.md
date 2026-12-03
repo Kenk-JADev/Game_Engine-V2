@@ -147,6 +147,82 @@ Weder diese Tests noch WARP ersetzen den noch offenen interaktiven
 - Das Gelände wird einmal beim Start (und bei F5) neu aufgebaut:
   `terrain.generate()` → `renderer.set_terrain(verts, idx)` (eigene VB/IB).
 
+## 3D-Szenengraph in Ruby (B3D)
+
+Die 3D-Runtime ist aus Ruby über zwei Schichten nutzbar: die unmittelbare
+Native-API (`Rune::Gfx.box/model/terrain/sky/…`, `Rune::Camera/Player/Physics/
+World`) und einen darüberliegenden **Szenengraph** (`Node`/`Scene`). B3D macht
+den Szenengraph zu einem echten 3D-Werkzeug:
+
+- **`game/engine/vec3.rb` (`Vec3`)** — wiederverwendbare 3D-Mathematik in EINER
+  Konvention, exakt zur Engine (`src/math/math.h`, Zeilenvektoren `v' = v*M`,
+  `R = Rx(rx)*Ry(ry)*Rz(rz)`): Vektorrechnung (`add/sub/scale/mul/dot/cross/
+  length/normalize/distance/lerp`), Rotationen (`rot_x/y/z`, `rotate`),
+  3x3-Rotationsmatrizen (`mat_from_euler/mat_mul/mat_apply/euler_from_mat`,
+  inkl. Gimbal-Lock-Auflösung) und hierarchische Komposition (`compose`,
+  `transform_point`). Winkel in Radiant, Vektoren als `[x,y,z]`.
+- **Hierarchische Transformationen in `Node`** — `position/rotation/scale` sind
+  jetzt RELATIV zum Elternknoten; `world_transform` komponiert alle Vorfahren
+  (`Vec3.compose`: Position exakt über die Eltern-Rotation, Rotation über
+  Matrizen, Skalierung komponentenweise). `add` setzt `parent`. Eine identische
+  Wurzel (`Scene#root`) lässt Kinder unverändert in Weltkoordinaten zeichnen —
+  bestehende flache Karten-Szenen bleiben also bytegleich; verschachtelte
+  Knoten (Fahrzeug mit Rädern, Turm auf Basis, Gliedmaßen) erben dagegen
+  Versatz/Drehung/Skalierung. `register_solid` meldet Hindernisse in Weltmaß.
+- **Mesh-Nodes** — `Node.new(mesh: id)` zeichnet eine Mesh-Instanz
+  (`Rune::Gfx.model`, ID aus `Rune::Gfx.parse_model`) statt einer Box, mit
+  derselben (geerbten) Transformation. Damit trägt der Graph beliebige OBJ-
+  Modelle, nicht nur Quader.
+- **Szenen-Picking** — `Pick.scene(origin, dir, root)` bzw. `Scene#pick`
+  traversiert den Graphen und trifft den nächsten sichtbaren Node über dessen
+  WELT-Transformation (Strahl/rotierte Box wie in `pick.rb`). Zusammen mit
+  `Rune::Camera.ray(sx, sy)` können Scripts 3D-Objekte unter dem Mauszeiger
+  auswählen. Kinder unsichtbarer Eltern bleiben kandidaten (wie beim Zeichnen).
+
+### 3D aus dem Script-Editor (F11)
+
+Die API ist nicht nur Engine-intern, sondern **direkt aus Projekt-Skripten**
+nutzbar, die im Script-Editor (F11) stehen und beim Start im Namensraum `XP`
+evaluiert werden (`Scripts.run_startup`, danach `089 - Main` als Frame-Fiber).
+Die Brücke zur laufenden Welt ist der öffentliche Zugriff **`Game.scene`**:
+
+```ruby
+# Eigenen Abschnitt im Script-Editor anlegen (nach den XP-Defaults). Beim
+# Spielstart ist die Karte gebaut; auf dem Titel ist Game.scene noch nil.
+scene = Game.scene
+if scene
+  auto = scene.add(Node.new(name: 'auto', position: [5, Game.gy(5, 5) + 0.5, 5]))
+  # Rad als Kind: erbt Versatz/Drehung/Skalierung des Autos.
+  rad = auto.add(Node.new(position: [0.8, -0.3, 1.2], scale: [0.3, 0.6, 0.6],
+                          color: 0x222222))
+  auto.on_update { |n, dt| n.rotation[1] += dt * 0.5 }   # dreht sich pro Frame
+  # OBJ-Modell statt Box:
+  # id = Rune::Gfx.parse_model(File.read('modell.obj'))
+  # scene.add(Node.new(mesh: id, position: [0, 1, 0]))
+end
+```
+
+- `Game.scene` liefert die laufende `Scene` (nil auf dem Titel / vor der ersten
+  Karte; ein Kartenwechsel baut sie neu). Skripte hängen Nodes mit `add` ein,
+  `Node#remove` hängt sie wieder aus. `Game.gy(x, z)` ist die Bodenhöhe.
+- `Node`, `Vec3`, `Pick`, `Scene` sind Top-Level-Konstanten und aus `XP` ohne
+  Präfix erreichbar. Zeichnen/Aktualisieren übernimmt der bestehende Loop
+  (`Game.draw`/`Game.update` → `Scene#draw`/`#update`), Skripte müssen also
+  nichts selbst rendern.
+- Maus-Picking: `Game.hover` (bereits von der Engine berechnet) oder selbst
+  `scene.pick(*Rune::Camera.ray(mx, my).each_slice(3).to_a)`. `Pick.closest`
+  (der `Game.pickables`-Pfad) trifft verschachtelte Nodes jetzt in Weltmaß.
+
+Kopflos geprüft: `tools/vec3_test.rb` (Vektoren, Rotationen, Matrizen-Roundtrip,
+Gimbal-Lock, Komposition) und `tools/node3d_test.rb` (Abwärtskompatibilität,
+hierarchische Welt-Transformationen, Mesh-Nodes, Solid-Weltmaß, Picking,
+`Node#remove`, `Pick.closest` in Weltmaß). Der Script-Editor-Pfad ist zusätzlich
+in `tools/menu_test.rb` geprüft (echtes `main.rb`: `Game.scene` aus `XP`-Code
+erreichbar, Node hängt in der laufenden Szene, Welt-Transformation, `remove`).
+Alle laufen über `tools/test_all.rb` (CI, echtes CRuby) und `ruby_wasm.mjs --all`
+(`menu_test` nur unter echtem Ruby, da der WASI-Stack für den Kaltstart zu klein
+ist).
+
 ## 2D-Oberflaeche (Text & Fenster)
 
 - `src/gfx/ui.h/.cpp` — `Ui` zeichnet Rechtecke und Text als Bildschirm-Quads
@@ -216,7 +292,10 @@ hochgesampelt — Titel 0.15, im Spiel 0.22.
 Spielstände liegen als JSON unter `projekte/<name>/saves/slot1..3.json` und
 enthalten: aktuelle Karte, Spielerposition + Blick + Kameramodus, alle
 Schalter und Variablen (`GameState.snapshot`), die Namen der bereits
-ausgelösten Touch-/Auto-Events sowie die Spielzeit.
+ausgelösten Touch-/Auto-Events sowie die Spielzeit. Seit A9 kommt der
+RGSS-Anteil (`rgss`: `$game_system`-Musik/Optionen, Bildschirmton, Wetter,
+Bilder — siehe unten) hinzu; die Slot-Vorschau zeigt die Gesichter der
+Heldengruppe.
 
 Im Spiel öffnet **Esc** ein Menü (Spiellogik friert ein): **Gegenstand**,
 **Fertigkeit**, **Status** (seit Etappe 20b, siehe unten), Speichern/Laden
@@ -313,6 +392,14 @@ Spiel: Landestaub beim Aufkommen, Funken beim Kristall-Bergen (neuer
 Interpreter-Befehl `{"cmd":"effect","name":"sparkle"}` — Ursprung ist
 die Event-Position, sonst der Spieler). Update/Draw hängt in `main.rb`
 vor bzw. nach dem Szenen-Zeichnen; Kopflos-Test: `tools/effects_test.rb`.
+**C13 Textur-Partikel:** `Effects.burst(..., texture: 'name')` merkt einen
+Texturnamen pro Partikel; `Effects.draw` gibt ihn als 11. `Gfx.box`-Argument
+weiter (Kachel 0 = rohe UV, die ganze Textur liegt einmal auf jeder Fläche,
+die Farbe tönt sie). Ohne Textur bleibt es beim 10-Argument-Box-Partikel.
+Das Backend kann das längst (`push_box(..., tex, tile)`); leerer/Whitespace-
+Name gilt als keine Textur, eine nicht geladene Textur zeichnet `Gfx.box`
+automatisch farbig weiter. Genutzt von den Animationen (`Animations.spiele`
+reicht `sheet` als `texture:` durch — Kampf und Karte erben es ohne Änderung).
 ## NPCs im Savegame und Kollision (Etappe 15)
 
 **Speichern/Laden:** `Npc#snapshot` liefert Name, Position und Wegpunkt-
@@ -544,6 +631,21 @@ oder nicht vollständig darstellbare Felder werden geschützt. Auswahlwechsel
 Entwürfe geklärt. `DocumentStore` prüft den Dateistand und meldet Konflikte.
 Wie bei Karten ist die Sicherung/Promotion kein atomarer Namensaustausch.
 
+**Fehlerzeile und Backtrace (B6/B8):** Strg+G (`sc_goto_error`) nimmt eine
+Zeilennummer oder die ganze Meldung aus „Rune3D – Script-Fehler". Das portable
+`script_error.h` liest daraus Script/Section und Zeile (`script_error_parse_line`
+versteht `Script 'Name' Zeile 12:`, `Script 'Name':12:in 'update'`,
+`Section007:12:`, `F11:3:` und nackte Nummern; `script_error_resolve` ordnet
+gegen die Scriptliste zu, Section zählt nur Autoload ohne XP 89). **B8:**
+`script_error_parse_backtrace` liefert ALLE brauchbaren Frames in Reihenfolge,
+je mit Methode (`script_error_method` aus `in '…'` / ``in `…'``). Bei einer
+einzelnen Angabe springt Strg+G direkt (`sc_show_script` + `sc_mark_error_line`);
+bei mehreren Frames öffnet sich das moduslose Fenster „Backtrace – Fehlerzeile
+wählen" (`script_backtrace_win.h`, IDs 6151–6154, owner F11). Doppelklick oder
+„Springen" löst die gewählte Angabe auf und markiert die Zeile. Kopflos geprüft
+in `tools/json_test.cpp` (Methodenname, Mehrframe-Reihenfolge, Section-Frames,
+nicht brauchbare Zeilen, Zeile 0).
+
 `tools/editor_workflow_test.cpp` prüft Modelle portabel, Ruby-Tests prüfen
 opt-in Autoload und Fehlerisolierung; `tools/editor_ui_smoke.cpp` steuert
 die echte Windows-EXE mit synthetischen Nachrichten in einer isolierten
@@ -611,9 +713,47 @@ ohne geladene Textur, Events mit unbekanntem Trigger, kaputte Seiten
 Schlüssel) und Befehlslisten rekursiv (unbekannter Befehlstyp, fehlende
 `then`/`else`/`options`/`branches`/`lines`). Jeder Fund geht zusätzlich
 als `[Backlog]`-Zeile ins editor.log. Der moduslose Dialog
-`RuneEditorProblemsDlg` (IDs 5301–5304) zeigt Bereich + Schwere
+`RuneEditorProblemsDlg` (IDs 5301–5305) zeigt Bereich + Schwere
 (`[Fehler]`/`[Warnung]`), hat „Neu scannen“ und zählt die Funde im
-Titel. Auch Karten-Lese-/Schreibfehler landen im Backlog.
+Titel. Auch Karten-Lese-/Schreibfehler landen im Backlog. **B8:** eine
+Combo „Alle Probleme / Nur Fehler / Nur Warnungen“ (`IDPB_FILTER`,
+`pb_matches`) filtert die Liste live; die Auswahl bleibt über einen
+Neu-Scan erhalten und die Kopfzeile zeigt „X von Y Problem(e)“.
+**Doppelklick springt zum Auslöser:** der Scan setzt beim Wandern einen
+`IssueLocation`-Kontext (Event-/Objekt-Index, Seite, Oberbefehl), den
+`issue_report` in jeden Fund kopiert; `pb_jump_to` wählt Objekt-Funde in der
+Objektliste (`select_object`) und öffnet Event-Funde in F6 mit Seite und
+Oberbefehl (`open_event_at` + refs-Suche). Vorher werden offene Eingaben
+aufgelöst, damit nichts verloren geht. Die sichtbaren Zeilen bildet
+`g_pb.shown` auf `g_issues` ab (der Filter blendet Zeilen aus).
+**B8 — sichtbare MapCheck-Regeln + Beheben-Hinweise:** der Knopf „Regeln &
+Hinweise" (`IDPB_REGELN`) zeigt den portablen Katalog `editor/issue_rules.h`
+(`issue_rules()` / `issue_area_hints()` / `issue_rules_text()`): 23 Regeln in
+8 Bereichen (Objekte, Block-Zonen, Erreichbarkeit, Zufallskämpfe, Gelände,
+Atmosphäre, Events, Befehle), je mit typischer Schwere (1 Warnung / 2 Fehler),
+nach Bereichen gruppiert; danach je Bereich ein „alle beheben"-Hinweis
+(welcher Dialog/welches Feld korrigiert wird). Der Katalog beschreibt, WAS
+`issues_scan_map`/`issues_scan_commands` prüfen (Spiegel von
+`game/engine/mapcheck.rb`) und WIE man Funde behebt; er implementiert/behebt
+sie nicht. Kopflos geprüft: `tools/issue_rules_test.cpp` (Wohlformung,
+Bereichsabdeckung, Gruppierung, Textmarker, Hinweis-Abdeckung).
+
+**Editor — Log-Ansicht (Ansicht-Menü „Log anzeigen...", ID 136, B8):**
+`core::log_info/warn/error` schreiben nicht mehr nur nach stdout/Datei,
+sondern auch in einen begrenzten Ringpuffer `core/log_buffer.h`
+(`LogBuffer`, 500 Zeilen, thread-sicher über einen eigenen Mutex; die
+ältesten Zeilen fallen bei Überschreitung heraus). `core/log.cpp` legt jede
+formatierte Zeile (`[hh:mm:ss][INFO/WARN/ERROR] …`) dort ab und stellt
+`log_recent(min_level)` (0 = alle, 1 = Warnungen+Fehler, 2 = nur Fehler),
+`log_buffer_size()` und `log_clear_buffer()` bereit. Der moduslose Dialog
+`RuneEditorLogDlg` (IDs 5311–5315, `open_log_dialog`/`log_proc`/`log_refresh`)
+zeigt die Zeilen in einer ListBox, hat eine Filter-Combo („Alle Zeilen /
+Warnungen + Fehler / Nur Fehler", Auswahl bleibt erhalten), „Aktualisieren"
+und „Schließen"; die neueste Zeile wird per `LB_SETTOPINDEX` sichtbar
+gehalten, die Kopfzeile zeigt „X von Y Logzeile(n)". Die reine Puffer-Logik
+ist kopflos geprüft (`tools/log_buffer_test.cpp`: Kapazitätsgrenze, Filter,
+Eingangsreihenfolge, Schwere-Klemmen 0..2, clear, Kapazität 0 -> 1), in CI
+und `build.ps1 -Test` registriert.
 
 **Spiel — `Issues`-Modul (`game/engine/issues.rb`):** Laufzeitfehler
 werden gemeldet und landen **zusätzlich** zum Log in
@@ -626,8 +766,16 @@ bei `Issues.clear!` in `Game.setup` — also pro Session/F5 neu):
 - Weather: unbekannter Wetter-Typ (fällt auf 'kein' zurück)
 - Texturen: fehlende/defekte Projekt-Texturdatei
 
-**Geprüft:** `tools/issues_test.rb` (21 Checks: Modul, Interpreter,
-Scripts, Party, Wetter, Datei-Inhalt), `log/live18h.ps1` (kaputtes
+**B8 — Filter und Ort:** `Issues.filter(severity:, area:)` liefert die
+passenden Meldungen (severity `nil`/`'error'`/`'warn'`, area als Teilstring
+ohne Groß/Klein), `Issues.counts` zählt `error`/`warn`/`total` für die
+Kopfzeile. `Issues.report(..., location: {...})` nimmt optional einen Ort
+(`map`/`event`/`path`/`object`/`command`, String- oder Symbol-Schlüssel) mit
+auf, damit die F10-Liste später zum Auslöser springen kann; ohne `location`
+bleibt das Format unverändert.
+
+**Geprüft:** `tools/issues_test.rb` (29 Checks: Modul, B8-Filter/Counts/
+Location, Interpreter, Scripts, Party, Wetter, Datei-Inhalt), `log/live18h.ps1` (kaputtes
 Testevent per Ruby injiziert → Probleme-Dialog zeigt beide Funde mit
 Event-Namen, Rescan, Schließen, `[Backlog]` im editor.log), 16 Tests
 grün, 8-s-Spielrun ohne Fehler und ohne issues.json (dorf ist sauber).
@@ -701,6 +849,37 @@ Speichern in dorf.json), 15 Tests grün, 8-s-Spielrun ohne Fehler.
 ## Event-Editor wie RPG Maker XP (Etappe 18f)
 
 Der Event-Editor (F6) ist deutlich näher an RPG Maker XP gerückt:
+
+**XP-Befehlsauswahl (Etappe 44):** Neben der Befehlstyp-ComboBox öffnet der
+Button „XP…“ einen eigenen Dialog mit drei Registerkarten wie RPG Maker XP —
+je zwei Spalten und zwei Abschnitten, 90 Befehle in XP-Reihenfolge. Die Daten
+stammen portabel aus `src/editor/event_command_catalog.h` (generiert aus
+`Rpg::EventCommands::Layout` über `tools/gen_event_command_catalog.rb` + `.py`),
+die Geometrie aus `event_command_layout.h` (96-DPI-Einheiten, kopflos geprüft in
+`tools/event_command_catalog_test.cpp`), der Win32-Dialog aus
+`event_command_dialog_win.h`. „Übernehmen“ stellt die ComboBox auf den
+zugeordneten Event-String (`cmd`) und löst die Feld-Sichtbarkeit aus. 60 Befehle
+sind verdrahtet; 30 sind als „vorbereitet“ gekennzeichnet (die Rpg-Schicht führt
+sie, das Karten-Event-System noch nicht — Etappe 43) und werden nicht still in
+eine Karte geschrieben. Details: `docs/ETAPPE_44_EVENT_COMMAND_TABS_UI.md`.
+
+**XP-Einstellfenster & Bedienung (Etappe 45):** Hinter der Auswahl öffnet jeder
+Befehl ein eigenes Einstellfenster (`event_command_settings_win.h`), das ein
+portables Schema (`event_command_settings.h`) rendert: nummerierte Listen 1..999
+für Schalter/Variablen (`event_numbered_registry.h`, Persistenz
+`database.json["switches"/"variables"]`, Engine bleibt namen-basiert),
+Datenbank-Auswahlen für Refs, Asset-Ordnerwahl für Audio/Bilder
+(`event_asset_browser_win.h`, Kopie ins Projekt), Combos/An-Aus/geprüfte Zahlen/
+Mehrzeiler. Die Befehlsliste ist XP-artig bedienbar (Klick auswählen, Doppelklick
+Bearbeiten, Rechtsklick Menü); leere Zweige haben eine anklickbare Leer-Zeile und
+Doppelklick auf Kopfzeile/Leer-Zeile fügt in diesen Zweig ein (Etappe 46,
+`ev_flatten_empty`). Serialisierung bleibt der getestete Pfad
+`event_command_prepare`; das Schema folgt `event_command_keys` (laufendes
+Karten-Event-System), nicht dem typisierten Katalog. Ein **CommandValidator**
+(Etappe 47, `command_validator.rb`) prüft typisierte Befehlsprogramme beim Laden
+von Maps/Common Events gegen einen Datenbank-Index (Referenz-IDs, Asset-Keys,
+Block-/Indent-Konsistenz, Sprungmarken) als Adapter über den Loader. Details:
+`docs/ETAPPE_45_COMMAND_SETTINGS_UI.md`.
 
 **Befehlskategorien:** Die Befehls-ComboBox gruppiert jetzt 20 Typen
 mit Präfixen: [Nachricht] (Text, Wahlmöglichkeiten, Log),
@@ -815,9 +994,109 @@ Liste, X/Z/Breite/Tiefe-Felder, "Hinzufügen" (mit gewählter Textur),
 "Entfernen" (markierter Eintrag; leere Liste wird ganz aus dem JSON
 entfernt). Nach jeder Aktion regeneriert der Boden sofort.
 
-**Bekannte Grenze:** Jedes Terrain-Quad zeigt genau EINE Textur (kein
-Weich-Übergang); die Kacheldichte hängt an der Terrain-Auflösung
-(Quadgröße), `terrain.tile` wirkt im Splat-Pfad nicht.
+**B7: Weiche Boden-Übergänge.** Die harte Kante ist ersetzt. Jeder Vertex
+trägt jetzt zwei Atlas-Zellen und ein Mischgewicht (`MeshVertex.uv2`,
+`MeshVertex.blend`; InputLayout TEXCOORD1/TEXCOORD2, Offset 44/52). Der
+Pixel-Shader mischt beide Abgriffe mit `lerp`, wenn das Gewicht > 0 ist —
+im Flächeninneren, außerhalb jeder Übergangszone und bei allen
+Nicht-Gelände-Meshes bleibt es beim einfachen Abgriff.
+
+Die Rechnung steht portabel in `src/world/terrain_blend.h`: Für einen Punkt
+wird die OBERSTE Fläche gesucht, deren um die halbe Übergangsbreite
+erweitertes Rechteck ihn enthält (`terrain_splat_depth`); ihr Anteil wächst
+über die Kante hinweg per smoothstep von 0 auf 1 (`terrain_blend_weight`).
+Der Untergrund ist die Zelle, die ohne diese Fläche dort läge
+(`terrain_cell_at` mit `bis`). Gleiche Textur beidseits mischt nicht,
+unbekannte Namen fallen weiter auf die Basis zurück, die Splat-Reihenfolge
+(später gewinnt) bleibt maßgeblich.
+
+**Kosten:** keine zusätzlichen Quads, keine zusätzliche Textur — nur zwei
+float2 + float pro Vertex und ein zweiter Abgriff an Kanten-Vertices.
+`terrain_check_splats` (Budget) bleibt unverändert.
+
+**Breite:** `terrain.blend` in Metern, 0 = harte Kanten. Ohne Angabe gilt
+`TERRAIN_BLEND_DEFAULT` (0.75), Maximum `TERRAIN_BLEND_MAX` (8). Die Kette
+ist dieselbe wie bei Textur/Kachelgröße: Kartenwert → F9-Vorlage
+(`tilesets[].blend`) → eingebaute Vorgabe (`Tilesets.uebergang`). F7 hat das
+Feld „Übergang (m)"; „Übernehmen (Karte)" schreibt es über
+`tile_form_prepare` (Blend-Argumente sind optional, alte Aufrufer bleiben
+unverändert). `regen_terrain` gibt `preview.blend` an `generate_splat`.
+
+**API:** `Rune::Gfx.terrain_blend = 0.75` (setzen) und
+`Rune::Gfx.terrain_blend` (lesen). Bewusst ein eigener Setter statt eines
+dritten Pflichtarguments: `Rune::Gfx.terrain_splats(base_tex, list)` behält
+seine 2-stellige Signatur, damit eigene Aufrufe aus Nutzercode weiter
+gelten. `game/main.rb` setzt die Breite vor dem Splat-Aufbau, guarded über
+`respond_to?` — eigene Renderer-Attrappen bleiben lauffähig.
+
+**Bekannte Grenze:** Die Kacheldichte hängt weiter an der
+Terrain-Auflösung (Quadgröße); ein Übergang wird nur so fein, wie das Netz
+Vertices an der Kante hat. `terrain.tile` wirkt im Splat-Pfad nicht.
+
+## XP-Standardtexte: `$data_system.words`
+
+XP hatte einen Teil der Beschriftungen fest in den Defaultscripts („New
+Game", „Play Time", „Buy", „number in possession" …). Sie sind jetzt Daten:
+
+- `RPG::System::Words` (`game/engine/rgss_data.rb`) hat **41 Felder** — die
+  20 XP-Namen plus 21 Rune3D-eigene (Menüpunkte, Laden/Speichern, Ausrüstung,
+  Kampf, Dialoge) mit deutschen Vorgaben. `system_aus` liest `xp['words']`
+  per `assign_attributes`, unbekannte Schlüssel bleiben wirkungslos.
+- 13 XP-Defaults lesen `$data_system.words` statt eines Literals (24
+  Ersetzungen in 009, 029, 034, 035, 044, 046, 050, 055, 057, 070, 072, 080,
+  084). Damit ist die Oberfläche übersetzbar, ohne ein Skript anzufassen.
+- `database.json` → `system.words` überschreibt die Vorgaben; F9 zeigt das
+  Feld **am Ende** des Registers System. Neue Felder werden dort immer
+  angehängt, weil die Feldindizes positionsabhängig sind.
+- **Custom-Code-Schutz:** `tools/xp_defaults_ship.rb` frischt nur die
+  mitgelieferten Defaults 000–088 auf, bewahrt Projekt-Skripte und ein
+  projekt-eigenes 089, ist idempotent und legt eine `.bak` an.
+  `XPScriptsImport.merge` überschreibt nie.
+- Test: `tools/xp_words_test.rb` (19 Prüfungen) prüft nicht nur die Daten,
+  sondern dass die Fenster den Wortschatz wirklich zeichnen (`draw_text`
+  wird mitgelesen) und dass eine Übersetzung aus den Daten ankommt.
+
+## B7: XP-Tileset-Raster und Grafik-Asset-Browser
+
+**Tileset-Raster (F7).** Rechts neben den Boden-Flächen zeigt F7 eine
+vierte Spalte: das Tileset-Bild im XP-Raster. XP-Regeln stehen portabel in
+`src/editor/tileset_grid.h` — ein Tileset-Bild ist immer **8 Kacheln
+breit** (`TILESET_COLUMNS`), die Höhe ein Vielfaches der Kachelgröße;
+Kachel-IDs laufen zeilenweise (`id = reihe * 8 + spalte`), im
+Tilemap-Datenstrom beginnt die erste Bildkachel bei **384**
+(`TILEMAP_TILE_OFFSET`). Autotiles haben 7 Plätze mit je 48 Frames; die
+Nachbarschaftsmaske ist XP-konform (bit0 oben, bit1 rechts, bit2 unten,
+bit3 links) und wählt einen von 16 Frames. Terrain-Tags gehen von 0 bis 7.
+
+Die Vorschau skaliert ganzzahlig (1x..4x), zeichnet Gitterlinien, einen
+Auswahlrahmen und die Terrain-Ziffer je Kachel; ein Klick wählt die Kachel
+(`tileset_preview_hit` rechnet den Punkt zurück). Bildwahl läuft über den
+Grafik-Browser. Gespeichert wird im **Projekt** (`system.json` → `tileset`
+mit `image`, `tile_size`, `columns`, `terrain_tags`) über denselben
+`DocumentStore`-Weg wie der Kartenbaum — wie in XP gehört das Tileset zum
+System, die Karte verweist nur darauf. Die Engine liest das Raster nicht;
+es ist Editor-Sicht plus Datenhaltung für eigene RGSS-Tilemaps.
+
+**Grafik-Browser.** `src/editor/graphic_browser_win.h` ergänzt
+`event_asset_browser_win.h`, ersetzt es aber nicht: Audio
+(`bgms`/`bgss`/`ses`) bleibt beim bisherigen `ec_browse_asset`. Der gemeinsame
+Einstieg `ec_browse_asset_rich` verzweigt über `ec_asset_is_audio`, damit
+beide Schichten dieselben Sammlungsnamen benutzen. Bildsammlungen bekommen
+Sammlungs-Umschalter, Ordnerstruktur, echte Bildvorschau (WIC-Decode wie der
+Material-Import, Transparenz-Schachbrett, Pixelmaße) und **Drag&Drop**.
+
+Die Regeln stehen portabel in `src/editor/asset_catalog.h`: 11 Sammlungen
+mit Projektordnern, die EXAKT zu `ec_asset_subdir` passen (kopflos
+gegengeprüft), Bildendungen, `asset_subpath_valid` (keine absoluten Pfade,
+kein `..`, keine Laufwerke — ein Import zeigt nie aus dem Projekt heraus),
+`asset_key` (relativ, mit Slash), `asset_list_model` (Ordner vor Bildern,
+beide alphabetisch ohne Groß-/Kleinschätzung, `..` nur unterhalb der
+Sammlung) und `asset_free_name` (**nie überschreiben**: `name_2`, `name_3`).
+
+**Tests:** `tools/tileset_test.cpp` (50 Prüfungen, auch die
+Konsistenz gegen `ec_asset_subdir`/`ec_asset_key`), `tools/terrain_test.cpp`
+(68, davon 17 zum Mischen), `tools/tilesets_test.rb` (Breite und Bild),
+`tools/json_test.cpp` (F7-Inhaltsfläche, Blend-Vorschau, Blend-Formular).
 
 **Geprüft:** Live-Test log/live18d.ps1 (Fläche hinzufügen/entfernen,
 Splat-Log, JSON-Checks, Editor lebt), Spiel-Smoke mit 2 Splats
@@ -967,7 +1246,8 @@ log/live17h.ps1).
 Datenbank, Sound-Test, Playtest). Die Icons zeichnet der Editor zur
 Laufzeit in GDI (16x16, keine Ressourcen-Datei - wie Texturen/Sounds
 komplett prozedural). Buttons senden dieselben IDs wie das Menü.
-F-Tasten: F1 Hilfe, F2 Eigenschaften, F3 Materialbase, F4 Playtest,
+F-Tasten: F1 Hilfe, F2 Eigenschaften, F3 Materialbase, F4 Playtest
+(Umschalt+F4: Playtest-Optionen, B8),
 F6 Events, F8 Sound-Test, F9 Datenbank, F11 Scripts.
 
 **Zoom:** Mausrad im Viewport = Dolly entlang der Blickrichtung
@@ -988,6 +1268,133 @@ Projekt-Startkarte. Projekt und Karte werden unverändert über die Wide-CLI
 unbekanntes Projekt mit `--project`-Karte bricht den Playtest ab (F4);
 ohne F4 wählt die Engine das Projekt intern (last_played → erstes) und
 startet auf dem `Scene_Title`.
+
+**Playtest-Optionen (B8):** Umschalt+F4 (oder Datei → „Playtest-Optionen...")
+öffnet `playtest_dialog_win.h`. Rechnung, Prüfung, Argumentbau, Kurzfassung und
+Persistenz stehen portabel in `editor/playtest_options.h`, die Control-Kanten in
+`editor/playtest_layout.h`. Gespeichert wird in `editor_settings.json` unter
+`playtest` — der Schlüssel erscheint nur, wenn etwas vom Standard abweicht, alte
+Dateien bleiben also bytegleich.
+
+Der Editor baut daraus die Spielargumente (`playtest_command_options` in
+`playtest_win.h`): `--project`, `--map`, `--start-x`, `--start-z`,
+`--start-yaw`, `--title`, `--debug`, `--battle <truppe>`. Ohne Optionen ist die
+Kommandozeile bytegleich zum alten Ablauf. `core/win_project_cli.h` verlangt für
+jede Zusatzoption ein `--project`, eine Position immer paarweise (X **und** Z),
+lehnt Duplikate und die Kombination Titel+Kampf ab und reicht Zahlen als Text
+durch (keine Rundung im Editor). Der Spielprozess setzt daraus
+`RUNE_PLAYTEST_MAP/_START_X/_START_Z/_YAW/_TITLE/_DEBUG/_BATTLE` und löscht sie
+wieder, damit ein Kindprozess sie nicht erbt.
+
+`game/engine/playtest.rb` liest diese Variablen **einmal** in `Game.setup` und
+löscht sie sofort: ein Neustart im Spiel (F5) wiederholt die Optionen nicht.
+`Playtest.start_override` überschreibt nur die Startkoordinaten der Karte
+(ohne Position wird dasselbe Objekt zurückgegeben), `apply_debug!` setzt nur
+`$DEBUG` für eigene Skripte, `start_battle!` geht über `Game.battle_start`
+(damit der XP-Szenenwechsel aus S8 erhalten bleibt; ohne `Game` fällt es auf
+`Battle.start` zurück). Der Titelweg läuft nur im gebundenen Projekt und nur
+ohne Kampf-Test. Ein nacktes `game/` ohne Editor-ENV startet unverändert.
+
+Ist die Zielkarte die geladene Editor-Karte, wird sie vorher gespeichert
+(auch bei ausdrücklich gewählter Karte); eine fremde Karte wird nicht
+geschrieben. Das Fenster „Playtest läuft" nennt die aktiven Optionen.
+
+**Geprüft (B8):** `tools/playtest_options_test.cpp` (43),
+`tools/playtest_test.rb`, 10 neue CLI-Verträge in `tools/windows_path_test.cpp`.
+
+**Hilfe und Verlauf (B9):** F1 öffnet `help_dialog_win.h` — ein modusloses
+Fenster mit den Reitern „Bedienung" und „Tastenkürzel" (Umschalt+F1 springt
+direkt dorthin). Der Bedienungstext liegt jetzt portabel in `editor/help_text.h`
+(wortgleich aus dem früheren MessageBox-Aufruf übernommen), die Kürzel in
+`editor/shortcut_catalog.h`: 45 Einträge in 7 Gruppen, je mit Kontext und — wo
+vorhanden — der Menü-Kennung. `tools/shortcut_catalog_test.cpp` prüft den
+Katalog gegen `editor_main.cpp`: jede Kennung muss definiert und behandelt
+sein, jede ausgewertete F-Taste dokumentiert. Die Suche filtert über Kürzel,
+Wirkung und Kontext (ASCII-Faltung, Umlaute bytegleich).
+
+Undo/Redo hält jetzt benannte Schritte (`editor/undo_history.h`): Schnappschuss
+der ganzen Karte plus Klartext-Name, Limit 50, Redo-Zweig verfällt bei neuer
+Änderung, und ein Schnappschuss, der dem obersten gleicht, erzeugt keinen
+Schritt. `undo_history_rows` liefert die Anzeige (neueste zuerst, danach die
+wiederholbaren), `undo_history_plan` zu einer Zeile die genaue Anzahl Undo-
+bzw. Redo-Schritte. Das Fenster „Verlauf" (Strg+Umschalt+H, Ansicht-Menü) führt
+diese Schritte einzeln aus und bricht ab, sobald `undo_action` wegen offener
+Eingaben ablehnt. `current` und `out` dürfen dieselbe Variable sein — der Kern
+sichert den Ausgangszustand, bevor er das Ergebnis schreibt.
+
+**Geprüft (B9):** `tools/undo_history_test.cpp` (26),
+`tools/shortcut_catalog_test.cpp` (21).
+
+**Undo in F9 und F11 (B9, Teil 2):** beide Dialoge halten eine eigene
+`UndoHistory`. Der Schnappschuss kommt aus `editor/document_snapshot.h`:
+`{"rune_undo":1,"main":{...},"parts":{...}}`. Die Datenbank braucht die
+Nebenteile, weil `switches`/`variables` als `NumberedRegistry` neben dem JSON
+liegen und erst `db_save` sie hineinschreibt; das Hauptdokument bleibt beim
+Packen unverändert. F11 nutzt die Variante ohne Nebenteile.
+
+Abgelegt wird **nach** Erfolg, nicht davor: `db_apply` merkt den Stand am
+Anfang und legt ihn nur ab, wenn `edit.changed` (bzw. eine Nummer umbenannt
+wurde). Struktur-Operationen (`db_add`, `db_delete`, `db_copy`,
+`db_change_maximum`, `sc_add`, `sc_delete`, `sc_paste`, `sc_duplicate`,
+`sc_move_to`) ebenso. Laden leert den Verlauf.
+
+Die Tasten liegen in der **Nachrichtenschleife**, nicht im Dialog-proc:
+`WM_KEYDOWN` geht an das fokussierte Control. In Eingabefeldern (F9: Felder,
+JSON-Mehrzeiler, Startgold; F11: Code und Name) bleibt Strg+Z dem Control
+überlassen — Tippen ist kein Dokument-Schritt.
+
+**Farben (B9):** `editor/editor_colors.h` ist die eine Quelle für 14
+Marker-Farben; die Standardwerte sind genau die früheren Konstanten im
+Rendercode. `editor_main.cpp` liest sie beim Zeichnen aus `g.settings.colors`,
+der moduslose Dialog ändert sie live. `editor_color_bgr` rechnet 0xRRGGBB in
+COLORREF (0x00BBGGRR) und zurück. Gespeichert wird nur die Abweichung vom
+Standard, fremde Schlüssel innerhalb von `colors` bleiben erhalten.
+
+**Geführter Erststart (B9):** `editor/first_run.h` beschreibt vier Schritte und
+leitet den Stand aus Daten ab (`FirstRunFacts`: Projekt, Kartenanzahl,
+Events+NPCs der aktuellen Karte). Nur der Playtest wird gemerkt, weil ein Lauf
+keine Datei hinterlässt. `first_run_auto_open` öffnet das Fenster nach
+`ShowWindow(g.main)`, solange etwas offen und nicht abgestellt ist;
+`first_run_refresh` zieht die Häkchen beim Karten-/Projektwechsel nach. Die
+Funktion ist **nicht** `static`: `editor_main.cpp` deklariert sie vorwärts, und
+eine `static`-Definition nach einer nicht-statischen Deklaration ist ein
+Compile-Fehler.
+
+**Kontexthilfe und Tooltips (B9, Teil 3):** `editor/help_context.h` ordnet jeder
+Fensterklasse einen Hilfeabschnitt zu (25 Einträge). F1 fragt
+`GetForegroundWindow`, liest den Klassennamen (`help_context_for_window`) und
+öffnet den Reiter „Dialoge" auf dem passenden Abschnitt; Platz 0 ist das
+Hauptfenster und bleibt bewusst beim allgemeinen Text. Modale Dialoge
+(Platzieren, Playtest-Optionen, Grafik-/Asset-Browser, `modal_loop` für F2 und
+Neue Karte) haben eigene Nachrichtenschleifen — sie fragen
+`help_context_handle_f1(msg)` vor `IsDialogMessageW`, sonst käme F1 dort nie
+an. Reine Hilfsklassen
+(Scroll-Panel, Zeilenrand, 3D-Ansicht) sind über `help_context_is_helper_class`
+ausgenommen — der Vertragstest verlangt für jede andere registrierte Klasse
+einen Abschnitt.
+
+`editor/tooltip_catalog.h` hält 177 kurze Texte zu Control-Kennungen, jeweils
+mit dem Namen der Kennung **und der Fensterklasse**: die Zahlen liegen als
+`enum` in `editor_main.cpp` und den Fenster-Headern, der Test prüft sie gegen
+die Quellen. Die Klasse ist Teil des Schlüssels, weil Kennungen nur je Fenster
+eindeutig sind — 8401 bedeutet im Platzier-Dialog „Art", im Asset-Browser
+„Ordner".
+`editor/tooltip_win.h` erzeugt **ein** Tooltip-Control je Fenster und hängt die
+Texte mit `TTF_IDISHWND | TTF_SUBCLASS` an alle Nachkommen (`EnumChildWindows`,
+damit auch die Controls in den Scroll-Panels). Durch `TTF_SUBCLASS` meldet das
+Control seine Mausnachrichten selbst weiter — keine der vielen
+Nachrichtenschleifen muss `TTM_RELAYEVENT` nachreichen.
+
+**Windows-Build-Wächter (B9):** `tools/editor_linkage_test.cpp` liest
+`editor_main.cpp` so wie der Compiler — mit allen Repo-Headern in der Reihenfolge
+der Einbindung, jede Datei einmal (`#pragma once`) — und prüft zwei Regeln, die
+kein portabler Kerntest und keine Win32-Attrappe sieht: (A) jede freie Funktion
+ist deklariert oder definiert, bevor sie zum ersten Mal aufgerufen wird,
+(B) keine `static`-Definition folgt auf eine nicht-statische Deklaration.
+Klassenmitglieder, Lambdas und qualifizierte Aufrufe bleiben außen vor; der
+Scanner prüft sich selbst gegen kurze Beispielquellen. Anlass waren zwei
+Build-Brüche in B9 Teil 2 (`sc_snapshot`/`sc_push_undo` zu spät deklariert,
+`first_run_refresh` fälschlich `static`).
 
 **Geprüft:** `ruby -I game/engine tools/weather_test.rb` (22 Checks),
 alle 13 Tests grün, Live-Test log/live17h.ps1 (Toolbar, Zoom,
@@ -1143,6 +1550,14 @@ sie als ÜBERSPRUNGEN gemeldet statt mit `raise` umzukippen — deshalb läuft d
 Suite auf einem frischen Checkout und in CI auf Linux. `--strict` macht
 Übersprungene zu Fehlern (Windows-Job), `-v` zeigt Ausgaben auch bei Grün,
 `--only NAME` filtert.
+
+**Ohne Ruby-Installation:** `tools/ruby_wasm.mjs` fährt dieselben Tests unter
+`ruby.wasm` in Node (WASI-Shim im Speicher, Repo-Dateibaum als Preopen-Verzeichnis).
+Aufruf `node tools/ruby_wasm.mjs --all`; die Einrichtung (drei npm-Pakete per
+curl) steht im Kopf der Datei. Gedacht für Umgebungen ohne CRuby - die CI prüft
+weiterhin mit echtem Ruby. Bekannte Grenzen der WASI-Laufzeit: kein `IO.popen`
+(`prepare_material_live_test`), kein `File#flock` (`project_test`), kleinerer
+Stack (`menu`/`runtime_boot`/`xp_scenes`), fehlende Dateirechte (`xp_manifest`).
 
 ### Karten-Validierung in Ruby: MapCheck
 
@@ -1542,6 +1957,333 @@ der XP-Szenen-Name. Die Engine-Schleife wird dabei NICHT ersetzt (bewusste
 Abweichung). Szenen-Fehler werden geloggt/gemeldet und werfen die Szene ab,
 damit das Spiel weiterläuft.
 
+### UI-Deferral an die XP-Defaultscripts (B-XP)
+
+Ziel ist das XP-System: Die Spiellogik UND die UI (Text/Menü/Titelmenü) kommen
+aus den Default-Scripts im Script-Editor (F11), nicht fest verdrahtet aus
+`main.rb`. Die Engine stellt nur die RGSS-Primitive (Graphics/Bitmap/Sprite/
+Window/Input) und die 3D-Welt. Damit die XP-Szenen die UI besitzen, sobald sie
+laufen, gibt `main.rb` drei Helfer:
+
+- `Game.xp_ui_active?` — der Main-Fiber (`089 - Main`) treibt die XP-Default-
+  scripts und `XPBoot.scenes_loaded?` ist wahr. Dann gehören Menü/Titel/Text den
+  XP-Szenen (`XP::Scene_*`), die Fenster/Sprites zeichnet `Graphics.draw`.
+- `Game.xp_menu_scene?` — eine XP-UI-Szene steht (`XP::Scene_Menu/Item/Title/
+  File/...`, alles außer `XP::Scene_Map`). `menu_szene?` erkennt sie jetzt und
+  hält die Welt an, gibt ihr den Frame — wie die Engine-`Scene_Selectable`.
+- `Game.xp_map_scene?` — `XP::Scene_Map` treibt die Karte. NUR dann öffnet das
+  eingebaute Esc-Menü nicht darüber (die XP-`Scene_Map` öffnet das Menü selbst:
+  `Input::B` → `$game_temp.menu_calling` → `call_menu` → `XP::Scene_Menu`).
+
+Der Titel zeichnet eine XP-Titelszene über `Graphics.draw` (XP-Szenen haben
+keine `draw`-Methode — ihre Fenster zeichnet das RGSS-Register). Projekt-Skripte
+können `$scene = XP::Scene_Title.new` setzen; ohne eigene Szene bleibt die
+Engine-`Scene_Title` der frame-basierte Fallback.
+
+**Fallback bleibt garantiert:** Treibt die Engine-`Scene_Map` (oder kein Main-
+Fiber), bleibt das eingebaute Esc-Menü und die Engine-Szenen unverändert. Stirbt
+der XP-Fiber, fällt `Scripts.main_active?` auf false und damit `xp_ui_active?` —
+die Engine-UI übernimmt wieder. Kopflos geprüft: `tools/xp_ui_test.rb`.
+
+**Custom-Code (Entwickler-Overrides):** Die Erkennung prüft die Vererbungs-
+kette, nicht nur den exakten Klassennamen: `xp_map_scene?` nutzt
+`$scene.is_a?(XP::Scene_Map)`, `xp_menu_scene?` die `ancestors` — damit werden
+auch Entwickler-Unterklassen (`class MyMap < XP::Scene_Map`) und Reopens
+(`XP::Scene_Menu.class_eval`) korrekt deferralisiert. Eigene Nicht-XP-Szenen
+fallen auf den Engine-Pfad (`Scene_Selectable`) zurück. Die Ladereihenfolge
+schützt Overrides: `XPBoot.load!` (Defaults) läuft vor `Scripts.run_startup`
+(eigene Projekt-Skripte), eigene Skripte gewinnen also. Geprüft in
+`tools/xp_ui_test.rb` (Abschnitt „Custom-Code").
+
+### Default-Karte und Kampf: wer verarbeitet was (S7/S8)
+
+Der Default-Projektstart läuft jetzt **XP-getrieben**: `ensure_main_scene!`
+setzt `XP::Scene_Map` aus den Defaultscripts, nicht die Engine-`Scene_Map`.
+
+**Zwei Prädikate, zwei Fragen.** `xp_ui_active?` (Szenen geladen **und** der
+Main-Fiber lebt) entscheidet das *Deferral* — wem gehört dieser Frame.
+`xp_szene_quelle?` (Szenen geladen **und** ein `089 - Main` vorhanden)
+entscheidet die *Klassenwahl* beim Aufbau. Sie darf nicht am lebenden Fiber
+hängen: `Game.setup` baut die Karte (`RGSS.setup` → `ensure_main_scene!`),
+**bevor** `start_main` den Fiber startet. Ein Prädikat für beide Fragen war
+der Grund, warum der erste Umstellungsversuch wirkungslos blieb — die
+Engine-Karte stand schon, bevor der Fiber existierte.
+
+**Karten-Anhalten über den XP-Mechanismus.** `XP::Scene_Map#main` endet mit
+`break if $scene != self`. Ein Szenenwechsel beendet also die Kartenschleife
+von selbst — es gibt kein zweites Pausen-Flag und kein Weiterrechnen der
+Karte während des Kampfes. `Game.battle_start` wechselt eine treibende
+XP-Karte darum auf `XP::Scene_Battle`; `089 - Main`
+(`$scene.main while $scene != nil`) ruft sie auf, wie in XP.
+
+**Kampf-Ownership (`XPBattleBridge`, `game/engine/xp_scenes.rb`).** Die Engine
+simuliert und zeichnet den 3D-Kampf genau einmal (`Battle.update` in
+`Game.update`, `Battle.draw`). `XP::Scene_Battle#main` besitzt nur den
+Szenen-Lebenszyklus:
+
+1. `kampf_starten` — startet den Engine-Kampf aus den XP-Flags
+   (`$game_temp.battle_troop_id/battle_can_escape/battle_can_lose`), falls er
+   nicht schon läuft (Event-/Begegnungsstart der Engine).
+2. `kampf_abwarten` — ein `Graphics.update`/`Input.update` pro Frame; die
+   Schleife endet, wenn der Kampf fertig ist oder `$scene` wechselte.
+3. `kampf_beenden` — `$game_temp.battle_proc.call(code)` mit den XP-Codes
+   (0 Sieg, 1 Flucht, 2 Niederlage; der Proc wird vor dem Aufruf gelöscht,
+   damit ein Fehler im Nutzercode ihn nicht doppelt auslöst), danach zurück
+   auf `XP::Scene_Map`.
+
+Bewusste Abweichung (A10): kein 2D-`Spriteset_Battle`/Kampffenster — die
+Kampfoberfläche ist die 3D-Ansicht der Engine. Ein anstehendes
+`gameover`/`to_title` verarbeitet weiter die Engine
+(`process_temp_scene_change`); die Karte wird trotzdem gesetzt, damit
+`089 - Main` nicht dieselbe Kampfszene erneut aufruft.
+
+**Ein Karten-Interpreter.** `$game_system.map_interpreter` ist
+`Game.interpreter` — nicht ein zweiter, leerer `XP::Interpreter`. Sonst sähe
+`XP::Scene_Map#update` mit `map_interpreter.running?` einen leeren Stand und
+könnte eine Begegnung mitten in einem laufenden Event auslösen. Damit beide
+Seiten denselben Interpreter fahren können, ist `Interpreter#update` für den
+**XP-Aufruf ohne `dt`** pro Frame idempotent (`Graphics.frame_count` ist die
+gemeinsame Uhr; die Engine fährt ihn in `Game.update` vor dem Main-Fiber).
+Aufrufe **mit** `dt` (Engine, Tests) drehen unverändert immer.
+
+**Begegnungen** zählt und startet die Engine (`Game.update`: Kachelschritt →
+`decrease_encounter_count` → `battle_start` → `make_encounter_count`).
+`XP::Scene_Map#update` prüft denselben Zähler, sieht ihn nach dem Start
+zurückgesetzt und löst darum nicht ein zweites Mal aus.
+
+**Fallbacks.** `neue_karten_szene` nimmt die Engine-`Scene_Map`, wenn keine
+XP-Quelle vorliegt (nacktes `game/`) oder `XP::Scene_Map.new` fehlschlägt.
+`xp_szene_fallback!` (vor `@scene.update(dt)`) holt die Engine-Karte zurück,
+wenn der Fiber stirbt — XP-Szenen haben kein `update(dt)`, die Karte darf an
+einer unfahrbaren Szene nicht hängen. Der Skriptfehler bleibt im
+Fehlerfenster sichtbar.
+
+**2D-Felder einer JSON-Karte.** XP `Game_Map#setup` füllt Tileset/Panorama/
+Nebel aus `$data_tilesets`; eine Rune3D-Karte kommt aus JSON, ohne rxdata
+blieben die Felder `nil` und `XP::Spriteset_Map` rechnete mit `nil`
+(`autotile_names[i]`, `display_x / 4`, `fog_zoom / 100.0`). `XPBoot::BlankMap`
+(präpendiert) setzt darum **einmal bei der Erzeugung** die XP-Blank-Werte aus
+`RPG::Tileset.new`/`RPG::Map.new`. Die Leser bleiben die XP-Originale;
+`setup` mit rxdata und Projekt-Code überschreiben normal (`||=` lässt einem
+Entwickler-Initializer den Vortritt). Der Tilemap-Adapter bleibt ein No-Op,
+das 3D-Terrain zeichnet die Engine. Zusätzlich liefert `RPG::Cache` nach
+einem `dispose` ein frisches Bitmap — `Spriteset_Map#dispose` entsorgt das
+Tileset, sonst bekäme die nächste Karte (Kampf → Karte) ein entsorgtes.
+
+**Custom-Code.** `XPBattleBridge.install!` läuft direkt nach den Defaults
+(`XPBoot.load!`) und **vor** `Scripts.run_startup`: ein Projekt, das
+`Scene_Battle#main` überschreibt oder unterklasst, gewinnt. Unterklassen ohne
+eigenen Code erben die Brücke. `Game_Map`-Leser werden nicht überschrieben,
+`BlankMap` ruft `super`.
+
+**Figuren und Helden: die XP-Lese-API.** Zwei weitere Brücken waren nötig,
+damit der XP-Spielablauf nicht in `NoMethodError` läuft — beide fand der
+CRuby-Lauf in `encounter_test`, nicht die kopflose Prüfung:
+
+* `XPBoot::FigureSprite` (in `Event`/`Npc` *include*d): `XP::Spriteset_Map`
+  baut für jedes Ereignis aus `$game_map.events` einen `Sprite_Character`.
+  Das sind Rune3D-Figuren, keine XP `Game_Event` — ihnen fehlten
+  `tile_id/character_name/screen_x/...`. Bewusste Abweichung (A10/A2): der
+  2D-Sprite bleibt unsichtbar (`transparent`, kein Charset, keine Kachel),
+  die Engine zeichnet die Figur in 3D.
+* `XPBoot::XPActor` (in `Party::Actor` *include*d): die XP-Menü-/Status-
+  Fenster lesen `$game_party.actors` mit der XP-API (`maxhp/sp/str/pdef/
+  exp_s/next_exp_s/character_name/...`). Eine Quelle: alle Namen lesen
+  dieselben Party-Felder, es entsteht keine zweite HP/EXP-Wahrheit. Die
+  abgeleiteten Kampfwerte rechnet `Operands.kampfwert` über `Combat` — die
+  Rechnung des Kampfes, keine eigene Formel. Zustände laufen über
+  `Party.state_def`, Ausrüstung über die drei Rune3D-Plätze (String-IDs,
+  die der RPG-Adapter direkt liest; leer ist `nil`/`0`/`""`, nicht eine
+  String-ID wie `'schwert'`, deren `to_i` 0 ist).
+
+Beide Brücken nutzen `include`, nicht `prepend`: vorhandene Felder/Methoden
+der Engine-Klassen und Projekt-Erweiterungen behalten den Vortritt. Der
+Helden-Vertrag ist ein permanenter Test — `tools/xp_boot_test.rb` sammelt
+alle `actor.`/`@actor.`-Namen der 90 Defaults und prüft `respond_to?`, damit
+ein neuer XP-Aufruf sofort auffällt statt erst im Spiel.
+
+**Tests.** `tools/xp_battle_test.rb` (35 Checks: Brücke, Ergebnis-Codes,
+Karten-Anhalten, Klassenwahl, Fallbacks, Custom-Code, Interpreter-Takt),
+`tools/xp_boot_test.rb` (Blank-Werte, Setup, Interpreter-Identität,
+Helden-API/Vertrag, Figuren-API), `tools/rgss_graphics_test.rb` (Cache nach
+`dispose`). `tools/encounter_test.rb` prüft die Engine-Begegnungslogik gegen
+den Engine-Fallback und am Dateiende dieselbe Welt mit XP-Quelle: Default-
+Karte ist `XP::Scene_Map`, kein Skriptfehler, Esc öffnet kein eingebautes
+Menü darüber, Begegnung startet den Kampf und wechselt auf
+`XP::Scene_Battle`, ein Karten-Interpreter. Volle XP-Szenen sprengen auf
+ruby.wasm das Stacklimit, darum wird dieser Teil dort übersprungen und auf
+CRuby gefahren — **CI (Ruby 3.4.13) fährt ihn grün**.
+
+**Offen:** Die Sichtprüfung am Windows-Build (2D-Sprites/Fenster über der
+3D-Welt, Kampfübergang, Rückkehr auf die Karte) steht aus — kopflos ist die
+Renderung nicht verifizierbar. Die XP-Untermenüs (Equip/Status) haben die
+Helden-API, ihre Vollständigkeit ist aber erst am Fenster geprüft.
+
+### Wem gehören die 90 Defaults? (`XPBoot`, nicht `run_startup`)
+
+**Eine Quelle, ein Ladevorgang.** `XPBoot.load!` liest die Defaults aus der
+besten Quelle — zuerst die `xp_default`-Einträge der Projekt-`scripts.json`
+(wie XP `Scripts.rxdata`, im F11-Editor editierbar und im gepackten Spiel
+vorhanden), sonst `XP-Defaultscript/` im Repo — und hängt **danach** seine
+Brücken an (`BlankMap`, `FigureSprite`, `XPActor`, `XPBattleBridge`,
+`XPDialogBridge`).
+
+`Scripts.run_startup` evaluiert darum **keine** `xp_default`-Einträge mehr.
+Der frühere zweite Durchlauf war ein echter Fehler: er überschrieb die
+gerade installierten Brücken mit dem XP-Original (gemessen:
+`XP::Scene_Battle#main` wechselte von `xp_scenes.rb:152` auf `Section043`)
+und erzeugte doppelte `XP::Game_*`-Klassen neben den top-level `Game_*`.
+Betroffen war **jedes neue Projekt**, denn der Editor legt alle 90 Defaults
+mit `autoload` an. `run_startup` fährt jetzt nur die Projekt-Scripts — die
+dürfen die Defaults bewusst überschreiben, weil sie danach laufen.
+
+**Import ist inkrementell (`tools/xp_scripts_import.rb`).** `merge` ergänzt
+nur **fehlende** Defaults und fasst vorhandene Einträge nie an (Code, Name,
+`autoload` bleiben bytegleich) — das ist der Custom-Code-Schutz für ein im
+F11-Editor überschriebenes Default. Ein Projekt mit nur `089 - Main` bekommt
+so die übrigen 89; früher brach der Import ab, sobald *ein* Default da war,
+weshalb er praktisch nie wirkte. Nur `000`–`089` zählen als Default (ein
+Projekt-Script `100 - Mein Zeug` behält seinen Platz), ein Default wird auch
+am Namen erkannt, `089 - Main` bleibt letzter Eintrag und wird nicht doppelt
+angelegt. Vorlage `game/data` und Demo `projekte/dorf` tragen jetzt alle 90
+(92 Einträge mit den zwei Projekt-Scripts).
+
+**Tests.** `tools/xp_default_owner_test.rb` (11 Checks an der echten Kette:
+Brücke überlebt `run_startup`, keine doppelten `XP::Game_*`, Blankwerte und
+Helden-API bleiben wirksam, Entwickler-Override gewinnt),
+`tools/xp_scripts_test.rb` (Import: inkrementell, idempotent, Custom-Code
+bytegleich), `tools/runtime_boot_test.rb` (gepacktes Spiel ohne
+`XP-Defaultscript/` lädt die Defaults aus der JSON).
+
+### Laden und Namenseingabe über die XP-Szenen (`XPDialogBridge`)
+
+XP trennt Befehl und Oberfläche, und genau dieser Weg wird jetzt benutzt:
+
+1. Der JSON-Befehl `shop`/`name_input` füllt nur `Game_Temp` — wie
+   `command_302/303`: `shop_calling` + `shop_goods` (XP-Form
+   `[typ, id, preisart, preis]`), `name_calling` + `name_actor_id` +
+   `name_max_char`. Keine Engine-Szene wird hart gesetzt.
+2. `XP::Scene_Map#update` (unverändertes Default) sieht das Flag und ruft
+   `call_shop`/`call_name`: Flag löschen, `$scene = Scene_Shop/Scene_Name.new`.
+   Die Kartenschleife endet über `break if $scene != self`.
+3. `XPDialogBridge` hängt an `XP::Scene_Shop#main`/`XP::Scene_Name#main` und
+   öffnet die Rechenmodule `Shop`/`NameInput`; danach zurück auf
+   `XP::Scene_Map`, wie in XP.
+
+**Warten auf das Flag, nicht auf das Fenster.** Zwischen Befehl und
+Szenenwechsel ist noch kein Fenster offen. XP hält den Interpreter am
+Ruf-Flag an (`Interpreter 1`), darum wartet der Engine-Interpreter über
+`XPDialogBridge.shop_wartet?`/`name_wartet?` auf *Flag gesetzt **oder**
+Dialog offen*. Nur auf `Shop.active?` zu warten ließe das Event zu früh
+weiterlaufen.
+
+**IDs und Preise.** Der JSON-Befehl nennt Waren beim Namen/bei der String-ID,
+XP beim Integer-Index: `ware_als_xp` übersetzt über `RGSS.data_id`, zurück
+löst `RGSS.data_key` auf. `price` gesetzt = eigener Preis (`preisart` 1),
+sonst Datenbankpreis (`preisart` 0) — die Datenbank bleibt die Wahrheit.
+`kind: 'weapon'/'armor'` wählt den XP-Warentyp 1/2. Beachte: das Rechenmodul
+`Shop` verkauft bislang nur Items; Waffen/Rüstungen im Laden sind ein
+eigener Backlog-Punkt.
+
+**Oberfläche.** `Game.shop_modal?`/`name_modal?` fragen jetzt beide Seiten:
+steht `XP::Scene_Shop`/`XP::Scene_Name` (auch eine Entwickler-Unterklasse),
+gehört der Frame der XP-Szene und die Engine zeichnet ihren Dialog nicht
+daneben. Bewusste Abweichung (A10): die 2D-Fenster werden nicht über die
+3D-Welt gezeichnet, der Engine-Dialog ist die Oberfläche — Ablauf, Warten
+und Rückkehr sind der XP-Ablauf.
+
+**Fallback und Custom-Code.** `XPDialogBridge.aktiv?` verlangt geladene
+Szenen **und** `XP::Scene_Map`; ohne XP-Quelle (nacktes `game/`) bleibt der
+bisherige Engine-Weg unverändert. `install!` läuft nach den Defaults und vor
+`Scripts.run_startup`, ein Projekt-Override von `Scene_Shop#main` gewinnt.
+Leere Warenliste oder unbekannter Held öffnen kein Fenster, sondern gehen
+zurück zur Karte — kein leeres Fenster, an dem niemand vorbeikommt.
+
+**Tests.** `tools/xp_dialog_test.rb` (27 Checks: Übersetzung beider
+Richtungen, Befehl setzt Flags, Warten vor/nach dem Szenenwechsel, echtes
+`call_shop`/`call_name`, Rückkehr zur Karte, Fallback, Override),
+`tools/xp_battle_test.rb` (6 Modal-Checks gegen Engine- und XP-Szene).
+
+### Laden mit Waffen und Rüstungen (XP-Warentyp 0/1/2)
+
+`command_302` kennt drei Warentypen. Das Rechenmodul `Shop` führt sie jetzt
+alle: der **Typ gehört zur Identität** einer Ware (`:item`/`:weapon`/`:armor`),
+denn ein Item und eine Waffe können dieselbe ID tragen. `kind` im JSON-Befehl
+wählt ihn, `XPDialogBridge.waren_aus_xp` gibt ihn aus dem XP-Format weiter.
+
+Eine Wahrheit pro Sammlung: Items über `Party.items`/`add_item`/`take_item`,
+Waffen/Rüstungen über `Party.equipment_stock`/`equipment_count`/
+`change_equipment_stock`. Preise bleiben eine Rechnung — Kauf aus Befehl oder
+Datenbank, Verkauf der halbe Datenbankpreis, vom Ladenpreis gedeckelt. Die
+Verkaufsliste folgt XP `Window_ShopSell`: Items, dann Waffen, dann Rüstungen,
+jeweils nur mit Bestand. `kaufpreis`/`verkaufspreis`/`kaufen`/`verkaufen`
+nehmen `typ:` (Default `:item`), bestehende Aufrufe bleiben gültig.
+
+### Die XP-Untermenüs am Fenster (Equip/Status/Shop-Status)
+
+Die Helden-API war vollständig (55 Namen) — und die Fenster zeichneten
+trotzdem nichts oder stürzten ab. Geprüft wurde darum nicht die API, sondern
+**was die Fenster wirklich zeichnen** (`Bitmap#draw_text` mitgelesen). Fünf
+Lücken, alle an der Grenze zwischen XP-Index und Rune3D-String-ID:
+
+1. **`$data_*` nahm nur Integer.** XP indiziert (`$data_classes[actor.class_id]`),
+   Rune3D nennt Namen — `Window_EquipItem` lief in `TypeError: no implicit
+   conversion of String into Integer`. `RPG::Adapter::DataArray` (ein Array
+   mit Index 0 = nil) nimmt jetzt **beides**: XP-Index und String-ID. Damit
+   funktioniert auch Projekt-Code wie `$data_items['heiltrank']` im F11-Editor.
+   `class_id` bleibt darum der Rune3D-String (die Engine braucht ihn für
+   Klassen-Lernings und Ausrüstungsrechte).
+2. **`RPG::Armor#kind` war der String `"armor"`.** XP erwartet den Platz
+   (0 Schild, 1 Helm, 2 Körper, 3 Accessoire); Rune3D pflegt ihn in `slot`.
+   Ohne Übersetzung fand `Window_EquipItem` nie eine Rüstung. `mdef` kam gar
+   nicht durch (`Window_ShopStatus` liest es).
+3. **`weapon_set`/`armor_set` waren leer.** XP prüft `weapon_set.include?(i)` —
+   eine leere Liste heißt dort „nichts erlaubt“, die Ausrüstungsliste blieb
+   leer. Sie werden aus `classes[].weapons/armors` als Integer-Indizes
+   gefüllt. **Bewusste Bedeutung:** eine *leere* Liste schränkt in Rune3D
+   nicht ein (`Party.equipment_allowed?`), darum meint sie hier „alle“. Eine
+   gepflegte Liste bleibt eine echte Einschränkung.
+4. **Bestand zählte immer 0.** `$game_party.item_number(1)` suchte den
+   Schlüssel `"1"`, der Bestand liegt unter `"heiltrank"`. Die Übersetzung
+   sitzt jetzt in den RGSS-Wrappern (`item_number`/`weapon_number`/
+   `armor_number`, `gain_*`/`lose_*`, `use_item`) — eine Stelle, nicht in
+   jedem Fenster.
+5. **`weapon_id`/`armorN_id` lieferten String-IDs.** XP braucht Indizes und
+   vier nach `kind` getrennte Rüstungsplätze. Schild/Helm/Körper teilen sich
+   den Rune3D-Platz `armor`, darum liefert `armorN_id` nur dann eine ID, wenn
+   das angelegte Stück diesen `kind` hat — sonst stünde ein Umhang unter
+   „Schild“. `equip` nimmt Index **und** String-ID, `0`/`nil`/`""` zieht aus.
+
+`equippable?` war `!item.nil?` und ist jetzt die echte Prüfung über
+`Party.equipment_allowed?` — dieselbe Klassenquelle wie der Engine-Pfad,
+keine zweite Regel.
+
+**Tests.** `tools/xp_submenu_test.rb` (37 Checks) liest mit, was die Fenster
+zeichnen: `Window_Status`, `Window_EquipLeft` (PDEF mit Rüstung),
+`Window_EquipRight` (Stück auf dem richtigen Platz), `Window_EquipItem`
+(Bestand, nach `kind` gefiltert, leer wo nichts passt), `Window_ShopStatus`
+(Besitz und Vergleich je Held), `Window_MenuStatus`/`Window_SkillStatus`.
+Ebenfalls geprüft: `Window_Item`/`Window_Skill`/`Window_PlayTime`/`Window_Gold`/
+`Window_Steps`/`Window_SaveFile`/`Window_BattleStatus` — sie liefen erst mit der
+übersetzten ID-Grenze mit echtem Bestand. Dazu Index/String-Grenze,
+Klassen-Einschränkung und der Laden mit Waffen.
+
+**Test-Anpassungen durch die Umstellung.** Zwei bestehende Erwartungen
+waren durch die Defaults in der Projekt-JSON überholt, nicht der Code:
+`menu_test` prüfte, dass `shop`/`name_input` die *Engine*-Szene setzen —
+mit aktiver XP-Quelle setzen sie die `Game_Temp`-Flags. Die Checks prüfen
+jetzt den aktiven Weg und zwei zusätzliche Checks den Engine-Fallback mit
+ausgeschalteter XP-Quelle (Abdeckung bleibt erhalten). `runtime_boot_test`
+erwartete die Engine-`Scene_Map` als Startkarte; ein gepacktes Spiel lädt
+die XP-Szenen aus der JSON, also ist es `XP::Scene_Map`. Der neue Check
+„gepacktes Spiel holt die Defaults aus scripts.json" steht **hinter** dem
+Spielstart — `Game.setup` kehrt im Titel-Zweig vor `RGSS.setup` zurück.
+
+**CI-Stand:** Run 46824691272 **success 4/4** — Ruby-Engine 83 OK / 0 Fehler /
+1 übersprungen, Windows-Build 84 OK / 0 Fehler / 0 übersprungen (Ruby 3.4.13),
+C++-Logik und Repo-Hygiene grün. Kopflos auf ruby.wasm: `--all` 77 OK /
+7 bekannte Grenzen.
+
 **$game_temp:** `message_text/message_proc/common_event_id/player_passable/
 transition_processing/...` - flüchtig pro `RGSS.reset!`, das jetzt
 `Game.enter_map` ruft (Kartenwechsel/F5/Playtest: Sprites, Fenster und
@@ -1716,6 +2458,23 @@ XP 318 ist als Event-Befehl `actor_skill` verfügbar:
 gegen `database.json` auf; `Party.learn_skill`/`forget_skill` und die Actor-/
 RGSS-/Script-Helfer halten die Skill-IDs im bestehenden Spielstand-Snapshot.
 MapCheck validiert Skill, Ziel und Modus. Tests: `tools/actor_skill_test.rb`.
+
+**XP-Lernliste der Klasse (A9-Nachzug):** Wie `Game_Actor#setup`/`#level_up`
+lernt ein Held die Fertigkeiten seiner Klasse. Die Lernliste steht in
+`database.json` unter `classes[].learnings` (`[{level, skill_id}]`,
+`skill_id` als ID oder Name). `Party.lernen_bei_stufe(actor, stufe, bis:)`
+lernt beim Setup alle Lernungen **bis** zur Startstufe (`bis: true`) und
+beim Aufstieg (`level_up!` wie `level_up_aus_kurve`) genau die der erreichten
+Stufe; doppelte Einträge ignoriert `learn_skill`. Ohne Klasse/Lernliste
+passiert nichts (Altdaten unverändert). **F9-Feld (B5/B9):** Die Klassen-
+Lernliste wird als „Stufe:Fertigkeit"-Paare gepflegt (z. B. `1:Heilung,
+3:Feuerball`); der eigene Feldtyp `DatabaseFieldKind::Learnings`
+(`database_form.h`) parst zu `[{level, skill_id}]` und serialisiert
+verlustfrei zurück. Alte numerische `skill_id` werden als Zahl angezeigt;
+nicht darstellbare Altdaten werden gesperrt statt ersetzt. Das Feld ist
+optional (alte Klassen ohne Lernliste bleiben unverändert). Tests:
+`tools/level_up_test.rb` (Engine, Block „XP-Lernliste der Klasse") und
+`tools/json_test.cpp` (F9-Feld, Round-Trip und Commit).
 
 Im Kampf wählt `Fertigkeit` (zweiter Befehl, XP-Reihenfolge) aus den
 gelernten Skills; das Fenster zeigt Name und MP-Kosten, zu teure Skills
@@ -2048,6 +2807,12 @@ Audio.bgm_play('Audio/BGM/dorf', 80, 120)          # RGSS-Aufruf, Pitch 120 %
   `$game_system.battle_bgm`; `Battle.musik_ende(sieg:)` spielt bei einem Sieg
   zuerst `battle_end_me` und stellt dann mit `bgm_restore` zurück (Reihenfolge
   wie `Scene_Battle#battle_end`). `abort!` stellt ohne ME zurück.
+- **Abspielposition (A4):** `sound::position_of(name)`/`length_of(name)` liefern
+  Samples (44100 Hz, mono) der ersten Stimme dieses Namens, erreichbar als
+  `Rune::Sound.position(name)` / `Rune::Sound.length(name)` (0 ohne Stimme).
+  `AudioFiles.position`/`laenge` lösen den Aufrufnamen auf den Klangnamen auf;
+  `Audio.bgm_pos`/`bgs_pos`/`se_pos`/`me_pos` und `Audio.bgm_laenge` bilden damit
+  die RGSS-Positions-API ab. Prozedurale Klänge haben keine Dateiposition (0).
 - **Fade über Zeit:** `sound::set_volume(name, vol)`/`volume_of(name)`,
   erreichbar als `Rune::Sound.volume(name, vol = nil)`. `AudioFiles.fade`
   (Sekunden) / `fade_ms` (RGSS-Millisekunden) merken sich Dauer, Rest und
@@ -2171,6 +2936,112 @@ Das Formular zeigt die vier Kanäle als `r,g,b,grau` in einem Feld (je −255..2
 und `frames` getrennt; der Blitz moderiert die Farbe wie `fade`.
 **Tests:** `tools/screen_fx_test.rb` (36 Checks; Ton, Blitz, Wackeln),
 `json_test` prüft Lesen, Null-Kanäle, Grenzen und Fehlerfälle (838 Checks).
+
+### RGSS-Rest-API und Spielobjekte (A2/A4)
+
+Die Lücken aus dem XP-Vergleich, die ein Custom-Script sofort merkt:
+
+- **`Graphics.width`/`height`** liefern die echte Fenstergröße (RGSS-Grafik wird
+  in Fensterpixeln gezeichnet); ohne Fenster gilt der XP-Vertrag 640×480.
+  `Graphics.play_movie` hat kein Video-Backend: es warnt, meldet ins
+  Issue-Backlog (F10) und gibt `false` zurück statt still zu verschwinden.
+- **`Input.update`** zählt neu, wie lange eine Taste liegt; `Input.repeat?`
+  feuert damit wie XP (frisch sofort, nach 20 Frames im 6er-Takt). Ohne
+  `update`-Aufruf bleibt es bei `trigger?` - alte Scripts ändern ihr Verhalten
+  nicht. `Input.dir8` (Diagonalen 1/3/7/9) war schon da.
+- **`Audio.bgm_pos`/`bgs_pos`/`se_pos`/`me_pos`** lesen die Abspielposition in
+  Samples, `Audio.bgm_laenge` die Länge - neue Bindung
+  `Rune::Sound.position`/`length` (siehe Ton aus Dateien). Position/Länge
+  ergibt den Fortschritt, den ein Script anzeigen kann.
+- **`$game_party`**: `weapons`/`armors` (Hash wie XP), `weapon_number`/
+  `armor_number` (optional `include_equipment:`), `gain_weapon`/`lose_weapon`/
+  `gain_armor`/`lose_armor`. `Party.equipment_count` zählt bei Rüstungen beide
+  Plätze (`armor`, `accessory`), nicht nur den ersten.
+- **`$game_player`**: `moving?` ist echt (laufende Route oder Strecke seit dem
+  letzten `update`), `screen_x`/`screen_y` rechnen über `Characters` (Kamera
+  folgt, 32 px/m), `terrain_tag` liefert die Bodenhöhe (3D statt Kachel-ID).
+- **`$game_map`**: `passable?(x, z, d)` prüft Kartengrenze und `Passage`
+  (Blockzonen + Hindernisse) statt Kachel-IDs, `tile_id` ist 0, `terrain_tag`
+  die Bodenhöhe. Die XP-Brücke (`xp_boot.rb`) überschreibt `passable?`, weil
+  das Original jede Figur nach `tile_id` fragt - Rune3D-Figuren haben keine.
+- **`$game_screen`**: `start_flash`/`start_shake` wirken jetzt über `ScreenFx`
+  (dasselbe Backend wie die Befehle `flash`/`shake`); `ScreenFx.flash` nimmt
+  zusätzlich echtes RGB (Integer, Hex-String, `Color`, `[r,g,b]`) statt nur der
+  fünf Namen. `pictures[n]` ist eine Ansicht des Bild-Backends: mit geladenen
+  XP-Scripts ein `::Game_Picture` (Brücke in `xp_boot.rb`), sonst
+  `RGSS::GamePicture` - beide zeigen/bewegen/drehen/tönen/löschen wirklich.
+- **`$game_temp.message_text`** nimmt Script-Text in eine Warteschlange (XP
+  überschreibt ihn); `TempActions.tick` spielt ihn über den Handler `:message`
+  ins Nachrichtenfenster (`Interpreter#say`). Szenenwechsel haben Vorrang.
+- **`$game_troop`/`$game_battle`** lesen den laufenden Kampf live aus `Battle`
+  (Gegner, Runden, Ergebnis, Flucht/Niederlage-Regeln). Ohne Kampf ist die
+  Truppe leer; die XP-eigene Gegnerliste bleibt erhalten, wenn kein
+  Rune3D-Kampf läuft (`setup` baut sie weiter aus `$data_troops`).
+
+**Zwei stille Fallen, die dabei aufgeflogen sind:**
+
+1. `Interpreter#update` führte die 30 Registry-Befehle (Etappe 48) als Kette
+   leerer `when`-Zweige. In Ruby teilt ein leerer Zweig den Rumpf des nächsten
+   **nicht** - 29 Befehle aus Karten-Events wurden verschluckt, nur der letzte
+   lief. Jetzt hat jede Zeile einen eigenen Rumpf (`runtime_befehl`).
+   `tools/sync_test.rb` wacht über leere `when`-Ketten,
+   `tools/event_commands_engine_test.rb` fährt alle 30 Typen durch den
+   Interpreter (nicht nur durch die typisierte Schicht).
+2. `XPCommandBridge.execute` galt als erfolgreich, wenn `XP::Interpreter`
+   wegen eines Szenen-Flags (`gameover`, `menu_calling`, …) sofort abbrach -
+   der Befehl war dann verloren. `xp_blockiert?` gibt in dem Fall `nil`, die
+   Engine führt ihn selbst aus. Operanden-Quellen, die nur die Engine live
+   kennt (`self`/`actor`/`enemy`/`character`/`other`), gehen ebenfalls an
+   `Operands` statt an XP (`engine_operand?`).
+
+**Tests:** `tools/rgss_test.rb` (A2/A4-Blöcke: Auflösung, Repeat-Takt,
+Audio-Positionen, Bestand, Bewegungsstatus, Passage, Blitz/Bilder, Nachrichten-
+Warteschlange, Kampf-Globalen), `tools/event_commands_engine_test.rb`
+(155 Prüfungen), `tools/sync_test.rb`.
+
+### Spielstand-RGSS-Anteil und Dateischutz (A9)
+
+XP sichert seine `$game_*`-Objekte per Marshal. Rune3D hält die Wahrheit in
+den Backend-Modulen; was davon nicht schon über `GameState`/`Party`/
+`system_snapshot` im Spielstand steckt, sammelt **`SaveState`**
+(`game/engine/save_state.rb`) als JSON-fähigen Hash unter dem Schlüssel
+`rgss` und stellt es beim Laden wieder her:
+
+- **`game_system`** — Nachrichten-Position/-Rahmen, Windowskin, Kampf-/Menü-
+  Musik (`battle_bgm`/`battle_end_me`/`menu_bgm`) und die gerade laufende
+  BGM/BGS (`playing_bgm`/`playing_bgs`, XP `@playing_bgm`). `audio_hash`
+  akzeptiert `RPG::AudioFile`, Hash oder nackten Namen und normalisiert auf
+  `{name, volume, pitch}`.
+- **`screen`** — Farbton (`ScreenFx.tone_aktuell`) und Wetter (`Weather`).
+  Blitz/Wackeln sind flüchtig wie in XP und werden bewusst nicht gespeichert.
+- **`pictures`** — Bilder 231-235: Datei, Lage, Zoom, Deckkraft, Blend,
+  Ursprung, Drehung (`drehung`), laufender Winkel (`angle`) und Tönung. Der
+  Winkel ist kein `show`-Parameter und wird über den Live-Hash (`Pictures.get`)
+  gesetzt.
+
+`main.rb` schreibt `rgss` beim Speichern und ruft `SaveState.restore!` beim
+Laden **nach** `enter_map` auf — gespeicherte Musik/Ton/Bilder gewinnen damit
+gegen die Karten-Vorgaben. Alles ist defensiv (`defined?`/`respond_to?`):
+fehlt ein Backend, wird der Abschnitt übersprungen; alte Spielstände ohne
+`rgss` laden unverändert.
+
+**Gesichter in der Slot-Vorschau:** `Project.save_info` liefert zusätzlich
+`faces` (Name + `face_key` der ersten vier Helden aus `party.actors`);
+`Scene_File` zeichnet rechts im Slot die echte Bilddatei
+(`Textures.draw_image`) oder die farbige Initialen-Fläche (`UI.gesicht`).
+
+**Atomares `Project.touch`:** Lesen/Parsen laufen unter exklusivem `flock`
+(mehrere Spiele koordinieren sich darüber), der Schreibvorgang nutzt dieselbe
+Z8-Routine wie Karten/Spielstände (`write_json`: vollständige Temp-Datei +
+Austausch). Das `flock` wird vor dem Austausch losgelassen (der eigene Handle
+hätte unter Windows kein Delete-Sharing); ein Abbruch hinterlässt keine
+verkürzte `system.json` mehr. Beschädigte/mehrdeutige oder gesperrte Dateien
+werden weiterhin nicht angefasst, `last_played`-Kompatibilität bleibt.
+
+**Tests:** `tools/save_test.rb` (A9-Blöcke: `save_info`-Gesichter,
+Snapshot/Restore-Roundtrip über JSON mit Backend-Stubs, Noop für alte
+Spielstände), `tools/project_test.rb` (A9: keine Temp-Datei-Reste, vollständig
+lesbares JSON nach `touch`).
 
 ### Namenseingabe (XP 303)
 
@@ -2560,6 +3431,12 @@ für `bc237b3` ist grün. Die Zwei-Karten-Live-Prüfung nach
 ## Rune3D-Laufzeit ohne Ingame-Editor (Etappe 19t)
 
 `boot.rb` lädt `map_objects.rb` statt des entfernten `editor.rb`.
+Nacharbeit zu Etappe 41: Die Restdatei `game/engine/editor.rb` lag noch im
+Laufzeitbaum, obwohl sie niemand lud — `runtime_boot_test.rb` verlangte zu
+Recht ihre Abwesenheit und war deshalb rot. Sie ist jetzt gelöscht; der
+RuneEditor braucht nur `textures` und `sounds` aus `game/editor/boot.rb`.
+Die Prefab-/Textur-Prüfungen des früheren `tools/editor_test.rb` liegen in
+`tools/prefabs_test.rb`.
 `Game.enter_map` und `Scene_Title#bau_kulisse` erzeugen je eine eigene
 `MapObjects`-Instanz, die mit `Prefabs.instantiate`, Geländehöhe und
 `Scene.refresh_solids` die Spiel- bzw. Kulissenszene aufbaut. Die alten
@@ -3066,7 +3943,7 @@ für F5, Layout/Tab und Playtest steht noch aus.
 | API | Bedeutung |
 |---|---|
 | `Rune::Gfx.clear_color = 0xRRGGBB` | Himmelsfarbe |
-| `Rune::Gfx.box(px,py,pz, sx,sy,sz, color, rx=0, ry=0, rz=0)` | Box in die Draw-List |
+| `Rune::Gfx.box(px,py,pz, sx,sy,sz, color, rx=0, ry=0, rz=0, texname=nil, kachel=0)` | Box in die Draw-List (Texturname + Kachel in Metern; Kachel <=0 = rohe UV, C13-Textur-Partikel) |
 | `Rune::Gfx.rect(x, y, w, h, color, alpha = 1.0)` | Bildschirm-Rechteck |
 | `Rune::Gfx.text(x, y, s, color = 0xFFFFFF, size = 18)` | Bildschirm-Text |
 | `Rune::Camera.mode = :first \| :third` | Kameramodus |
@@ -3554,13 +4431,33 @@ ihn nach dem Laden; die aktuelle Karte ist markiert
   die Karte zum Kind der Karte darüber, *Ausrücken* bzw. `Shift+Tab` holt sie
   eine Stufe heraus; der Teilbaum wandert mit. Elternkarten lassen sich
   aufklappen und sind (anders als früher) auch umbenennbar.
+- **Seit B3: Drag&Drop-Umhängen.** Einen Knoten ziehen (`TVN_BEGINDRAG` →
+  `maptree_drag_drop`, modale Zieh-Schleife mit Drop-Target-Highlight) und über
+  einer anderen Karte loslassen hängt den ganzen Teilbaum als ihr Kind ein
+  (direkt hinter ihr, Tiefe = Ziel+1); Esc/Fangverlust bricht ab. Der Kern
+  `map_tree_move`/`map_tree_reorder`/`map_tree_block_size` (`editor/map_tree.h`)
+  entfernt den Block, fügt ihn an der Zielposition mit neuer Tiefe ein und
+  normalisiert — portabel geprüft. **Wichtig:** `maptree_move` ordnet Dateiliste,
+  Namen und Tiefen mit DEMSELBEN Block um (sonst laufen Namen und Tiefen
+  auseinander), löst die aktuelle Karte über den Dateinamen neu auf und
+  speichert mit demselben Rückroll-Weg wie `maptree_indent`. Die Reihenfolge
+  steht in `system.json` → `map_order` und wird beim Scan über
+  `map_tree_order_permutation` wieder angewandt (neue Karten ans Ende).
+- **Seit B3: Als Startkarte festlegen.** Rechtsklick → `maptree_set_start`
+  übernimmt die Startposition der Karte (`map["start"]`, sonst Kartenmitte 0,0)
+  und schreibt `system.json` über `project_start_prepare` (dieselbe Transaktion
+  wie der Spielerstart per Klick). Startkarte wird fett markiert, das Menü zeigt
+  ein Häkchen, `refresh_project_start_marker` frischt den 3D-Marker auf.
 
-**Hierarchie (Z8):** Die Tiefe steht **nicht** in den Kartendaten, sondern im
+**Hierarchie (Z8/B3):** Die Tiefe steht **nicht** in den Kartendaten, sondern im
 Projekt: `system.json` → `"map_tree": { "<karten-id>": tiefe }`. Die Engine
 ignoriert den Schlüssel; `Project.touch` und die Editor-Transaktionen lassen
-ihn unangetastet. Die **Reihenfolge** der Dateiliste bleibt unverändert
-(Indizes bleiben stabil, `cur_map` wird weiterhin über den Dateinamen
-aufgelöst), nur die Einrücktiefe kommt dazu. Beim Laden normalisiert
+ihn unangetastet. Seit B3 steht auch die **Reihenfolge** im Projekt:
+`"map_order": [ "<karten-id>", ... ]`. `scan_maps` wendet sie über
+`map_tree_order_permutation` auf Dateiliste und Namen an (nur vorhandene IDs,
+jede einmal, neue Karten ans Ende); ohne `map_order` bleibt die
+Dateilisten-Reihenfolge. `cur_map` wird über den Dateinamen aufgelöst und folgt
+beim Umhängen mit. Beim Laden normalisiert
 `map_tree_normalize()` (in `editor/map_tree.h`, portabel geprüft von
 `tools/editor_workflow_test.cpp`): erste Karte auf Stufe 0, jede weitere
 höchstens eine Stufe tiefer als ihre Vorgängerin, Maximum 8 - so gibt es
@@ -3672,3 +4569,121 @@ Beschriftung per WM_GETTEXT vollständig, Button-Unterkante == Statusleisten-
 Oberkante (keine Überlappung); 1800x1040 -> Prefabliste 198->264,
 Objektliste 242->322, Viewport 536->1166; Rückkehr auf 1280x800 ohne
 Fehler; `editor.log` ohne ResizeBuffers-Fehler.
+
+## Datenbank-Dialog mit 13 XP-Registern (Etappe 41)
+
+F9 bearbeitet weiter nur `projekte/<name>/data/database.json`, hat aber jetzt
+alle 13 Register von RPG Maker XP. Drei portable Schichten tragen den Dialog:
+
+- `src/editor/database_catalog.h` — Register (Schlüssel, Beschriftung,
+  Listen-/Objektart, Engine-Stand, ID-Präfix), Feldtabellen mit Beschriftungen
+  und Auswahlwerten, Vorgaben für neue Einträge (`database_default_entry`),
+  freie IDs (`database_free_id`) und Listenzeilen (`database_list_label`).
+  Keine Win32-Abhängigkeit, deshalb in `tools/json_test.cpp` prüfbar.
+- `src/editor/database_layout.h` — Geometrie in 96-DPI-Einheiten: Registerleiste,
+  Liste links, zwei Formularspalten à acht Zeilen, großes JSON-Feld darunter,
+  Hinweis-/Statuszeile und Knöpfe. `database_rect_overlap` erlaubt Überlappungs-
+  tests ohne Fenster.
+- `src/editor/database_form.h` — zusätzlich `DatabaseFieldKind::Choice` und
+  `::Json` sowie `database_system_prepare`/`database_system_commit` für den
+  Einzeldatensatz „System". Die Feldschleife (`database_entry_fields`) wird von
+  Listen- und System-Variante gemeinsam benutzt; unveränderte Felder werden
+  nie zurückgeschrieben.
+
+Die Oberfläche (`editor_main.cpp`, Abschnitt F9) nutzt `SysTabControl32` mit
+`TCS_MULTILINE`. Ein Registerwechsel läuft über `WM_NOTIFY`/`TCN_SELCHANGE`
+und übernimmt zuerst das offene Formular; bei Ablehnung setzt
+`TabCtrl_SetCurSel` die alte Karte zurück. Während einer Rückfrage
+(`g.data_prompt_active`) wird jede ankommende Registerwahl sofort zurückgesetzt.
+
+Das JSON-Feld (Befehle gemeinsamer Events) ist ein Mehrzeiler: Anzeige über
+`event_multiline_view` (LF → CRLF), Rücklesen über `database_lines_lf`. Nur
+wenn die Anzeige den Wert verlustfrei wiedergibt, ist das Feld bearbeitbar;
+nicht darstellbare Altdaten bleiben gesperrt stehen.
+
+Register ohne Engine-Wirkung (`classes`, `weapons`, `armors`, `animations`,
+`tilesets`, `system`) sagen das in der Hinweiszeile. Ihre Daten werden
+vollständig gespeichert; die Anschlüsse stehen in `docs/BACKLOG.md`.
+
+## Event-Command-Architektur nach den drei XP-Tabs (Etappe 42)
+
+Die `Rpg::EventCommands`-Schicht folgt jetzt exakt dem Aufbau der drei
+Event-Command-Tabs des RPG Maker XP. `game/engine/rpg/event_commands/layout.rb`
+ist der geschriebene Bauplan: drei Tabs, je zwei Spalten, je Spalte zwei
+Abschnitte, insgesamt 90 Befehle in XP-Reihenfolge mit XP-Name, deutscher
+Beschriftung und XP-Code. Der Katalog zieht Beschriftung, Abschnitt und
+Position aus diesem Plan; `Layout.pruefen!` verhindert, dass beide
+auseinanderlaufen. `Layout.als_text` liefert den Baum zum Nachbauen einer
+Oberfläche — diese Etappe enthält bewusst keine UI.
+
+`typed.rb` erzeugt aus dem Feldschema des Katalogs je Befehlstyp eine eigene
+Command-Klasse und eine Parameterklasse (`Typed::Commands::ShowText`,
+`Typed::Params::ShowText`, …). Sie erzwingen ihre Typen, füllen Vorgaben auf,
+sind unveränderlich und liefern mit `to_h` den verlustfreien Rohdatensatz
+zurück; Blöcke (`then`/`else`, `choice_0..3`/`cancel`, `body`,
+`win`/`escape`/`lose`) enthalten wieder typisierte Kinder. Feldnamen, die mit
+Ruby kollidieren, bekommen sichere Leser (`initialize` → `initialize_actor`,
+das `code`-Feld des Scripts → `param_code`), die JSON-Namen bleiben.
+
+`handlers.rb` hält 90 einzelne Handler — einer je Befehlstyp, ohne `case` über
+`commandType`. Die Registry liefert sie über `for(definition)` und lässt sich
+pro Typ überschreiben (Dependency Injection). Bedingungen und
+Variablenquellen bleiben kleine gemeinsame Funktionen. Neu ist
+`ISystemSettingsService` für Windowskin, Speichern-, Menü- und
+Begegnungszugriff; Kampf-BGM, Kampf-End-ME und Textoptionen erreichen jetzt
+ebenfalls echte Ports (`IAudioService#set_battle_bgm`/`#set_battle_end_me`,
+`IUINavigationService#text_options`). Die in der Architektur genannten
+Service-Namen (`IInventoryService`, `IPartyService`, `IPictureService`,
+`IScreenEffectService`, …) sind Aliase der vorhandenen Ports.
+
+Der Interpreter macht seinen Zustand lesbar: `program_counter` (XP: `@index`),
+`current_command`, `call_stack` (Programm, Block, Schleife, Common Event mit
+eigenem Zeiger), `depth`, `common_event_depth`, `wait_kind`. Wartezustände
+sind `:time`, `:move`, `:transition` und `:ui`; Unterprogramme bleiben auf
+`MAX_DEPTH = 16` begrenzt.
+
+Beispielwerte stehen in `game/config/event_commands.json`: Schalter 101
+`Tor_Smaragdwald_Offen`, Variable 205 `Alchemie_Punkte`, Karte 7 an (14, 22), BGM
+`bgm_ancient_citadel`, SE `se_crystal_chime`, dazu Held 1 `Kael`, Truppe 9 und
+Common Event 9. Die vier Beispielprogramme zeigen alle 90 Befehle.
+`tools/event_commands_arch_test.rb` prüft Bauplan, Typen, Handler, Ports und
+Interpreter (1542 Prüfungen), `tools/event_commands_test.rb` bleibt mit 107
+Prüfungen grün. Details: `docs/ETAPPE_42_EVENT_COMMAND_TABS.md`.
+
+## Event-Command-Ports an der echten Engine (Etappe 43)
+
+`game/engine/rpg/event_commands/engine_ports.rb` schließt die 19 Ports der
+Schicht an die laufenden Engine-Module an. `EnginePorts.build(katalog:,
+bindungen:, interpreter:, …)` liefert ein `Ports::PortSet`; alle Engine-Objekte
+sind injizierbar, ohne Angabe greifen die echten Module (`GameState`, `Party`,
+`Battle`, `$game_system`, `$game_temp`, `Pictures`, `ScreenFx`, `Weather`,
+`Fade`, `Mover`, `Shop`, `NameInput`, `MessageWindow`, `Game`). Die Factory
+`Rpg.build_engine_event_interpreter` baut daraus einen Interpreter.
+
+IDs übersetzt `Ressourcen#engine_id(sammlung, wert)`: erst die Bindungstabelle
+des Projekts (`'actors' => { 1 => 'arik' }`), dann der Key-Endteil der
+Katalog-Ressource (`item/heiltrank` → `heiltrank`), sonst der Wert selbst.
+
+Blockierende Fenster arbeiten XP-getreu: `Result.wait(:ui, erneut: true)` lässt
+den Befehlszeiger stehen, der Interpreter wartet auf `ui.busy? == false` und
+liest denselben Befehl erneut. Der Adapter erkennt am eigenen Zustand, ob er
+das Fenster öffnen oder das Ergebnis liefern soll. Wahl pusht danach den
+gewählten Zweig, Zahl schreibt die Zielvariable, Taste wartet auf eine der
+XP-Tasten, Laden wartet auf `Shop.close`, Name liest den bestätigten Namen.
+
+Was die Engine nicht ausdrücken kann, wird gemeldet statt vorgetäuscht:
+`EnginePorts.fehlt(befehl, grund)` schreibt eine Warnung ins `Rune::Log` und
+in `EnginePorts.warnungen` (`fehlt?`, `reset_warnungen!`). Dazu gehören
+Waffen/Rüstungs-Bestand, Ausrüstung/Klasse/Grafik, freies Scrollen, Nebel,
+Animationen, erzwungene Kampfaktionen, Gegner-Verwandlung, benannte Übergänge,
+Sturm, Textgeschwindigkeit und Lagermengen. Ein RGB-Blitz ist seit dem
+A9-Nachzug KEINE Grenze mehr: `ScreenEffectService.flash` reicht den RGB-Wert
+exakt an `ScreenFx.flash` durch (das seit A4 echte RGB-Werte annimmt), statt
+ihn auf den nächstliegenden der fünf Farbnamen zu raffen.
+
+Kleine Engine-Erweiterungen: `Battler#remove_state/#clear_states`,
+`Interpreter#choose/#choice_index/#number_input`; `advance_choices` pusht keinen
+leeren Zweig mehr. `tools/event_commands_engine_test.rb` prüft die Adapter gegen
+die echte Engine (163 Prüfungen) und tickt pro Frame auch `Mover`, `Fade`,
+`Pictures`, `ScreenFx` und `$game_system`. Details:
+`docs/ETAPPE_43_ENGINE_PORTS.md`.

@@ -15,6 +15,9 @@ require 'name_input' unless defined?(NameInput)
 require 'screen_fx' unless defined?(ScreenFx)
 require 'image_loader' unless defined?(ImageLoader)
 require 'pictures' unless defined?(Pictures)
+# B5: Boden-Vorlagen aus dem F9-Register Tilesets.
+require 'tilesets' unless defined?(Tilesets)
+require 'playtest' unless defined?(Playtest)   # B8: Playtest-Optionen (F4)
 
 module Game
   # ---------------------------------------------------------------- Aufbau
@@ -35,6 +38,15 @@ end
   # Aktuelle Karte aus dem Projekt (mit Cache).
   def self.map
     @map
+  end
+
+  # B3D: Die laufende 3D-Szene für Projekt-Skripte aus dem Script-Editor (F11).
+  # Skripte hängen eigene (auch verschachtelte) Nodes hinein:
+  #   Game.scene&.add(Node.new(name: 'turm', position: [x, y, z]))
+  # Nil auf dem Titel / vor der ersten Karte - dann erst im Main-Fiber nutzen,
+  # wenn Scene_Map aktiv ist. Ein Kartenwechsel baut die Szene neu auf.
+  def self.scene
+    @scene
   end
 
   # Aktuelle Karten-ID (Etappe 19d: Teil des Self-Switch-Schlüssels).
@@ -165,10 +177,19 @@ end
 
     # Zuerst die Basistextur setzen: Wenn kein Atlas möglich ist, bleibt ein
     # erkennbarer Einzeltexturboden statt der Textur der vorherigen Karte.
-    base_texture = value.call('texture', 'gras')
-    Rune::Gfx.terrain_texture(base_texture, value.call('tile', 2.0))
+    # B5: Textur und Kachelgröße kommen aus der Karte, sonst aus der benannten
+    # Boden-Vorlage (F9 -> Tilesets), sonst aus der eingebauten Vorgabe.
+    base_texture, kachel = Tilesets.boden(map)
+    Rune::Gfx.terrain_texture(base_texture, kachel)
     t_splats = t['splats']
     if !t_splats.nil? && (!t_splats.is_a?(Array) || !t_splats.empty?)
+      # B7: Weiche Boden-Übergänge. Die Breite kommt aus derselben Kette wie
+      # Textur/Kachelgröße (Karte vor Vorlage vor Vorgabe). respond_to? hält
+      # eigene Renderer-Attrappen und ältere Bindings lauffähig.
+      if Rune::Gfx.respond_to?(:terrain_blend=) && defined?(Tilesets) &&
+         Tilesets.respond_to?(:uebergang)
+        Rune::Gfx.terrain_blend = Tilesets.uebergang(map)
+      end
       Rune::Gfx.terrain_splats(base_texture, t_splats)
       # Bei ungültigen Flächen löscht das Binding das Terrain; ohne Atlas
       # bleibt hingegen der bereits aufgebaute Einzeltexturboden erhalten.
@@ -220,10 +241,28 @@ end
     # Ohne 089 - Main bleibt $scene wie bisher nil (alte Frame-Konvention).
     return false unless Scripts.respond_to?(:main_code?) && Scripts.main_code?
     return false if $scene.is_a?(Scene_Map)
+    return false if xp_map_scene?
     return false unless $scene.nil?
 
-    $scene = Scene_Map.new
+    $scene = neue_karten_szene
     true
+  end
+
+  # S7: Sind die XP-Szenen die Quelle des Spielablaufs (xp_szene_quelle?),
+  # gehört die Karte den XP-Defaultscripts: XP::Scene_Map. Sonst bleibt die
+  # Engine-Karte der Fallback (nacktes game/, ohne XP-Quelle). Entwickler-
+  # Unterklassen bleiben unberührt - hier wird nur der Standard gesetzt, wenn
+  # noch gar keine Szene steht ($scene.nil?). Stirbt der Fiber später, holt
+  # xp_szene_fallback! die Engine-Karte zurück.
+  def self.neue_karten_szene
+    if xp_szene_quelle? && defined?(XP::Scene_Map)
+      XP::Scene_Map.new
+    else
+      Scene_Map.new
+    end
+  rescue StandardError => e
+    Rune::Log.warn("XP-Karte nicht erzeugt (#{e.class}) - Engine-Karte als Fallback")
+    Scene_Map.new
   end
 
   # Karte mit Terrain, Objekten, Events und NPCs aufbauen und den Spieler
@@ -277,6 +316,7 @@ end
     @npcs = (@map['npcs'] || []).map { |h| Npc.new(h, @scene) }
     Effects.clear
     Weather.load_map(@map)   # Etappe 17h: Wetter der Karte aktivieren
+    MapEffects.reset! if defined?(MapEffects)   # Etappe 48: Scroll/Nebel/Keys je Karte
     # Etappe 21: BGM/BGS der Karte starten (XP: Game_Map#autoplay). Fehlt der
     # Eintrag, laeuft die bisherige Musik weiter.
     MapAudio.enter(@map) if defined?(MapAudio)
@@ -286,7 +326,13 @@ end
     # Laufzeit-Backlog (log/issues.json) - Warnungen bleiben Editor und CI.
     # Der defined?-Schutz hält main.rb lauffähig, falls das Modul fehlt.
     if defined?(MapCheck) && defined?(Issues)
-      funde = MapCheck.scan(@map, name: id.to_s).select(&:fehler?)
+      # Etappe 48: CommandValidator-Referenzprüfung (IDs/Asset-Keys) in den
+      # Lade-Prüfablauf holen. Der Index kommt aus der laufenden Datenbank.
+      resources = nil
+      if defined?(Rpg::EventCommands::CommandValidator) && defined?(Database)
+        resources = Rpg::EventCommands::CommandValidator.resources_from_database(Database.database)
+      end
+      funde = MapCheck.scan(@map, name: id.to_s, resources: resources).select(&:fehler?)
       MapCheck.report!(funde) unless funde.empty?
     end
 
@@ -338,6 +384,9 @@ end
       'state'     => GameState.snapshot,
       'party'     => Party.snapshot,
       'system'    => system_snapshot,
+      # A9: RGSS-Anteil ($game_system-Musik/Optionen, Bildschirmton, Wetter,
+      # Bilder) - JSON statt Marshal, alte Spielstände ohne 'rgss' laden weiter.
+      'rgss'      => defined?(SaveState) ? SaveState.snapshot : nil,
       'fired'     => @events.select(&:fired).map(&:name),
       'npcs'      => @npcs.map(&:snapshot),
       'time'      => @time,
@@ -431,6 +480,9 @@ end
     Rune::Camera.yaw = pl['yaw'].to_f
     Rune::Camera.mode = (pl['mode'] || 'third').to_sym
     @time = data['time'].to_f
+    # A9: RGSS-Zustand NACH enter_map (Karten-BGM/Bilder wurden dort gesetzt)
+    # wiederherstellen - gespeicherte Musik/Ton/Bilder gewinnen gegen die Karte.
+    SaveState.restore!(data['rgss']) if defined?(SaveState)
     reset_step_tracking
     Rune::Log.info("Geladen: Slot #{slot} (Karte '#{@map['name']}', Spielzeit #{@time.to_i}s)")
     # Vom Titel/Ladeschirm geladen (Scene_File): Szene verlassen und
@@ -451,7 +503,25 @@ end
   def self.battle_start(troop_id, can_escape: true, can_lose: false)
     return false unless defined?(Battle)
 
-    Battle.start(troop_id, can_escape: can_escape, can_lose: can_lose)
+    ok = Battle.start(troop_id, can_escape: can_escape, can_lose: can_lose)
+    kampf_szene_uebernehmen! if ok
+    ok
+  end
+
+  # S8: Treibt eine XP-Karte den Frame, gehört der Szenenwechsel ihr: XP
+  # Scene_Map#main endet mit `break if $scene != self`, die Kartenschleife
+  # stoppt also durch den Wechsel auf die Kampfszene (kein zweites Pausen-Flag,
+  # kein Weiterrechnen der Karte während des Kampfes). Die Kampfszene wartet
+  # nur - simuliert wird der Kampf weiterhin genau einmal in Game.update.
+  # Ohne XP-Karte (Engine-Fallback) bleibt $scene unberührt.
+  def self.kampf_szene_uebernehmen!
+    return false unless xp_map_scene?
+    return false unless defined?(XP::Scene_Battle)
+
+    $scene = XP::Scene_Battle.new
+    true
+  rescue StandardError
+    false
   end
 
   # Zurück zum Titelbildschirm (19h.2: $game_temp.to_title/gameover wie XP).
@@ -477,6 +547,10 @@ end
     Database.reset!
     Scripts.load_project
     Scripts.run_startup
+    # B-XP: Projekt-Skripte duerfen den Titel selbst setzen (auch XP::Scene_Title
+    # aus dem Script-Editor). Ohne eigene Szene bleibt die Engine-Scene_Title
+    # der frame-basierte Fallback; eine XP-Titelszene wird via Graphics.draw
+    # gezeichnet (siehe Game.draw) und vom Main-Fiber getrieben.
     $scene ||= Scene_Title.new(projekt: $project_name)
     # Titel-BGM optional aus system.json (title_bgm), sonst der Spielton.
     bgm = Database.system['title_bgm'].to_s
@@ -568,7 +642,13 @@ end
         Rune::Camera.yaw = yaw if yaw
         reset_step_tracking if respond_to?(:reset_step_tracking)
       end,
-      title: -> { to_title! }
+      title: -> { to_title! },
+      # A2: Script-Nachricht ($game_temp.message_text) ins Nachrichtenfenster.
+      # Mehrere Zeilen bleiben getrennt, wie beim Befehl 'text'.
+      message: lambda do |text|
+        @interpreter ||= Interpreter.new
+        @interpreter.say(text.to_s.split("\n"))
+      end
     }
   end
 
@@ -598,10 +678,99 @@ end
   # 20b: Befehlsliste wie XP (Scene_Menu): Item/Skill/Status zuerst, danach
   # Speichern/Laden und die Rückwege. Esc im Unterfenster geht eine Ebene
   # zurück, erst im Hauptmenü schließt es.
+  # A5: Steht eine eigenständige Menü-Szene über der Welt? Sie hält die
+  # Simulation an und zeichnet über das eingefrorene Bild.
+  def self.menu_szene?
+    xp_menu_scene? || (defined?(Scene_Selectable) && $scene.is_a?(Scene_Selectable))
+  end
+
+  # B-XP: Treibt der Main-Fiber (089 - Main) die XP-Defaultscripts aus dem
+  # Script-Editor und sind die XP-Szenen geladen, gehoert die UI (Menue/Titel/
+  # Text) den XP-Szenen - wie in RPG Maker XP. Das eingebaute Esc-Menue und die
+  # Engine-Szenen bleiben nur der Fallback ohne Main-Fiber (nacktes game/).
+  def self.xp_ui_active?
+    defined?(XPBoot) && XPBoot.scenes_loaded? &&
+      Scripts.respond_to?(:main_active?) && Scripts.main_active?
+  end
+
+  # S7: Die XP-Szenen sind die Quelle des Spielablaufs (Szenen geladen und ein
+  # 089 - Main vorhanden). Anders als xp_ui_active? hängt das nicht am gerade
+  # lebenden Fiber: beim Kaltstart steht die Karte, BEVOR der Fiber startet
+  # (Game.setup: RGSS.setup -> ensure_main_scene! -> start_main). Für die Wahl
+  # der Szenenklasse zählt die Quelle, für das Deferral der lebende Fiber.
+  def self.xp_szene_quelle?
+    defined?(XPBoot) && XPBoot.scenes_loaded? &&
+      Scripts.respond_to?(:main_code?) && Scripts.main_code?
+  rescue StandardError
+    false
+  end
+
+  # B-XP: Eine XP-UI-Szene steht (Menue/Titel/Datei/Laden/... - alles ausser
+  # Scene_Map). Sie bekommt den Frame und haelt die Welt an, genau wie die
+  # Engine-Scene_Selectable. Scene_Map treibt die Karte, kein UI-Overlay.
+  # Custom-Code: auch Entwickler-Unterklassen einer XP-Szene zaehlen (die
+  # Vererbungskette wird geprueft, nicht nur der exakte Klassenname).
+  def self.xp_menu_scene?
+    return false unless xp_ui_active? && $scene
+    return false if xp_map_scene?
+
+    $scene.class.ancestors.any? { |a| a.name.to_s.start_with?('XP::') }
+  rescue StandardError
+    false
+  end
+
+  # B-XP: Die XP::Scene_Map aus dem Script-Editor treibt die Karte. Dann
+  # oeffnet sie das Menue selbst (Input::B -> $game_temp.menu_calling ->
+  # Scene_Menu). Nur in DIESEM Fall darf das eingebaute Esc-Menue nicht
+  # darueberliegen - treibt die Engine-Scene_Map, bleibt es der Fallback.
+  # is_a? erkennt auch `class MyMap < XP::Scene_Map` (Custom-Code).
+  def self.xp_map_scene?
+    return false unless xp_ui_active? && $scene && defined?(XP::Scene_Map)
+
+    $scene.is_a?(XP::Scene_Map)
+  rescue StandardError
+    false
+  end
+
+  # A5: Die alten modalen Fenster (UI.shop/UI.name_input) bleiben der Fallback.
+  # Steht die zugehörige Szene, gehört ihr der Frame - sonst würden beide
+  # dieselben Tasten sehen und der Laden doppelt gezeichnet.
+  # Der eingebaute Shop-Dialog ist die Oberfläche (A10: keine 2D-Fenster über
+  # der 3D-Welt). Hat eine Szene die Oberfläche selbst, gehört ihr der Frame.
+  # Das gilt für die Engine-Szene UND für XP::Scene_Shop aus dem Script-Editor -
+  # sonst zeichnete die Engine ihren Dialog neben die XP-Szene.
+  def self.shop_modal?
+    return false unless defined?(Shop) && Shop.active?
+
+    !szene_besitzt_shop?
+  end
+
+  def self.szene_besitzt_shop?
+    return true if defined?(Scene_Shop) && $scene.is_a?(Scene_Shop)
+    return true if defined?(XP) && XP.const_defined?(:Scene_Shop) && $scene.is_a?(XP::Scene_Shop)
+
+    false
+  end
+
+  def self.name_modal?
+    return false unless defined?(NameInput) && NameInput.active?
+
+    !szene_besitzt_name?
+  end
+
+  def self.szene_besitzt_name?
+    return true if defined?(Scene_Name) && $scene.is_a?(Scene_Name)
+    return true if defined?(XP) && XP.const_defined?(:Scene_Name) && $scene.is_a?(XP::Scene_Name)
+
+    false
+  end
+
   def self.menu_items
     items = [{ 'label' => 'Gegenstand', 'act' => [:item] },
              { 'label' => 'Fertigkeit', 'act' => [:skill] },
              { 'label' => 'Status', 'act' => [:status] }]
+    # A5: Ausrüstung als eigene, per Skript überschreibbare Szene.
+    items << { 'label' => 'Ausrüstung', 'act' => [:equip] } if defined?(Scene_Equip)
     1.upto(3) do |s|
       info = Project.save_info($project_name, s)
       label = if info
@@ -624,6 +793,9 @@ end
     end
     items << { 'label' => 'Zurück zum Spiel', 'act' => [:resume] }
     items << { 'label' => 'Zum Titelbildschirm', 'act' => [:title] }
+    # A5: Debug-Szene nur im Debugmodus, Ende-Dialog immer.
+    items << { 'label' => 'Debug', 'act' => [:debug] } if @debug && defined?(Scene_Debug)
+    items << { 'label' => 'Beenden', 'act' => [:end] } if defined?(Scene_End)
     items
   end
 
@@ -648,7 +820,8 @@ end
 
   def self.open_menu
     menu_reset!
-    @menu_sel = 0
+    # A5 (XP @@menu_index): den zuletzt gewählten Menüpunkt wiederherstellen.
+    @menu_sel = defined?(Scene_Menu) ? Scene_Menu.menu_index : 0
     # V: beim Öffnen cachen - vorher las update+draw pro Frame bis zu
     # 12 Save-JSONs (save_info je Slot, doppelt). Menü-Labels ändern sich
     # nur durch Speichern/Laden; beides schliesst das Menü (neuer Cache).
@@ -661,6 +834,7 @@ end
   end
 
   def self.close_menu
+    Scene_Menu.menu_index = @menu_sel if defined?(Scene_Menu) && @menu_sel
     menu_reset!
     # Steht noch ein Text/Wahl/Zahl offen, hält die Pause (F5) - der
     # nächste Frame rechnet ohnehin neu.
@@ -682,6 +856,7 @@ end
     items.each_with_index do |it, i|
       menu_action(it) if i < 9 && Rune::Input.pressed?((i + 1).to_s)
     end
+    Scene_Menu.menu_index = @menu_sel if defined?(Scene_Menu)
     menu_action(items[@menu_sel]) if Rune::Input.pressed?(:enter)
   end
 
@@ -861,6 +1036,16 @@ end
       @menu_hero = 0
       @menu_msg = nil
       Rune::Sound.play('klick', 0.5)
+    when :equip
+      # A5: eigenständige Szene statt Unterfenster - Skripte dürfen sie ersetzen.
+      close_menu
+      $scene = Scene_Equip.new if defined?(Scene_Equip)
+    when :debug
+      close_menu
+      $scene = Scene_Debug.new if defined?(Scene_Debug)
+    when :end
+      close_menu
+      $scene = Scene_End.new if defined?(Scene_End)
     when :resume then close_menu
     when :save
       if save_game(it['act'][1])
@@ -1047,6 +1232,10 @@ end
     @debug_timer = 0.0
     @prompt = nil
     Issues.clear!   # Etappe 18h: Backlog startet pro Session/F5 neu
+    # B8: Playtest-Vorgaben EINMAL lesen und aus der Umgebung nehmen - vor
+    # jeder Verzweigung, damit sie kein Kindprozess erbt und ein F5 sie nicht
+    # wiederholt. Ohne die Variablen bleibt jeder Wert leer/false.
+    Playtest.read_environment! if defined?(Playtest)
 
     # F5 auf dem Titelbildschirm: Szene neu aufbauen, nicht ins Spiel
     # springen (der Modus überlebt das Neuladen von main.rb).
@@ -1087,6 +1276,14 @@ end
                        "direkt geladen (#{Database.map_ids.size} Karten)")
         Rune::Window.title = "#{sys['name'] || env_project} - Rune3D"
         Rune::Input.capture = true
+        # B8: "Titelbild zeigen" nimmt den Titelweg (Neues Spiel/Laden),
+        # aber im gebundenen Projekt. Ohne die Option bleibt der Direktstart.
+        if defined?(Playtest) && Playtest.title?
+          Playtest.apply_debug!
+          enter_title!
+          Scripts.start_main if Scripts.respond_to?(:start_main)
+          return
+        end
       elsif !requested_map.nil?
         playtest_failed("Projekt '#{env_project}' wurde nicht gefunden.")
         return
@@ -1149,7 +1346,11 @@ end
     Textures.register_project
     # Etappe 18l: Terrain-Bau ist nach enter_map gewandert (Kartenwechsel
     # baut es ebenfalls auf, damit Kartengrenze und gemalte Berge stimmen).
-    enter_map(map_id, loaded_map: selected_map, start_override: project_start_for(map_id))
+    # B8: Eine F4-Startposition schlägt den Projektstart; ohne sie bleibt
+    # project_start_for(map_id) unverändert maßgeblich.
+    startvorgabe = project_start_for(map_id)
+    startvorgabe = Playtest.start_override(startvorgabe) if defined?(Playtest)
+    enter_map(map_id, loaded_map: selected_map, start_override: startvorgabe)
     RGSS.setup   # Etappe 19e: $game_*-Globale (RPG-Maker-XP-Schicht)
     ensure_main_scene!   # Etappe 39: $scene für die Main-Fiber-Schleife
     # enter_map läuft beim Kaltstart vor RGSS.setup; dieses ersetzt den
@@ -1161,6 +1362,13 @@ end
     # Opt-in-RGSS-Projektscripte: nach Aufbau von Karte und $game_*-Globalen,
     # vor dem ersten Spielframe, in der Reihenfolge des Script-Editors.
     Scripts.run_startup
+    # B8: Debug-Modus setzt nur $DEBUG (für eigene Skripte) und meldet sich
+    # einmal im Log. Der Kampf-Test startet nach dem Aufbau von Karte und
+    # $game_*, damit Party und Karte vorhanden sind - wie ein Zufallskampf.
+    if defined?(Playtest)
+      Rune::Log.info('Playtest: Debug-Modus aktiv ($DEBUG)') if Playtest.apply_debug!
+      Playtest.start_battle!
+    end
 
     # Intro-Text als Event am Kartenstart (auto-Trigger desselben Effekts).
     @intro = ['Willkommen in Rune3D.  WASD = laufen, Shift = rennen, E = reden.',
@@ -1173,8 +1381,11 @@ end
     if Scripts.respond_to?(:main_active?) && Scripts.main_active?
       ensure_main_scene!
     elsif Scripts.respond_to?(:start_main) && Scripts.start_main
-      $scene = Scene_Map.new if defined?(Scene_Map) && defined?(Scene_Title) &&
-                                $scene.is_a?(Scene_Title)
+      # S7: Der Fiber ist gestartet und hat die Szene gesetzt (089 - Main).
+      # Stand noch der Titel, gehört die Karte jetzt der XP-Quelle.
+      if defined?(Scene_Title) && $scene.is_a?(Scene_Title)
+        $scene = neue_karten_szene
+      end
     end
   end
 
@@ -1212,6 +1423,8 @@ end
     # Etappe 20f: Bildschirmton/Blitz laufen weiter, auch während Menü, Laden
     # oder Textfenster offen sind (XP: $game_screen#update in jedem Frame).
     ScreenFx.update(dt) if defined?(ScreenFx)
+    # Etappe 48: Karten-Scroll/Nebel-Übergänge laufen im Engine-Takt.
+    MapEffects.update(dt) if defined?(MapEffects)
     # Etappe 20f: Bilder bewegen/drehen/tönen (XP 231-235).
     Pictures.update(dt) if defined?(Pictures)
     # Etappe 21: BGM/BGS-Fades laufen im Engine-Takt (nicht blockierend).
@@ -1241,7 +1454,7 @@ end
     # Interpreter stehen, bis das Fenster schließt (Esc geht erst zurück zu den
     # Waren, dann aus dem Laden). Vor der Esc-Menüprüfung, damit Esc den Laden
     # schließt statt das Menü zu öffnen.
-    if defined?(Shop) && Shop.active?
+    if shop_modal?
       Rune::Simulation.paused = true
       Shop.close if UI.shop(Shop)
       Rune::Simulation.paused = false
@@ -1249,10 +1462,19 @@ end
     end
 
     # Etappe 20e (XP 303): Namenseingabe ist modal wie der Laden.
-    if defined?(NameInput) && NameInput.active?
+    if name_modal?
       Rune::Simulation.paused = true
       NameInput.close if UI.name_input(NameInput)
       Rune::Simulation.paused = false
+      return
+    end
+
+    # A5: Eine Menü-Szene (Scene_Menu/Item/Skill/Equip/Status ...) ist modal
+    # wie das Esc-Menü. Sie bekommt den Frame selbst und behandelt Esc
+    # (eine Ebene zurück), bevor das Schnellmenü Esc sehen könnte.
+    if menu_szene?
+      Rune::Simulation.paused = true
+      Graphics.scene_update unless main_fiber   # $scene.main (ruft Graphics.update)
       return
     end
 
@@ -1267,7 +1489,10 @@ end
         # 20b: Ein Unterfenster behandelt Esc selbst (eine Ebene zurück) -
         # hier nur das Hauptmenü schließen, sonst ginge Esc zwei Ebenen weit.
         close_menu if @menu_screen.nil?
-      elsif !eingabe_offen? && (!$game_system || !$game_system.menu_disabled)
+      elsif !xp_map_scene? && !eingabe_offen? && (!$game_system || !$game_system.menu_disabled)
+        # B-XP: Treibt die XP::Scene_Map (Defaultscript) die Karte, oeffnet sie
+        # das Menue selbst ($game_temp.menu_calling -> Scene_Menu). Nur dann
+        # kein eingebautes Esc-Menue darueberlegen. Engine-Scene_Map = Fallback.
         open_menu
       end
     end
@@ -1491,8 +1716,26 @@ end
       end
     end
 
+    xp_szene_fallback!
     @scene.update(dt)
     update_picking
+  end
+
+  # S7-Sicherheitsnetz: Eine XP-Szene kann nur der Main-Fiber fahren (sie hat
+  # kein update(dt)). Stirbt er - etwa durch einen Fehler in einem Projekt-
+  # Skript - darf die Karte nicht an einer unfahrbaren Szene hängen: die
+  # Engine-Karte übernimmt. Der Entwickler sieht den Skriptfehler im
+  # Fehlerfenster, das Spiel läuft weiter.
+  def self.xp_szene_fallback!
+    return false if xp_ui_active?
+    return false unless $scene && $scene.class.ancestors.any? { |a| a.name.to_s.start_with?('XP::') }
+    return false unless defined?(Scene_Map)
+
+    Rune::Log.warn('XP-Szenen ohne Main-Fiber - Engine-Karte übernimmt als Fallback')
+    $scene = Scene_Map.new
+    true
+  rescue StandardError
+    false
   end
 
   # ------------------------------------------------------------- Maus-Picking
@@ -1616,6 +1859,11 @@ end
       Rune::Gfx.clear_color = 0x131A24
       if $scene && $scene.respond_to?(:draw)
         $scene.draw
+      elsif xp_ui_active?
+        # B-XP: Der XP-Titel (Scene_Title aus dem Script-Editor) hat keine
+        # draw-Methode - seine Fenster/Sprites zeichnet Graphics.draw wie im
+        # Spiel. Der Main-Fiber treibt $scene.main (Titelmenue-New/Continue/Ende).
+        Graphics.draw
       else
         UI.text(40, 40, 'Titelbildschirm nicht verfügbar', UI::DANGER, 18)
         UI.text(40, 72, '[Esc] Beenden', UI::TEXT_DIM, 14)
@@ -1633,6 +1881,8 @@ end
     end
 
     Rune::Gfx.clear_color = 0x131A24
+    # Etappe 48: Panorama-Hintergrund vor der Welt (XP 204).
+    MapEffects.draw_background if defined?(MapEffects)
 
     # Der Spieler existiert nur als Punkt; im Third-Person-Modus bekommt er einen Körper.
     # F6: $game_player.transparent (XP) verbirgt den Körper.
@@ -1645,6 +1895,7 @@ end
     @scene.draw
     Effects.draw   # Partikel über der Szene, unter dem UI
     Weather.draw   # Etappe 17h: Wetter über den Partikeln
+    MapEffects.draw_fog if defined?(MapEffects)   # Etappe 48: Nebel-Overlay (XP 205/206)
     # Hervorhebung des Objekts unter der Maus / dem Fadenkreuz.
     # Im Fang-Modus (Egoperspektive) nur Events, sonst wäre alles markiert.
     zeige = @hover && (@hover.is_a?(Event) || !Rune::Input.captured?)
@@ -1684,8 +1935,8 @@ end
     end
     UI.nummer_eingabe(@interpreter.num_input) if @interpreter.busy_number?
     # Etappe 20e: Laden-Fenster zeichnen (Eingaben macht update).
-    UI.shop(Shop, input: false) if defined?(Shop) && Shop.active?
-    UI.name_input(NameInput, input: false) if defined?(NameInput) && NameInput.active?
+    UI.shop(Shop, input: false) if shop_modal?
+    UI.name_input(NameInput, input: false) if name_modal?
     # Etappe 20f: Ton/Blitz über Welt und UI (vor der Bildschirmblende).
     ScreenFx.draw if defined?(ScreenFx)
     Battle.draw if defined?(Battle) && (Battle.active? || @interpreter.busy_battle?)
@@ -1701,6 +1952,8 @@ end
     if @menu
       UI.abdunkeln(Rune::Window.width)
       draw_menu
+    elsif menu_szene? && $scene.respond_to?(:draw)
+      $scene.draw
     end
   end
 end

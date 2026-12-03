@@ -20,15 +20,40 @@
 #include "editor/json.h"
 #include "editor/atomic_file_win.h"
 #include "editor/database_form.h"
+#include "editor/database_catalog.h"
+#include "editor/tileset_layout.h"
+#include "editor/script_layout.h"
+#include "editor/map_dialog_layout.h"
+#include "editor/script_syntax.h"
+#include "editor/script_search.h"
+#include "editor/script_error.h"
+#include "editor/script_list_ops.h"
+#include "editor/xp_default_scripts.h"
+#include <filesystem>
+#include <fstream>
+#include <sstream>
+#include "editor/database_layout.h"
 #include "editor/encounter_check.h"
 #include "editor/encounter_form.h"
 #include "editor/event_form.h"
+#include "editor/event_clipboard.h"
+#include "editor/event_templates.h"
+#include "editor/event_command_list.h"
+#include "editor/event_command_list_editor.h"
+#include "editor/event_command_settings.h"   // A7/B4: Varianten-Sichtbarkeit
+#include "editor/event_page_preview.h"
+#include "gfx/post_settings.h"
+#include "gfx/texture_filter.h"
+#include "gfx/model_loader.h"
+#include "gfx/water_settings.h"
+#include "gfx/frame_transition.h"
 #include "editor/event_layout.h"
 #include "editor/event_view_win.h"
 #include "editor/listbox_win.h"
 #include "editor/main_layout.h"
 #include "editor/inspector_context.h"
 #include "editor/editor_modes.h"
+#include "editor/editor_camera.h"
 #include "editor/icon_alpha.h"
 #include "editor/brush_tools.h"
 #include "editor/main_panel_win.h"
@@ -36,6 +61,7 @@
 #include "editor/material_document.h"
 #include "editor/map_document.h"
 #include "editor/map_interaction.h"
+#include "editor/map_area_clipboard.h"
 #include "editor/event_npc_list.h"
 #include "editor/map_props_form.h"
 #include "editor/map_tree_icons.h"
@@ -778,6 +804,56 @@ void terrain_preview_tests(const std::string& wurzel) {
     const TerrainPreview bad_tile = terrain_preview_read(json_parse(R"({"terrain":{"tile":1e-300}})"));
     check("extreme Kachelgröße nur für Vorschau ersetzen und warnen", bad_tile.ok() &&
           bad_tile.tile == 2 && bad_tile.warnings.size() == 1);
+    // B7: weiche Boden-Übergänge in der Kartenvorschau.
+    {
+        const TerrainPreview ohne = terrain_preview_read(json_parse(R"({"terrain":{}})"));
+        check("ohne Angabe gilt der weiche Standard-Übergang", ohne.ok() &&
+              ohne.blend == rune::world::TERRAIN_BLEND_DEFAULT && ohne.warnings.empty());
+        const TerrainPreview hart = terrain_preview_read(json_parse(R"({"terrain":{"blend":0}})"));
+        check("Blend 0 heißt harte Kanten", hart.ok() && hart.blend == 0.0f && hart.warnings.empty());
+        const TerrainPreview weich = terrain_preview_read(json_parse(R"({"terrain":{"blend":2.5}})"));
+        check("gültige Übergangsbreite wird übernommen", weich.ok() && weich.blend == 2.5f);
+        const TerrainPreview geklemmt = terrain_preview_read(json_parse(R"({"terrain":{"blend":999}})"));
+        check("zu große Breite wird begrenzt und warnt", geklemmt.ok() &&
+              geklemmt.blend == rune::world::TERRAIN_BLEND_MAX && geklemmt.warnings.size() == 1);
+        const TerrainPreview negativ = terrain_preview_read(json_parse(R"({"terrain":{"blend":-3}})"));
+        check("negative Breite wird zu harten Kanten", negativ.ok() && negativ.blend == 0.0f);
+        const TerrainPreview unfug = terrain_preview_read(json_parse(R"({"terrain":{"blend":"breit"}})"));
+        check("unbrauchbare Breite warnt und nutzt den Standard", unfug.ok() &&
+              unfug.blend == rune::world::TERRAIN_BLEND_DEFAULT && unfug.warnings.size() == 1);
+        JsonValue dup_blend = json_parse(R"({"terrain":{"blend":1,"blend":2}})");
+        check("doppelte Blend-Angabe bleibt geschützt", !terrain_preview_read(dup_blend).ok() ||
+              terrain_preview_read(dup_blend).blend == rune::world::TERRAIN_BLEND_DEFAULT);
+    }
+    // B7: Übergangsbreite im F7-Formular.
+    {
+        const JsonValue alt = json_parse(R"({"texture":"gras","tile":2})");
+        const TileFormEdit unveraendert = tile_form_prepare(&alt, "gras", "gras", "2", "2");
+        check("ohne Blend-Angabe bleibt das Formular beim alten Verhalten",
+              unveraendert.ok && !unveraendert.changed);
+        const TileFormEdit neu = tile_form_prepare(&alt, "gras", "gras", "2", "2", "0.75", "2");
+        check("Blend-Änderung wird geschrieben", neu.ok && neu.changed &&
+              neu.value.find("blend") && neu.value.find("blend")->number() == 2.0 &&
+              neu.value.find("texture")->str == "gras");
+        const TileFormEdit hart = tile_form_prepare(&alt, "gras", "gras", "2", "2", "0.75", "0");
+        check("Blend 0 ist eine echte Änderung", hart.ok && hart.changed &&
+              hart.value.find("blend")->number() == 0.0);
+        const TileFormEdit gleich = tile_form_prepare(&alt, "gras", "gras", "2", "2", "2", "2");
+        check("gleiche Blend-Angabe ändert nichts", gleich.ok && !gleich.changed);
+        const TileFormEdit zu_gross = tile_form_prepare(&alt, "gras", "gras", "2", "2", "0.75", "999");
+        check("zu große Blend-Angabe wird abgelehnt", !zu_gross.ok && !zu_gross.error.empty());
+        const TileFormEdit negativ = tile_form_prepare(&alt, "gras", "gras", "2", "2", "0.75", "-1");
+        check("negative Blend-Angabe wird abgelehnt", !negativ.ok);
+        const TileFormEdit text = tile_form_prepare(&alt, "gras", "gras", "2", "2", "0.75", "breit");
+        check("unbrauchbare Blend-Angabe wird abgelehnt", !text.ok);
+        const JsonValue ungueltig = json_parse(R"({"blend":"kaputt"})");
+        const TileFormEdit ersetzt = tile_form_prepare(&ungueltig, "gras", "gras", "2", "2", "0.75", "1");
+        check("ungültige Alt-Blend wird nur nach Rückfrage ersetzt",
+              ersetzt.ok && ersetzt.replaces_invalid);
+        const JsonValue doppelt = json_parse(R"({"blend":1,"blend":2})");
+        const TileFormEdit mehrfach = tile_form_prepare(&doppelt, "gras", "gras", "2", "2", "0.75", "1");
+        check("mehrfache Blend-Schlüssel bleiben geschützt", !mehrfach.ok);
+    }
     const JsonValue nul_texture = json_parse(R"({"terrain":{"texture":"a\u0000b"}})");
     const TerrainPreview nul_view = terrain_preview_read(nul_texture);
     check("NUL im Basisnamen warnt, zeigt Ersatz und bewahrt JSON", nul_view.ok() &&
@@ -1061,6 +1137,53 @@ void database_form_tests(const std::string& wurzel) {
           list.arr[0].str == "wolf" && list.arr[1].str == "wölfchen" && list.arr[2].str == "wolf");
     check("Gegnerlisten lehnen Steuerzeichen ab", !database_ids_parse("wolf,\n bandit", list) &&
           !database_ids_parse(std::string("wolf\0bandit", 11), list));
+
+    // F9/B9: Lernliste der Klasse (classes[].learnings) als Stufe:Fertigkeit-Paare.
+    JsonValue lern;
+    check("Lernliste parst Stufe:Fertigkeit zu [{level, skill_id}]",
+          database_learnings_parse(" 1:Heilung, 3:Feuerball ", lern) && lern.arr.size() == 2 &&
+          lern.arr[0].find("level")->number() == 1 && lern.arr[0].find("skill_id")->str == "Heilung" &&
+          lern.arr[1].find("level")->number() == 3 && lern.arr[1].find("skill_id")->str == "Feuerball");
+    check("Lernliste akzeptiert Semikolon, leere Paare und Stufe 0",
+          database_learnings_parse("0:Passiv; ; 5:Ultima", lern) && lern.arr.size() == 2 &&
+          lern.arr[0].find("level")->number() == 0 && lern.arr[1].find("skill_id")->str == "Ultima");
+    check("leere Lernliste ist eine leere Liste",
+          database_learnings_parse("   ", lern) && lern.is_arr() && lern.arr.empty());
+    check("Lernliste lehnt fehlenden Doppelpunkt, negative/nicht-numerische Stufe und leere Fertigkeit ab",
+          !database_learnings_parse("Heilung", lern) &&
+          !database_learnings_parse("-1:Heilung", lern) &&
+          !database_learnings_parse("x:Heilung", lern) &&
+          !database_learnings_parse("1:", lern) &&
+          !database_learnings_parse("1:Heilung:Extra", lern) &&
+          !database_learnings_parse("1:Heilung,\n2:X", lern));
+    check("Lernliste serialisiert verlustfrei zurück",
+          database_learnings_parse("1:Heilung, 3:Feuerball", lern) &&
+          database_learnings_text(&lern) == "1:Heilung, 3:Feuerball" &&
+          database_learnings_representable(&lern));
+    const JsonValue lern_alt = json_parse(R"([{"level":2,"skill_id":"Heilung"},{"level":4,"skill_id":7}])");
+    check("Lernliste zeigt alte numerische skill_id als Zahl und ist darstellbar",
+          database_learnings_representable(&lern_alt) &&
+          database_learnings_text(&lern_alt) == "2:Heilung, 4:7");
+    const JsonValue lern_kaputt = json_parse(R"([{"level":"x","skill_id":"Heilung"}])");
+    check("nicht darstellbare alte Lernliste wird gesperrt statt ersetzt",
+          !database_learnings_representable(&lern_kaputt) &&
+          database_learnings_text(&lern_kaputt) == "[ungültiger Eintrag]" &&
+          database_field_text(&lern_kaputt, DatabaseFieldKind::Learnings) == "[ungültiger Eintrag]");
+    {
+        JsonValue db = json_parse(R"({"classes":[{"id":"vanguard","name":"Vorhut","learnings":[{"level":1,"skill_id":"Heilung"}]}],"gold":0})");
+        const std::vector<DatabaseFieldSpec> klassen = {
+            {"id", DatabaseFieldKind::Text}, {"name", DatabaseFieldKind::Text},
+            {"learnings", DatabaseFieldKind::Learnings}};
+        const JsonValue* entry = &db.find("classes")->arr[0];
+        DatabaseForm lb = database_form_read(db, entry, klassen);
+        check("F9 liest die Lernliste einer Klasse als Text", lb.fields[2] == "1:Heilung");
+        DatabaseForm la = lb; la.fields[2] = "1:Heilung, 5:Ultima";
+        DatabaseEdit le = database_form_prepare(db, entry, klassen, lb, la);
+        check("Lernlisten-Änderung wird vorbereitet und committed",
+              le.ok && le.entry_changed && database_form_commit(db, "classes", 0, le) &&
+              db.find("classes")->arr[0].find("learnings")->arr.size() == 2 &&
+              db.find("classes")->arr[0].find("learnings")->arr[1].find("skill_id")->str == "Ultima");
+    }
     JsonValue mixed_root = json_parse(R"({"troops":[{"name":"Alt","enemies":["wolf",42," x ","a,b",""]}],"gold":0})");
     const std::vector<DatabaseFieldSpec> troop = {{"name", DatabaseFieldKind::Text},
                                                   {"enemies", DatabaseFieldKind::IdList}};
@@ -1173,6 +1296,1426 @@ void database_form_tests(const std::string& wurzel) {
     } else {
         check("Demo-Datenbank zum F9-Test lesbar", false);
     }
+}
+
+// Etappe 41: Register-Katalog des F9-Dialogs (13 Bereiche wie RPG Maker XP).
+void database_catalog_tests(const std::string& wurzel) {
+    using namespace rune::editor;
+    std::printf("== Editor: F9-Register wie XP (Katalog, Etappe 41) ==\n");
+
+    check("13 Register in XP-Reihenfolge",
+          DATABASE_AREA_COUNT == 13 &&
+          std::string(database_area(0).key) == "actors" &&
+          std::string(database_area(1).key) == "classes" &&
+          std::string(database_area(2).key) == "skills" &&
+          std::string(database_area(3).key) == "items" &&
+          std::string(database_area(4).key) == "weapons" &&
+          std::string(database_area(5).key) == "armors" &&
+          std::string(database_area(6).key) == "enemies" &&
+          std::string(database_area(7).key) == "troops" &&
+          std::string(database_area(8).key) == "states" &&
+          std::string(database_area(9).key) == "animations" &&
+          std::string(database_area(10).key) == "tilesets" &&
+          std::string(database_area(11).key) == "common_events" &&
+          std::string(database_area(12).key) == "system");
+
+    bool unique_keys = true, fields_ok = true, choices_ok = true, labels_ok = true;
+    bool fits = true, object_only_system = true, ids_ok = true;
+    for (int i = 0; i < DATABASE_AREA_COUNT; ++i) {
+        const DatabaseArea& area = database_area(i);
+        for (int j = 0; j < i; ++j)
+            if (std::string(database_area(j).key) == area.key) unique_keys = false;
+        if (database_area_index(area.key) != i) unique_keys = false;
+        const std::vector<DatabaseFieldSpec>& specs = database_area_fields(i);
+        if (specs.empty() || specs.size() > static_cast<size_t>(DATABASE_FORM_FIELDS)) fits = false;
+        if ((area.kind == DatabaseAreaKind::Object) != (i == 12)) object_only_system = false;
+        if (area.kind == DatabaseAreaKind::List && std::string(specs[0].key) != "id") ids_ok = false;
+        for (size_t f = 0; f < specs.size(); ++f) {
+            if (!specs[f].label || !*specs[f].label) labels_ok = false;
+            for (size_t g = 0; g < f; ++g)
+                if (std::string(specs[g].key) == specs[f].key) fields_ok = false;
+            if (specs[f].kind != DatabaseFieldKind::Choice) continue;
+            if (specs[f].choices.size() < 2) choices_ok = false;
+            for (size_t c = 0; c < specs[f].choices.size(); ++c) {
+                if (specs[f].choices[c].empty()) choices_ok = false;
+                for (size_t d = 0; d < c; ++d)
+                    if (specs[f].choices[c] == specs[f].choices[d]) choices_ok = false;
+            }
+        }
+    }
+    check("Register-Schlüssel sind eindeutig und auffindbar", unique_keys);
+    check("unbekanntes Register ergibt -1", database_area_index("gibtsnicht") == -1);
+    check("jedes Register hat eindeutige Feldschlüssel", fields_ok);
+    check("jedes Feld hat eine Beschriftung", labels_ok);
+    check("Auswahlfelder bieten mindestens zwei verschiedene Werte", choices_ok);
+    check("kein Register braucht mehr als 16 Felder", fits);
+    check("nur System ist ein Einzeldatensatz", object_only_system);
+    check("jede Liste beginnt mit der ID", ids_ok);
+    check("Register ausserhalb des Katalogs fallen auf Helden zurück",
+          std::string(database_area(-4).key) == "actors" &&
+          std::string(database_area(99).key) == "actors" &&
+          database_area_fields(99).size() == database_area_fields(0).size());
+
+    // Vorgaben: jeder neue Eintrag muss die eigene Feldprüfung bestehen.
+    bool defaults_ok = true, defaults_roundtrip = true, defaults_changed = true;
+    for (int i = 0; i < DATABASE_AREA_COUNT; ++i) {
+        const DatabaseArea& area = database_area(i);
+        if (area.kind != DatabaseAreaKind::List) continue;
+        JsonValue root = JsonValue::make_obj();
+        JsonValue list = JsonValue::make_arr();
+        list.arr.push_back(database_default_entry(i, &list));
+        root.set(area.key, list);
+        const std::vector<DatabaseFieldSpec>& specs = database_area_fields(i);
+        const JsonValue* entry = &root.find(area.key)->arr[0];
+        const DatabaseForm before = database_form_read(root, entry, specs);
+        const DatabaseEdit same = database_form_prepare(root, entry, specs, before, before);
+        if (!same.ok || same.changed) defaults_roundtrip = false;
+        const std::string original = json_write(root);
+        if (!database_form_commit(root, area.key, 0, same) || json_write(root) != original)
+            defaults_roundtrip = false;
+        for (size_t f = 0; f < specs.size(); ++f) {
+            const DatabaseFieldSpec& spec = specs[f];
+            const std::string text = before.fields[f];
+            JsonValue parsed;
+            bool ok = false;
+            switch (spec.kind) {
+                case DatabaseFieldKind::Text: ok = database_single_line(text); break;
+                case DatabaseFieldKind::Integer: ok = database_integer(text, parsed); break;
+                case DatabaseFieldKind::Decimal: ok = database_decimal(text, parsed); break;
+                case DatabaseFieldKind::IdList: ok = database_ids_parse(text, parsed); break;
+                case DatabaseFieldKind::Choice: ok = database_choice_valid(spec, text); break;
+                case DatabaseFieldKind::Json: ok = database_json_parse(text, parsed); break;
+                case DatabaseFieldKind::Learnings: ok = database_learnings_parse(text, parsed); break;
+            }
+            if (!ok) defaults_ok = false;
+            // Jede Vorgabe einmal ausdrücklich schreiben: muss gültig sein und
+            // darf keine Rückfrage über ersetzte Altdaten auslösen.
+            DatabaseForm after = before;
+            after.fields[f] = text;
+            if (f == 0 && area.numeric_id) after.fields[f] = "7";
+            const DatabaseEdit edit = database_form_prepare(root, entry, specs, before, after);
+            if (!edit.ok || edit.replaces_invalid) defaults_changed = false;
+        }
+    }
+    check("Vorgaben neuer Einträge sind gültige Feldwerte", defaults_ok);
+    check("Vorgaben bleiben beim Übernehmen unverändert (keine Diff-Flut)", defaults_roundtrip);
+    check("Vorgaben lösen keine Rückfrage über Altdaten aus", defaults_changed);
+
+    // Freie IDs: Namen zählen hoch, Common Events wie XP numerisch.
+    JsonValue named = json_parse(R"({"actors":[{"id":"held_1"},{"id":"held_2"},{"id":"held_9"}]})");
+    check("freie Helden-ID überspringt belegte Nummern",
+          database_free_id(0, named.find("actors")) == "held_3");
+    JsonValue numbered = json_parse(R"({"common_events":[{"id":1},{"id":2},{"id":4}]})");
+    check("freie Common-Event-Nummer ist die erste Lücke",
+          database_free_id(11, numbered.find("common_events")) == "3");
+    JsonValue huge_ids = json_parse(R"({"common_events":[{"id":9007199254740993}]})");
+    check("große vorhandene Nummern bleiben exakt und blockieren nichts",
+          database_free_id(11, huge_ids.find("common_events")) == "1" &&
+          json_write(huge_ids).find("9007199254740993") != std::string::npos);
+    JsonValue fresh = database_default_entry(11, nullptr);
+    check("neues gemeinsames Event hat Nummer, Namen und leere Befehlsliste",
+          fresh.find("id")->is_int && fresh.find("id")->integer_text() == "1" &&
+          fresh.find("name")->str == "ereignis_1" &&
+          fresh.find("trigger")->str == "none" &&
+          fresh.find("commands")->is_arr() && fresh.find("commands")->arr.empty());
+    check("neue Vorgaben erzeugen keine unbekannten Zusatzfelder",
+          database_default_entry(3, nullptr).obj.size() == database_area_fields(3).size());
+
+    // Listenbeschriftungen (portabel, damit CI sie prüfen kann).
+    check("ungültiger Eintrag wird als solcher benannt",
+          database_list_label(0, 0, JsonValue::make_num(5, true)) == "1. [ungültiger Eintrag]");
+    check("Heldenzeile nennt die Klasse",
+          database_list_label(0, 0, json_parse(R"({"name":"Arik","class":"Krieger"})")) == "1. Arik (Krieger)");
+    check("Truppenzeile zählt die Gegner",
+          database_list_label(7, 2, json_parse(R"({"name":"Waldweg","enemies":["goblin","wolf"]})")) ==
+          "3. Waldweg (2 Gegner)");
+    check("Common-Event-Zeile nennt Auslöser und Befehlszahl",
+          database_list_label(11, 0, json_parse(R"({"name":"hinweis","trigger":"autorun","commands":[{},{}]})")) ==
+          "1. hinweis [autorun, 2 Befehle]");
+    check("fehlende Werte ergeben Platzhalter statt Absturz",
+          database_list_label(6, 0, JsonValue::make_obj()) == "1. ? (HP 0)");
+
+    // Auswahlwerte müssen zur Engine passen (Wortlaut aus battle.rb/party.rb).
+    check("Fertigkeitsarten und Ziele wie in der Engine",
+          database_skill_kinds() == std::vector<std::string>{"damage", "heal", "buff"} &&
+          database_skill_scopes() == std::vector<std::string>{"enemy", "ally", "self"});
+    check("Zustandsarten decken Gift, Regeneration, Wert-Boni und Restriction",
+          database_state_kinds().size() == 13 &&
+          database_choice_valid(database_area_fields(8)[2], "agi_down") &&
+          database_choice_valid(database_area_fields(8)[2], "sleep") &&
+          database_choice_valid(database_area_fields(8)[2], "silence") &&
+          database_choice_valid(database_area_fields(8)[2], "paralyze") &&
+          !database_choice_valid(database_area_fields(8)[2], "mp_up"));
+    check("Common-Event-Auslöser wie CommonEvents::TRIGGER",
+          database_common_triggers() == std::vector<std::string>{"none", "autorun", "parallel"});
+
+    // B5: Klassen/Waffen/Rüstungen wirken im Spiel. Der Katalog muss genau die
+    // Felder anbieten, die Combat.parameter/Party.change_equipment lesen.
+    {
+        auto hat_feld = [](int bereich, const char* schluessel) {
+            for (const DatabaseFieldSpec& spec : database_area_fields(bereich))
+                if (std::string(spec.key) == schluessel) return true;
+            return false;
+        };
+        check("B5: Klassen, Waffen und Rüstungen sind verdrahtet",
+              database_area(1).engine == DatabaseEngineState::Wired &&
+              database_area(4).engine == DatabaseEngineState::Wired &&
+              database_area(5).engine == DatabaseEngineState::Wired);
+        check("B5: Klassenfelder der Engine (position/weapons/armors)",
+              hat_feld(1, "position") && hat_feld(1, "weapons") && hat_feld(1, "armors"));
+        check("B5: Waffenfelder der Engine (atk/def/spi/agi/element_set)",
+              hat_feld(4, "atk") && hat_feld(4, "def") && hat_feld(4, "spi") &&
+              hat_feld(4, "agi") && hat_feld(4, "element_set"));
+        check("B5: Rüstungsfelder der Engine (slot/def/spi/agi/eva)",
+              hat_feld(5, "slot") && hat_feld(5, "def") && hat_feld(5, "spi") &&
+              hat_feld(5, "agi") && hat_feld(5, "eva"));
+        check("B5: Tilesets sind verdrahtet und pflegen texture/tile/splats",
+              database_area(10).engine == DatabaseEngineState::Wired &&
+              hat_feld(10, "texture") && hat_feld(10, "tile") && hat_feld(10, "splats"));
+        check("B5: alle 13 Register sind verdrahtet", [] {
+            for (int i = 0; i < DATABASE_AREA_COUNT; ++i)
+                if (database_area(i).engine != DatabaseEngineState::Wired) return false;
+            return true;
+        }());
+        check("B5: System-Register ist verdrahtet und nennt die Felder der Engine",
+              database_area(12).engine == DatabaseEngineState::Wired &&
+              database_area(12).kind == DatabaseAreaKind::Object &&
+              hat_feld(12, "party") && hat_feld(12, "title_bgm") &&
+              hat_feld(12, "battle_bgm") && hat_feld(12, "gameover_me") &&
+              hat_feld(12, "cursor_se") && hat_feld(12, "cancel_se"));
+        {
+            // words ist ein JSON-Objekt (Schlüssel -> Text), keine Liste: die
+            // Defaultscripts lesen daraus $data_system.words.<schluessel>.
+            bool words_json = false;
+            for (const DatabaseFieldSpec& spec : database_area_fields(12))
+                if (std::string(spec.key) == "words") words_json = spec.kind == DatabaseFieldKind::Json;
+            check("Lokalisierung: System pflegt die Begriffe als JSON-Objekt", words_json);
+        }
+        check("B5: Animationen sind verdrahtet und pflegen frames/duration/se",
+              database_area(9).engine == DatabaseEngineState::Wired &&
+              hat_feld(9, "frames") && hat_feld(9, "duration") &&
+              hat_feld(9, "position") && hat_feld(9, "se") && hat_feld(9, "sheet"));
+        check("B5: Kampfpositionen und Rüstungsplätze wie in der Engine",
+              database_positions() == std::vector<std::string>{"front", "middle", "back"} &&
+              database_armor_slots() ==
+                  std::vector<std::string>{"shield", "head", "body", "accessory"});
+        bool hinweise_ok = true;
+        for (int i = 0; i < DATABASE_AREA_COUNT; ++i) {
+            const DatabaseArea& area = database_area(i);
+            if (area.engine != DatabaseEngineState::Wired) continue;
+            const std::string hinweis = area.hint;
+            if (hinweis.find("noch nicht") != std::string::npos ||
+                hinweis.find("noch ohne Wirkung") != std::string::npos) hinweise_ok = false;
+        }
+        check("B5: verdrahtete Register versprechen keine fehlende Wirkung mehr", hinweise_ok);
+    }
+
+    // Echte Demo-Datenbank: alle nicht optionalen Felder kommen wirklich vor.
+    std::string data;
+    if (datei_lesen(wurzel + "/game/data/database.json", data)) {
+        const JsonValue demo = json_parse(data);
+        bool covered = true, wired_present = true;
+        for (int i = 0; i < DATABASE_AREA_COUNT; ++i) {
+            const DatabaseArea& area = database_area(i);
+            if (area.engine != DatabaseEngineState::Wired) continue;
+            const JsonValue* list = demo.find(area.key);
+            // B5: System ist ein Einzeldatensatz, alle anderen sind Listen.
+            if (area.kind == DatabaseAreaKind::Object) {
+                if (!list || !list->is_obj() || list->obj.empty()) { wired_present = false; continue; }
+                for (const DatabaseFieldSpec& spec : database_area_fields(i)) {
+                    if (spec.optional) continue;
+                    if (!list->find(spec.key)) covered = false;
+                }
+                continue;
+            }
+            if (!list || !list->is_arr() || list->arr.empty()) { wired_present = false; continue; }
+            for (const DatabaseFieldSpec& spec : database_area_fields(i)) {
+                if (spec.optional) continue;
+                bool found = false;
+                for (const JsonValue& entry : list->arr)
+                    if (entry.is_obj() && entry.find(spec.key)) { found = true; break; }
+                if (!found) covered = false;
+            }
+        }
+        check("verdrahtete Register sind in der Demo vorhanden", wired_present);
+        check("Katalogfelder der verdrahteten Register editieren echte Daten", covered);
+    } else {
+        check("Demo-Datenbank für den Register-Test lesbar", false);
+    }
+}
+
+// Etappe 41: Auswahlfelder, JSON-Felder und der System-Einzeldatensatz.
+void database_area_form_tests() {
+    using namespace rune::editor;
+    std::printf("== Editor: F9-Auswahl-, JSON- und System-Felder (Etappe 41) ==\n");
+
+    const std::vector<DatabaseFieldSpec> skills = database_area_fields(2);
+    JsonValue root = json_parse(R"({"gold":10,"skills":[{"id":"feuer","name":"Feuer","kind":"damage","scope":"enemy","mp":6,"power":16,"state":"","state_rate":1.0,"turns":3,"desc":"alt","extra":7}]})");
+    const std::string original = json_write(root);
+    const JsonValue* entry = &root.find("skills")->arr[0];
+    DatabaseForm before = database_form_read(root, entry, skills);
+    DatabaseForm after = before;
+    after.fields[2] = "heal";
+    DatabaseEdit edit = database_form_prepare(root, entry, skills, before, after);
+    check("Auswahlfeld nimmt einen erlaubten Wert an",
+          edit.ok && edit.entry_changed && !edit.replaces_invalid &&
+          database_form_commit(root, "skills", 0, edit) &&
+          root.find("skills")->arr[0].find("kind")->str == "heal");
+    check("Zusatzdaten des Eintrags bleiben beim Auswahlwechsel erhalten",
+          root.find("skills")->arr[0].find("extra")->number() == 7.0);
+
+    before = database_form_read(root, &root.find("skills")->arr[0], skills);
+    after = before;
+    after.fields[3] = "everyone";
+    edit = database_form_prepare(root, &root.find("skills")->arr[0], skills, before, after);
+    const std::string guarded = json_write(root);
+    check("unbekannter Auswahlwert wird abgelehnt und ändert nichts",
+          !edit.ok && edit.field == "scope" &&
+          edit.error.find("enemy/ally/self") != std::string::npos &&
+          !database_form_commit(root, "skills", 0, edit) && json_write(root) == guarded);
+
+    JsonValue legacy = json_parse(R"({"skills":[{"id":"x","kind":"uralt","scope":"enemy"}]})");
+    const std::vector<DatabaseFieldSpec> two = { database_choice("kind", "Art", database_skill_kinds()) };
+    DatabaseForm was = database_form_read(legacy, &legacy.find("skills")->arr[0], two);
+    DatabaseEdit untouched = database_form_prepare(legacy, &legacy.find("skills")->arr[0], two, was, was);
+    check("unbekannter Altwert bleibt ohne Änderung stehen",
+          untouched.ok && !untouched.changed && legacy.find("skills")->arr[0].find("kind")->str == "uralt");
+    DatabaseForm now = was;
+    now.fields[0] = "buff";
+    DatabaseEdit replaced = database_form_prepare(legacy, &legacy.find("skills")->arr[0], two, was, now);
+    check("Ersetzen eines unbekannten Altwerts fragt nach", replaced.ok && replaced.replaces_invalid);
+
+    // JSON-Feld: Befehle gemeinsamer Events.
+    const std::vector<DatabaseFieldSpec> common = database_area_fields(11);
+    JsonValue events = json_parse(R"({"common_events":[{"id":1,"name":"hinweis","trigger":"none","commands":[{"cmd":"text","lines":["Hallo"]}]}]})");
+    const JsonValue* ce = &events.find("common_events")->arr[0];
+    DatabaseForm cbefore = database_form_read(events, ce, common);
+    JsonValue probe;
+    check("Befehlsliste wird als JSON angezeigt",
+          cbefore.fields[4].find("\"cmd\": \"text\"") != std::string::npos &&
+          database_json_parse(cbefore.fields[4], probe) && probe.is_arr());
+    DatabaseForm cafter = cbefore;
+    cafter.fields[4] = "[{\"cmd\":\"text\",\"lines\":[\"Neu\"]},{\"cmd\":\"wait\",\"frames\":10}]";
+    DatabaseEdit cedit = database_form_prepare(events, ce, common, cbefore, cafter);
+    check("geänderte Befehlsliste wird übernommen",
+          cedit.ok && database_form_commit(events, "common_events", 0, cedit) &&
+          events.find("common_events")->arr[0].find("commands")->arr.size() == 2);
+    cbefore = database_form_read(events, &events.find("common_events")->arr[0], common);
+    cafter = cbefore;
+    cafter.fields[4] = "[{\"cmd\":]";
+    const std::string events_guarded = json_write(events);
+    cedit = database_form_prepare(events, &events.find("common_events")->arr[0], common, cbefore, cafter);
+    check("kaputtes JSON ändert die Befehlsliste nicht",
+          !cedit.ok && cedit.field == "commands" && json_write(events) == events_guarded);
+    cafter.fields[4] = "\"nur Text\"";
+    check("JSON-Feld verlangt Liste oder Objekt",
+          !database_form_prepare(events, &events.find("common_events")->arr[0], common, cbefore, cafter).ok);
+    cafter.fields[4] = database_lines_lf("[\r\n  {\"cmd\":\"text\"}\r\n]");
+    check("CRLF aus dem Mehrzeiler wird zu LF normalisiert",
+          database_form_prepare(events, &events.find("common_events")->arr[0], common, cbefore, cafter).ok);
+    JsonValue broken = json_parse(R"({"common_events":[{"id":1,"commands":"kaputt"}]})");
+    DatabaseForm bwas = database_form_read(broken, &broken.find("common_events")->arr[0], common);
+    check("nicht darstellbare Befehlsliste wird gesperrt angezeigt",
+          bwas.fields[4] == "[ungültig]" &&
+          !database_json_representable(broken.find("common_events")->arr[0].find("commands")));
+    DatabaseForm bnow = bwas;
+    bnow.fields[4] = "[]";
+    check("Ersetzen einer kaputten Befehlsliste fragt nach",
+          database_form_prepare(broken, &broken.find("common_events")->arr[0], common, bwas, bnow).replaces_invalid);
+
+    // System: ein Datensatz, keine Liste.
+    const std::vector<DatabaseFieldSpec> system = database_area_fields(12);
+    JsonValue plain = json_parse(R"({"gold":120,"actors":[{"id":"arik","name":"Arik"}]})");
+    const std::string plain_text = json_write(plain);
+    DatabaseForm swas = database_form_read(plain, plain.find("system"), system);
+    DatabaseEdit sedit = database_system_prepare(plain, plain.find("system"), system, swas, swas);
+    check("fehlendes System entsteht nicht durch blosses Ansehen",
+          sedit.ok && !sedit.changed && !plain.find("system") &&
+          database_system_commit(plain, "system", sedit) && json_write(plain) == plain_text);
+    DatabaseForm snow = swas;
+    snow.fields[0] = "arik, mira";
+    snow.fields[1] = "bgm/titel";
+    sedit = database_system_prepare(plain, plain.find("system"), system, swas, snow);
+    check("Systemfelder legen den Datensatz gezielt an",
+          sedit.ok && sedit.entry_changed && database_system_commit(plain, "system", sedit) &&
+          plain.find("system")->find("party")->arr.size() == 2 &&
+          plain.find("system")->find("title_bgm")->str == "bgm/titel" &&
+          plain.find("gold")->number() == 120.0 &&
+          plain.find("actors")->arr[0].find("name")->str == "Arik");
+    check("nicht geänderte Systemfelder entstehen nicht",
+          !plain.find("system")->find("battle_bgm") && plain.find("system")->obj.size() == 2);
+
+    JsonValue kept = json_parse(R"({"system":{"title_bgm":"alt","fremd":{"tief":[1,2]}}})");
+    DatabaseForm kwas = database_form_read(kept, kept.find("system"), system);
+    DatabaseForm know = kwas;
+    know.fields[1] = "bgm/neu";
+    DatabaseEdit kedit = database_system_prepare(kept, kept.find("system"), system, kwas, know);
+    check("System ändert nur das bearbeitete Feld und behält Zusatzdaten",
+          kedit.ok && database_system_commit(kept, "system", kedit) &&
+          kept.find("system")->find("title_bgm")->str == "bgm/neu" &&
+          kept.find("system")->find("fremd")->find("tief")->arr.size() == 2);
+
+    JsonValue bad_system = json_parse(R"({"system":"kaputt","gold":5})");
+    DatabaseForm bad_was = database_form_read(bad_system, bad_system.find("system"), system);
+    DatabaseEdit bad_same = database_system_prepare(bad_system, bad_system.find("system"), system, bad_was, bad_was);
+    check("kaputtes System bleibt ohne Änderung stehen",
+          bad_same.ok && !bad_same.changed && bad_system.find("system")->str == "kaputt");
+    DatabaseForm bad_now = bad_was;
+    bad_now.fields[1] = "bgm/titel";
+    DatabaseEdit bad_edit = database_system_prepare(bad_system, bad_system.find("system"), system, bad_was, bad_now);
+    check("kaputtes System wird nur nach Rückfrage ersetzt",
+          bad_edit.ok && bad_edit.replaces_invalid &&
+          database_system_commit(bad_system, "system", bad_edit) &&
+          bad_system.find("system")->is_obj() && bad_system.find("gold")->number() == 5.0);
+
+    JsonValue transaction = json_parse(R"({"system":{"cursor_se":"klick"}})");
+    DatabaseForm twas = database_form_read(transaction, transaction.find("system"), system);
+    DatabaseForm tnow = twas;
+    tnow.fields[4] = "klick2";
+    tnow.gold = "kein Gold";
+    const std::string transaction_text = json_write(transaction);
+    DatabaseEdit tedit = database_system_prepare(transaction, transaction.find("system"), system, twas, tnow);
+    check("Fehler in Gold verwirft auch die Systemänderung",
+          !tedit.ok && tedit.gold_error && !tedit.entry_changed &&
+          !database_system_commit(transaction, "system", tedit) &&
+          json_write(transaction) == transaction_text);
+}
+
+// Etappe 41: Geometrie des neuen F9-Fensters (zwei Spalten, großes JSON-Feld).
+// B5: „Change Maximum" — Listenlänge setzen (XP-Verhalten), portabel.
+void database_resize_tests() {
+    using namespace rune::editor;
+    std::printf("== Editor: F9 Change Maximum (Listenlänge) ==\n");
+    const int actors = database_area_index("actors");
+    JsonValue arr = json_parse(R"([{"id":"held_1","name":"A"},{"id":"held_2","name":"B"}])");
+    DatabaseResizePlan p = database_resize_list(actors, arr, 5);
+    check("Change Maximum: 2->5 fügt drei hinzu", p.ok && p.added == 3 && p.removed == 0 && arr.arr.size() == 5);
+    check("alte Einträge bleiben beim Wachsen",
+          arr.arr[0].find("name")->str == "A" && arr.arr[1].find("name")->str == "B");
+    bool unique = true;
+    for (size_t i = 0; i < arr.arr.size(); ++i)
+        for (size_t j = i + 1; j < arr.arr.size(); ++j)
+            if (arr.arr[i].find("id")->str == arr.arr[j].find("id")->str) unique = false;
+    check("neue IDs sind eindeutig", unique);
+    check("neue Einträge haben Vorgaben (Name gesetzt)",
+          arr.arr[2].find("name") && !arr.arr[2].find("name")->str.empty());
+    p = database_resize_list(actors, arr, 2);
+    check("Change Maximum: 5->2 entfernt drei", p.ok && p.removed == 3 && p.added == 0 && arr.arr.size() == 2);
+    p = database_resize_list(actors, arr, 2);
+    check("gleiche Anzahl ändert nichts", p.ok && p.added == 0 && p.removed == 0 && arr.arr.size() == 2);
+    p = database_resize_list(actors, arr, 0);
+    check("auf 0 leert die Liste", p.ok && arr.arr.empty());
+    p = database_resize_list(actors, arr, -4);
+    check("negative Anzahl wird zu 0", p.ok && p.new_count == 0 && arr.arr.empty());
+    JsonValue not_arr = JsonValue::make_obj();
+    p = database_resize_list(actors, not_arr, 5);
+    check("Nicht-Liste bleibt unberührt", !p.ok && not_arr.is_obj());
+    check("Obergrenze ist 9999", DB_LIST_MAX == 9999);
+    // B5: Auswahlfelder (Choice) werden als Dropdown gezeigt — jedes braucht Werte.
+    bool choice_ready = true;
+    int choice_fields = 0;
+    for (int a = 0; a < DATABASE_AREA_COUNT; ++a)
+        for (const DatabaseFieldSpec& f : database_area_fields(a))
+            if (f.kind == DatabaseFieldKind::Choice) {
+                ++choice_fields;
+                if (f.choices.empty()) choice_ready = false;
+            }
+    check("Auswahlfelder bieten Dropdown-Werte", choice_ready && choice_fields >= 6);
+}
+
+void database_duplicate_tests() {
+    using namespace rune::editor;
+    std::printf("== Editor: F9 Kopieren (Eintrag duplizieren) ==\n");
+    const int actors = database_area_index("actors");
+    JsonValue arr = json_parse(R"([{"id":"held_1","name":"A","hp":100},{"id":"held_2","name":"B"}])");
+    JsonValue copy;
+    check("Kopieren: gültiger Eintrag", database_duplicate_entry(actors, &arr, 0, copy));
+    check("Kopieren: neue freie ID", copy.find("id") && copy.find("id")->str == "held_3");
+    check("Kopieren: Name mit Zusatz", copy.find("name") && copy.find("name")->str == "A (Kopie)");
+    check("Kopieren: Zusatzfelder bleiben", copy.find("hp") && copy.find("hp")->integer_text() == "100");
+    check("Kopieren: Quelle unverändert", arr.arr[0].find("name")->str == "A" && arr.arr.size() == 2);
+    // Numerische IDs (Common Events) bleiben numerisch.
+    const int ce = database_area_index("common_events");
+    JsonValue numbered = json_parse(R"([{"id":1,"name":"Eins"},{"id":2,"name":"Zwei"}])");
+    JsonValue ncopy;
+    check("Kopieren: numerische ID frei", database_duplicate_entry(ce, &numbered, 1, ncopy) &&
+          ncopy.find("id") && ncopy.find("id")->is_num() && ncopy.find("id")->integer_text() == "3");
+    // Ungültige Fälle lassen out unberührt und liefern false.
+    JsonValue untouched = JsonValue::make_str("x");
+    check("Kopieren: Index zu groß", !database_duplicate_entry(actors, &arr, 9, untouched));
+    check("Kopieren: negativer Index", !database_duplicate_entry(actors, &arr, -1, untouched));
+    check("Kopieren: keine Liste", !database_duplicate_entry(actors, nullptr, 0, untouched));
+    JsonValue not_arr = JsonValue::make_obj();
+    check("Kopieren: Objekt statt Liste", !database_duplicate_entry(actors, &not_arr, 0, untouched));
+    check("Kopieren: out bleibt bei Fehler", untouched.is_str() && untouched.str == "x");
+    JsonValue scalar = json_parse(R"([42])");
+    check("Kopieren: Nicht-Objekt-Eintrag", !database_duplicate_entry(actors, &scalar, 0, untouched));
+}
+
+void database_numbered_tests() {
+    using namespace rune::editor;
+    std::printf("== Editor: F9 Register Schalter/Variablen (999 Nummern) ==\n");
+    // Die 13 XP-Register bleiben unverändert; die zwei neuen folgen danach.
+    check("XP-Katalog bleibt bei 13 Registern", DATABASE_AREA_COUNT == 13);
+    check("Schalter/Variablen liegen hinter XP", DB_TAB_SWITCHES == 13 && DB_TAB_VARIABLES == 14 && DB_TAB_COUNT == 15);
+    check("nummerierte Register erkannt", database_numbered_tab(13) && database_numbered_tab(14));
+    check("XP-Register sind nicht nummeriert", !database_numbered_tab(0) && !database_numbered_tab(12));
+    check("außerhalb kein nummeriertes Register", !database_numbered_tab(15) && !database_numbered_tab(-1));
+    check("Schlüssel der Register", std::string(database_numbered_key(13)) == "switches" &&
+          std::string(database_numbered_key(14)) == "variables");
+    check("Beschriftung der Register", std::string(database_numbered_label(13)) == "Schalter" &&
+          std::string(database_numbered_label(14)) == "Variablen");
+
+    NumberedRegistry reg;
+    check("leeres Register: 0 benannt", database_numbered_named_count(reg) == 0);
+    NumberedRenameResult r = database_numbered_rename(reg, 101, "Tor_Offen");
+    check("Umbenennen gelingt", r.ok && r.changed && reg.name_of(101) == "Tor_Offen");
+    check("benannt gezählt", database_numbered_named_count(reg) == 1);
+    r = database_numbered_rename(reg, 101, "Tor_Offen");
+    check("gleicher Name: keine Änderung", r.ok && !r.changed);
+    // Ein Name darf nur einer Nummer gehören (Engine adressiert über den Namen).
+    r = database_numbered_rename(reg, 202, "Tor_Offen");
+    check("doppelter Name abgelehnt", !r.ok && !r.changed && reg.name_of(202).empty());
+    check("Fehler nennt die belegte Nummer", r.error.find("101") != std::string::npos);
+    r = database_numbered_rename(reg, 202, "  Quest_Phase  ");
+    check("Name wird getrimmt", r.ok && r.changed && reg.name_of(202) == "Quest_Phase");
+    r = database_numbered_rename(reg, 202, "   ");
+    check("leerer Name macht unbenannt", r.ok && r.changed && reg.name_of(202).empty());
+    check("Zählung nach Löschen", database_numbered_named_count(reg) == 1);
+    r = database_numbered_rename(reg, 0, "X");
+    check("Nummer 0 ungültig", !r.ok);
+    r = database_numbered_rename(reg, 1000, "X");
+    check("Nummer 1000 ungültig", !r.ok);
+    r = database_numbered_rename(reg, 5, "a\nb");
+    check("mehrzeiliger Name abgelehnt", !r.ok && reg.name_of(5).empty());
+    // Roundtrip über die Persistenz (Objekt id->Name).
+    const JsonValue saved = reg.to_json();
+    NumberedRegistry back = NumberedRegistry::from_json(&saved);
+    check("Roundtrip erhält Namen", back.name_of(101) == "Tor_Offen" &&
+          database_numbered_named_count(back) == 1);
+}
+
+void tileset_layout_tests() {
+    using namespace rune::editor;
+    std::printf("== Editor: F7 Tileset-Inhaltsfläche (scrollbar/resizable) ==\n");
+    // B7: Rechts steht jetzt die XP-Rasterspalte (endet bei x=988).
+    check("Inhaltsfläche mit Rand", TILESET_CLIENT_WIDTH == 1000 && TILESET_CLIENT_HEIGHT == 478);
+    // Der alte feste Rahmen war zu schmal: die Flächenliste endet bei x=700.
+    check("alter Rahmen hätte abgeschnitten", TILESET_CONTENT_RIGHT > TILESET_LEGACY_WINDOW_WIDTH);
+    check("Flächenliste passt (540+160)", tileset_control_fits(540 + 160, 36 + 240));
+    check("Texturliste passt (12+180)", tileset_control_fits(12 + 180, 36 + 380));
+    check("Übernehmen passt (410+28)", tileset_control_fits(205 + 150, 410 + 28));
+    check("Schließen passt", tileset_control_fits(375 + 100, 410 + 28));
+    check("Fläche entfernen passt", tileset_control_fits(540 + 120, 394 + 26));
+    check("Projektextur speichern passt", tileset_control_fits(335 + 190, 376 + 26));
+    check("außerhalb wird abgelehnt", !tileset_control_fits(TILESET_CLIENT_WIDTH + 1, 10));
+    check("unterhalb wird abgelehnt", !tileset_control_fits(10, TILESET_CLIENT_HEIGHT + 1));
+    check("negative Kanten abgelehnt", !tileset_control_fits(-1, 10) && !tileset_control_fits(10, -1));
+    // B7: jede Kante der neuen XP-Rasterspalte muss in die Inhaltsfläche passen.
+    check("B7 Raster-Vorschau passt (716+272)", tileset_control_fits(716 + 272, 62 + 224));
+    check("B7 Infozeile passt", tileset_control_fits(716 + 272, 290 + 32));
+    check("B7 Bildwahl passt", tileset_control_fits(716 + 160, 34 + 24));
+    check("B7 Kachelgröße passt", tileset_control_fits(790 + 60, 322 + 24));
+    check("B7 Terrain-Tag passt", tileset_control_fits(936 + 52, 322 + 24));
+    check("B7 Tag setzen passt", tileset_control_fits(716 + 100, 350 + 24));
+    check("B7 Tileset speichern passt", tileset_control_fits(824 + 164, 350 + 24));
+    check("B7 Übergangsfeld passt", tileset_control_fits(802 + 50, 380 + 24));
+    check("B7 Hinweistext passt", tileset_control_fits(858 + 130, 384 + 20));
+}
+
+void script_syntax_tests() {
+    using namespace rune::editor;
+    std::printf("== Editor: F11 Syntaxfarben (RGSS-Tokenizer) ==\n");
+    using K = ScriptTokenKind;
+    const auto at = [](const std::vector<ScriptToken>& t, std::size_t pos) {
+        for (const ScriptToken& k : t)
+            if (pos >= k.start && pos < k.start + k.length) return k.kind;
+        return K::Plain;
+    };
+    const auto len_at = [](const std::vector<ScriptToken>& t, std::size_t pos) -> std::size_t {
+        for (const ScriptToken& k : t)
+            if (pos >= k.start && pos < k.start + k.length) return k.length;
+        return 0;
+    };
+
+    std::vector<ScriptToken> t = script_tokenize("def foo");
+    check("def ist Schlüsselwort", at(t, 0) == K::Keyword && len_at(t, 0) == 3);
+    check("Methodenname bleibt schlicht", at(t, 4) == K::Plain);
+    t = script_tokenize("class Scene_Map");
+    check("class ist Schlüsselwort", at(t, 0) == K::Keyword);
+    check("Klassenname ist Konstante", at(t, 6) == K::Constant);
+    t = script_tokenize("x = 42 # Rest");
+    check("Zahl erkannt", at(t, 4) == K::Number && len_at(t, 4) == 2);
+    check("Kommentar bis Zeilenende", at(t, 7) == K::Comment && len_at(t, 7) == 6);
+    t = script_tokenize("a = 1\nb = 2");
+    check("Kommentar endet an der Zeile", script_tokenize("# nur\nx").size() == 1);
+    check("zweite Zeile unabhängig", at(t, 10) == K::Number);
+
+    // Strings: Escapes und # im String sind kein Kommentar.
+    t = script_tokenize("s = \"a\\\"b # c\"");
+    check("String mit Escape", at(t, 4) == K::String);
+    check("Raute im String ist kein Kommentar", at(t, 10) == K::String);
+    t = script_tokenize("s = 'x'");
+    check("einfacher String", at(t, 4) == K::String && len_at(t, 4) == 3);
+    check("String darf über Zeilen gehen", at(script_tokenize("\"a\nb\""), 2) == K::String);
+
+    // Zahlenformen.
+    check("Hexzahl", len_at(script_tokenize("0xFF"), 0) == 4);
+    check("Unterstrich in Zahl", len_at(script_tokenize("1_000"), 0) == 5);
+    check("Kommazahl", len_at(script_tokenize("1.5"), 0) == 3);
+    check("Exponent", len_at(script_tokenize("2e3"), 0) == 3);
+    t = script_tokenize("1.times");
+    check("Punkt vor Methode gehört nicht zur Zahl", len_at(t, 0) == 1 && at(t, 2) == K::Plain);
+
+    // Symbole, Scope, Ternär.
+    check("Symbol erkannt", at(script_tokenize(":ready"), 0) == K::Symbol);
+    t = script_tokenize("A::B");
+    check("Scope ist kein Symbol", at(t, 1) == K::Plain && at(t, 3) == K::Constant);
+    check("Ternär-Doppelpunkt ist kein Symbol", at(script_tokenize("a ? b : c"), 6) == K::Plain);
+
+    // Variablen.
+    t = script_tokenize("$game_player.hp");
+    check("globale Variable", at(t, 0) == K::Global && len_at(t, 0) == 12);
+    check("Instanzvariable", at(script_tokenize("@hp"), 0) == K::Instance);
+    check("Klassenvariable", len_at(script_tokenize("@@count"), 0) == 7);
+    check("defined? als Schlüsselwort", at(script_tokenize("defined?(x)"), 0) == K::Keyword);
+
+    // Blockkommentar =begin/=end.
+    t = script_tokenize("=begin\nx = 1\n=end\ny = 2");
+    check("=begin eröffnet Blockkommentar", at(t, 0) == K::Comment);
+    check("Code im Block bleibt Kommentar", at(t, 8) == K::Comment);
+    check("nach =end wieder Code", at(t, 22) == K::Number);
+    check("=begin mitten in der Zeile ist keiner", at(script_tokenize("x =begin"), 2) == K::Plain);
+
+    // Invarianten über einem grösseren Beispiel: geordnet, überlappungsfrei, im Text.
+    const std::string sample =
+        "class Scene_Test < Scene_Base\n"
+        "  # Kommentar\n"
+        "  def initialize\n"
+        "    @hp = 100\n"
+        "    $game_party.add(:item, 1.5)\n"
+        "    super\n"
+        "  end\n"
+        "end\n";
+    t = script_tokenize(sample);
+    bool ordered = true, inside = true;
+    std::size_t prev_end = 0;
+    for (const ScriptToken& k : t) {
+        if (k.start < prev_end) ordered = false;
+        if (k.length == 0 || k.start + k.length > sample.size()) inside = false;
+        prev_end = k.start + k.length;
+    }
+    check("Bereiche geordnet und überlappungsfrei", ordered);
+    check("Bereiche liegen im Text", inside);
+    check("Tokenizer verändert den Text nicht", sample.find("$game_party.add(:item, 1.5)") != std::string::npos);
+
+    // Palette: jede Art hat eine eigene Farbe, schlicht ist Schwarz.
+    const K kinds[] = { K::Keyword, K::Comment, K::String, K::Number, K::Symbol, K::Constant, K::Global, K::Instance };
+    bool distinct = true;
+    for (std::size_t a = 0; a < 8; ++a) {
+        if (script_colorref(kinds[a]) == script_colorref(K::Plain)) distinct = false;
+        for (std::size_t b = a + 1; b < 8; ++b)
+            if (script_colorref(kinds[a]) == script_colorref(kinds[b])) distinct = false;
+    }
+    check("Palette: eigene Farbe je Art", distinct);
+    check("schlicht ist Schwarz", script_colorref(K::Plain) == 0);
+    check("COLORREF-Layout (BBGGRR)", script_colorref(K::Keyword) == 200UL << 16);
+
+    // Sehr grosse Skripte werden nicht gefärbt (Editor bleibt flüssig).
+    check("kleine Skripte werden gefärbt", script_highlight_worthwhile(4096));
+    check("Grenze wird gefärbt", script_highlight_worthwhile(SCRIPT_HIGHLIGHT_MAX));
+    check("riesige Skripte bleiben schlicht", !script_highlight_worthwhile(SCRIPT_HIGHLIGHT_MAX + 1));
+    check("leerer Text liefert keine Bereiche", script_tokenize("").empty());
+
+    // UTF-16-Umsetzung: RichEdit zählt Codeeinheiten, der Tokenizer Bytes.
+    const auto to_u8 = [](const std::u16string& w) {
+        std::string s;
+        for (std::size_t i = 0; i < w.size(); ++i) {
+            unsigned int c = w[i];
+            if (c >= 0xD800u && c <= 0xDBFFu && i + 1 < w.size()) {
+                const unsigned int lo = w[i + 1];
+                if (lo >= 0xDC00u && lo <= 0xDFFFu) {
+                    c = 0x10000u + ((c - 0xD800u) << 10) + (lo - 0xDC00u);
+                    ++i;
+                }
+            }
+            const auto put = [&s](unsigned int v) { s.push_back(static_cast<char>(v & 0xFFu)); };
+            if (c < 0x80u) put(c);
+            else if (c < 0x800u) { put(0xC0u | (c >> 6)); put(0x80u | (c & 0x3Fu)); }
+            else if (c < 0x10000u) { put(0xE0u | (c >> 12)); put(0x80u | ((c >> 6) & 0x3Fu)); put(0x80u | (c & 0x3Fu)); }
+            else { put(0xF0u | (c >> 18)); put(0x80u | ((c >> 12) & 0x3Fu));
+                   put(0x80u | ((c >> 6) & 0x3Fu)); put(0x80u | (c & 0x3Fu)); }
+        }
+        return s;
+    };
+    const auto roundtrip = [&](const std::u16string& w) {
+        return script_tokens_utf16(w, script_tokenize(to_u8(w)));
+    };
+    std::vector<ScriptToken> w16 = roundtrip(u"x = 42");
+    check("UTF-16 ohne Umlaute deckungsgleich", w16.size() == 1 && w16[0].start == 4 && w16[0].length == 2);
+    // "ä" ist 2 Bytes, aber eine UTF-16-Einheit — die Zahl darf nicht wandern.
+    w16 = roundtrip(u"# äöüß\nx = 42");
+    check("Umlaute verschieben die Zahl nicht", w16.size() == 2 && w16[1].start == 11 &&
+          w16[1].length == 2 && w16[1].kind == K::Number);
+    // "# äöüß" sind 6 UTF-16-Einheiten, aber 10 UTF-8-Bytes.
+    check("Kommentar mit Umlauten korrekt begrenzt", w16[0].start == 0 && w16[0].length == 6);
+    // Ein Emoji ist 4 Bytes und ZWEI UTF-16-Einheiten (Surrogatpaar).
+    w16 = roundtrip(u"# \U0001F600\nx = 7");
+    check("Surrogatpaar korrekt übersetzt", w16.size() == 2 && w16[1].start == 9 && w16[1].length == 1);
+    // "\"ä\"" sind 3 UTF-16-Einheiten, aber 4 UTF-8-Bytes.
+    check("Umlaut im String", roundtrip(u"s = \"ä\"")[0].length == 3);
+    check("leere Umsetzung bleibt leer", script_tokens_utf16(u"", script_tokenize("")).empty());
+
+    std::printf("== Editor: F11 Vervollständigung (Strg+Leertaste) ==\n");
+    check("eindeutiges Präfix wird ganz ergänzt", script_complete("attr_a") == "attr_accessor");
+    check("mehrere Treffer ergeben nur den gemeinsamen Anfang", script_complete("attr_") == "attr_");
+    check("Groß/Klein ist egal", script_complete("CL") == "class");
+    check("RGSS-Globalvariable wird ergänzt", script_complete("$game_pla") == "$game_player");
+    check("unbekanntes Präfix bleibt leer", script_complete("xyz").empty());
+    check("leeres Präfix bleibt leer", script_complete("").empty());
+}
+
+void script_search_tests() {
+    using namespace rune::editor;
+    std::printf("== Editor: F11 Suche über alle Scripts ==\n");
+
+    // Zeile/Spalte und die Umsetzung in die CRLF-Anzeige des Edit-Felds.
+    const std::string code = "def a\n  puts 1\nend\n";
+    ScriptSearchResult r = script_search_all(JsonValue(), "");
+    check("leerer Suchbegriff sucht nicht", r.hits.empty() && r.total == 0);
+    ScriptSearchResult one;
+    script_search_code(code, "puts", 0, one);
+    check("Treffer gefunden", one.hits.size() == 1 && one.total == 1);
+    check("Byte-Offset stimmt", one.hits[0].offset == 8);
+    check("Zeile und Spalte stimmen", one.hits[0].line == 2 && one.hits[0].column == 3);
+    check("Ausschnitt ist die Trefferzeile", one.hits[0].snippet == "puts 1");
+    check("Sprungposition in der Anzeige", script_display_offset(code, 8) == 9);
+
+    // Umlaute: 2 Bytes, aber eine Einheit — Spalte und Sprung dürfen nicht driften.
+    const std::string umlaut = "# ä\nx = 42";
+    ScriptSearchResult u;
+    script_search_code(umlaut, "42", 0, u);
+    check("Umlaut verschiebt die Spalte nicht", u.hits[0].line == 2 && u.hits[0].column == 5);
+    check("Umlaut verschiebt den Sprung nicht", script_display_offset(umlaut, 9) == 9);
+    // Ein Emoji zählt zwei UTF-16-Einheiten, genau wie im Edit-Feld.
+    ScriptSearchResult e;
+    script_search_code("\U0001F600x", "x", 0, e);
+    check("Emoji zählt zwei Spalten", e.hits[0].column == 3);
+    check("Emoji zählt zwei Einheiten beim Sprung", script_display_offset("\U0001F600x", 4) == 2);
+
+    // CRLF im gespeicherten Code bleibt CRLF (kein zusätzliches CR).
+    const std::string crlf = "a\r\nbb";
+    ScriptSearchResult c;
+    script_search_code(crlf, "bb", 0, c);
+    check("CRLF-Zeile gezählt", c.hits[0].line == 2 && c.hits[0].column == 1);
+    check("CRLF wird nicht doppelt umgebrochen", script_display_offset(crlf, 3) == 3);
+    check("CR gehört nicht zum Ausschnitt", script_search_position(crlf, 0).line_end == 1);
+
+    // Groß-/Kleinschreibung: dieselbe Regel wie F3 (ASCII, ignoriert).
+    ScriptSearchResult ci;
+    script_search_code("Def DEF def", "def", 0, ci);
+    check("Suche ignoriert Groß/klein wie F3", ci.total == 3);
+    ScriptSearchResult cs;
+    script_search_code("Def DEF def", "def", 0, cs, SCRIPT_SEARCH_MAX_HITS, true);
+    check("auf Wunsch case-sensitiv", cs.total == 1 && cs.hits[0].offset == 8);
+    ScriptSearchResult um;
+    script_search_code("Änderung änderung", "änderung", 0, um);
+    check("Umlaute werden bewusst nicht gefaltet", um.total == 1);
+
+    // Nicht überlappend — gleiche Regel wie beim Ersetzen.
+    ScriptSearchResult ov;
+    script_search_code("aaaaa", "aaa", 0, ov);
+    check("Treffer überlappen nicht", ov.total == 1);
+    ScriptSearchResult none;
+    script_search_code("abc", "abcd", 0, none);
+    check("zu langer Suchbegriff findet nichts", none.total == 0);
+
+    // Grenze: zählen ja, speichern nein.
+    ScriptSearchResult capped;
+    script_search_code("x x x x x", "x", 0, capped, 2);
+    check("Trefferliste begrenzt", capped.hits.size() == 2);
+    check("Gesamtzahl bleibt vollständig", capped.total == 5 && capped.truncated);
+
+    // Ausschnitt: Rand weg, lange Zeilen gekürzt, nie mitten im Zeichen.
+    ScriptSearchResult trim;
+    script_search_code("\t  def foo  \t", "def", 0, trim);
+    check("Ausschnitt ohne Rand-Leerzeichen", trim.hits[0].snippet == "def foo");
+    const std::string long_line = std::string(200, 'x') + "NEEDLE" + std::string(200, 'y');
+    ScriptSearchResult cut;
+    script_search_code(long_line, "needle", 0, cut);
+    check("lange Zeile gekürzt", cut.hits[0].snippet.size() < long_line.size());
+    check("Treffer bleibt im Ausschnitt sichtbar", cut.hits[0].snippet.find("NEEDLE") != std::string::npos);
+    const std::string broken = std::string(100, 'a') + "ä" + std::string(79, 'b') + "TARGET";
+    ScriptSearchResult align;
+    script_search_code(broken, "target", 0, align);
+    check("Ausschnitt schneidet kein Umlaut-Byte an", editor_valid_utf8(align.hits[0].snippet));
+    check("Ausschnitt beginnt am Zeichenanfang", align.hits[0].snippet.substr(0, 4) == "…b");
+
+    // Über das ganze Dokument, in beiden Wurzelformen.
+    const JsonValue doc = json_parse(R"({"scripts":[
+        {"name":"Alpha","code":"def a\n  puts 1\nend\n"},
+        {"name":"Beta","code":"# puts\nputs 2"},
+        {"name":"Gamma","code":"nichts"},
+        42
+    ]})");
+    ScriptSearchResult all = script_search_all(doc, "puts");
+    check("alle Scripts durchsucht", all.scripts == 4);
+    check("Treffer über Scriptgrenzen hinweg", all.total == 3 && all.hits.size() == 3);
+    check("Scriptindex stimmt", all.hits[0].script == 0 && all.hits[1].script == 1 && all.hits[2].script == 1);
+    check("zweiter Treffer in Zeile 2", all.hits[2].line == 2);
+    check("ungültiger Eintrag wirft nicht", all.hits[0].line == 2);
+    const JsonValue bare = json_parse(R"([{"name":"Alpha","code":"puts"}])");
+    check(" nackte Liste funktioniert", script_search_all(bare, "puts").total == 1);
+    check("fehlende Scriptliste liefert nichts", script_search_all(JsonValue::make_obj(), "puts").total == 0);
+    check("Suche verändert das Dokument nicht",
+          doc.find("scripts")->arr[0].find("code")->str == "def a\n  puts 1\nend\n");
+
+    check("Trefferzeile beschriftet", script_search_label(all.hits[0], "Alpha") ==
+          "001 Alpha  ·  Zeile 2  ·  puts 1");
+    check("namenloser Treffer beschriftet", script_search_label(all.hits[0], "").find("[namenlos]") != std::string::npos);
+    check("Position am Anfang", script_search_position(code, 0).line == 1 &&
+          script_search_position(code, 0).column == 1);
+    check("Position hinter dem Ende klemmt", script_search_position(code, 9999).line == 4);
+
+    // Trefferposition nach zwischenzeitlicher Bearbeitung: nicht daneben springen.
+    ScriptSearchHit stale;
+    stale.script = 0; stale.offset = 8; stale.length = 4;
+    check("unveränderter Treffer bleibt", script_search_relocate(code, stale, "puts") && stale.offset == 8);
+    ScriptSearchHit moved;
+    moved.script = 0; moved.offset = 8; moved.length = 4;
+    const std::string edited = "# neu\ndef a\n  puts 1\nend\n";
+    check("verschobener Treffer wird neu gefunden", script_search_relocate(edited, moved, "puts") &&
+          moved.offset == 14 && moved.line == 3);
+    ScriptSearchHit gone;
+    gone.script = 0; gone.offset = 8; gone.length = 4;
+    check("verschwundener Treffer meldet Fehlschlag", !script_search_relocate("nichts mehr", gone, "puts"));
+    ScriptSearchHit earlier;
+    earlier.script = 0; earlier.offset = 900; earlier.length = 4;
+    check("Treffer vor der alten Stelle wird genommen", script_search_relocate(code, earlier, "puts") &&
+          earlier.offset == 8);
+    check("leerer Suchbegriff springt nicht", !script_search_relocate(code, earlier, ""));
+}
+
+void script_replace_tests() {
+    using namespace rune::editor;
+    std::printf("== Editor: F11 Ersetzen über alle Scripts ==\n");
+
+    // Kern: nicht überlappend, Ersatz wird nicht erneut durchsucht.
+    std::size_t n = 0;
+    check("einfacher Ersatz", script_replace_text("a.b.c", ".", "_", n) == "a_b_c" && n == 2);
+    check("Ersatz enthält den Suchtext", script_replace_text("x", "x", "xx", n) == "xx" && n == 1);
+    check("leerer Ersatz löscht", script_replace_text("a-b-c", "-", "", n) == "abc" && n == 2);
+    check("Überlappung wie bei der Suche", script_replace_text("aaaaa", "aaa", "z", n) == "zaa" && n == 1);
+    check("Groß/klein wie F3 ignoriert", script_replace_text("Def DEF", "def", "x", n) == "x x" && n == 2);
+    check("case-sensitiv auf Wunsch", script_replace_text("Def DEF", "def", "x", n, true) == "Def DEF" && n == 0);
+    check("ohne Treffer unverändert", script_replace_text("abc", "z", "y", n) == "abc" && n == 0);
+    check("leerer Suchbegriff ersetzt nichts", script_replace_text("abc", "", "y", n) == "abc" && n == 0);
+    check("Umlaute bleiben heil", editor_valid_utf8(script_replace_text("ä ö ü", "ö", "oe", n)) && n == 1);
+
+    // Zeilenenden dürfen sich NICHT ändern — nur der Treffer wird ersetzt.
+    const std::string crlf_code = "def a\r\n  puts 1\r\nend\r\n";
+    const std::string crlf_done = script_replace_text(crlf_code, "puts", "print", n);
+    check("CRLF bleibt bytegleich erhalten", crlf_done == "def a\r\n  print 1\r\nend\r\n" && n == 1);
+    const std::string lf_code = "def a\n  puts 1\nend\n";
+    check("LF bleibt LF", script_replace_text(lf_code, "puts", "print", n) == "def a\n  print 1\nend\n");
+
+    // Plan und Anwendung über das Dokument.
+    const std::string doc_text = R"({"scripts":[
+        {"name":"Alpha","code":"puts 1\nputs 2"},
+        {"name":"Beta","code":"# puts"},
+        {"name":"Gamma","code":"nichts"},
+        {"name":"Locked","code":"puts 9","code":"puts 10"}
+    ]})";
+    const JsonValue doc = json_parse(doc_text);
+    const ScriptReplacePlan plan = script_replace_plan(doc, "puts", "print");
+    check("Plan zählt alle Ersetzungen", plan.replacements == 3);
+    check("Plan nennt betroffene Scripts", plan.affected.size() == 2);
+    check("Plan mit Namen und Zahl", plan.affected[0].name == "Alpha" && plan.affected[0].count == 2 &&
+          plan.affected[1].name == "Beta" && plan.affected[1].count == 1);
+    // Bei doppeltem code-Feld ist nur das erste lesbare Feld zählbar — gezählt
+    // wird, was das Formular liest, nicht die unsichtbare zweite Kopie.
+    check("mehrdeutiges code-Feld bleibt geschützt", plan.protected_scripts == 1 && plan.protected_hits == 1);
+    check("Plan verändert nichts", doc.find("scripts")->arr[0].find("code")->str == "puts 1\nputs 2");
+
+    JsonValue mut = json_parse(doc_text);
+    const ScriptReplaceOutcome done = script_replace_apply(mut, "puts", "print");
+    check("Anwenden erfolgreich", done.ok && done.error.empty());
+    check("Anwenden trifft dieselben Scripts", done.scripts == 2 && done.replacements == 3);
+    check("Code ersetzt", mut.find("scripts")->arr[0].find("code")->str == "print 1\nprint 2");
+    check("Kommentar mitersetzt", mut.find("scripts")->arr[1].find("code")->str == "# print");
+    check("Script ohne Treffer unangetastet", mut.find("scripts")->arr[2].find("code")->str == "nichts");
+    const JsonValue* locked = &mut.find("scripts")->arr[3];
+    bool locked_untouched = true;
+    for (const auto& pair : locked->obj)
+        if (pair.first == "code" && pair.second.str != "puts 9" && pair.second.str != "puts 10")
+            locked_untouched = false;
+    check("geschütztes Script nicht geschrieben", locked_untouched);
+    check("name bleibt unverändert", mut.find("scripts")->arr[0].find("name")->str == "Alpha");
+
+    // Suchtext == Ersatz: keine Änderung, kein schmutziges Dokument.
+    JsonValue same = json_parse(doc_text);
+    const ScriptReplacePlan noop = script_replace_plan(same, "puts", "puts");
+    check("gleicher Ersatz ist kein Treffer", noop.replacements == 0 && noop.affected.empty());
+    const ScriptReplaceOutcome noop_done = script_replace_apply(same, "puts", "puts");
+    check("gleicher Ersatz schreibt nichts", noop_done.ok && noop_done.scripts == 0);
+
+    // Größenlimit: zu große Ergebnisse werden übersprungen, nicht abgeschnitten.
+    JsonValue grow = json_parse(R"([{"name":"A","code":"x"}])");
+    const ScriptReplacePlan big = script_replace_plan(grow, "x", std::string(50, 'y'), 10);
+    check("zu großes Ergebnis übersprungen", big.affected.empty() && big.oversized_scripts == 1 &&
+          big.oversized_hits == 1);
+    const ScriptReplaceOutcome big_done = script_replace_apply(grow, "x", std::string(50, 'y'), 10);
+    check("zu groß: nichts geschrieben", big_done.ok && big_done.scripts == 0 &&
+          grow.arr[0].find("code")->str == "x");
+    check("Limit großzügig genug", script_replace_plan(grow, "x", std::string(50, 'y'), 100).affected.size() == 1);
+
+    // Fehlerfälle lassen das Dokument ganz unverändert.
+    JsonValue bad = json_parse(doc_text);
+    const std::string nul_replacement(1, '\0');
+    const ScriptReplaceOutcome nul = script_replace_apply(bad, "puts", nul_replacement);
+    check("NUL im Ersatz abgelehnt", !nul.ok && !nul.error.empty());
+    check("NUL schreibt nichts", bad.find("scripts")->arr[0].find("code")->str == "puts 1\nputs 2");
+    check("leerer Suchbegriff lehnt ab", !script_replace_apply(bad, "", "x").ok);
+    JsonValue nolist = JsonValue::make_obj();
+    check("fehlende Scriptliste lehnt ab", !script_replace_apply(nolist, "a", "b").ok);
+    check("Vorschau ohne Scriptliste ist leer", script_replace_plan(nolist, "a", "b").affected.empty());
+
+    // Roundtrip: nach dem Ersetzen findet die Suche den alten Begriff nicht mehr.
+    // Der alte Begriff bleibt genau dort, wo nicht ersetzt werden durfte.
+    const ScriptSearchResult rest = script_search_all(mut, "puts");
+    check("alter Begriff nur noch im geschützten Script", rest.total == 1 && rest.hits[0].script == 3);
+    check("neuer Begriff ist da", script_search_all(mut, "print").total == 3);
+}
+
+void script_list_ops_tests() {
+    using namespace rune::editor;
+    std::printf("== Editor: F11 Scriptliste kopieren, einfügen, umhängen ==\n");
+
+    const std::string text = R"({"scripts":[
+        {"name":"000 - Game_Temp","code":"a","autoload":true,"xp_default":"000"},
+        {"name":"Projekt","code":"b","autoload":true,"extra":7},
+        {"name":"089 - Main","code":"c","autoload":false,"xp_default":"089"}
+    ],"custom":true})";
+    const JsonValue doc = json_parse(text);
+
+    // Ablage
+    ScriptClipboard clip;
+    check("leere Ablage hat nichts", !clip.has_value());
+    check("Kopieren legt eine tiefe Kopie ab", script_clipboard_copy(clip, doc.find("scripts")->arr[1]) &&
+          clip.has_value());
+    check("Ablage ist unabhängig", clip.entry.find("code")->str == "b");
+    check("kein Objekt wird abgelehnt", !script_clipboard_copy(clip, JsonValue::make_integer("4")));
+    check("Eintrag ohne Code wird abgelehnt", !script_clipboard_copy(clip, JsonValue::make_obj()));
+
+    // Freie Namen
+    check("freier Name bleibt frei", script_available_name(doc, "Neu") == "Neu");
+    check("belegter Name wird nummeriert", script_available_name(doc, "Projekt") == "Projekt (2)");
+    check("leere Basis bekommt einen Namen", script_available_name(doc, "") == "Script");
+
+    // Kopie vorbereiten: neuer Name, kein xp_default, autoload aus.
+    const ScriptEdit copy = script_copy_prepare(doc, doc.find("scripts")->arr[0]);
+    check("Kopie wird vorbereitet", copy.ok && copy.changed);
+    check("Kopie heißt vorangestellt", copy.value.find("name")->str == "Kopie von 000 - Game_Temp");
+    check("Kopie verliert xp_default", copy.value.find("xp_default") == nullptr);
+    check("Kopie läuft nicht still mit", copy.value.find("autoload") &&
+          copy.value.find("autoload")->type == JsonValue::Type::Bool && !copy.value.find("autoload")->b);
+    check("Code bleibt gleich", copy.value.find("code")->str == "a");
+    check("Vorbereiten verändert nichts", doc.find("scripts")->arr.size() == 3);
+
+    // Der entscheidende Schutz: eine Main-Kopie darf nicht als Main gelten.
+    const ScriptEdit main_copy = script_copy_prepare(doc, doc.find("scripts")->arr[2]);
+    check("Main-Kopie ist vorbereitet", main_copy.ok);
+    const std::string main_name = main_copy.value.find("name")->str;
+    check("Main-Kopie beginnt nicht mit 089", main_name.compare(0, 3, "089") != 0);
+    check("Main-Kopie heißt Kopie von", main_name == "Kopie von 089 - Main");
+    check("Main-Kopie hat kein xp_default", main_copy.value.find("xp_default") == nullptr);
+    check("Main-Kopie läuft nicht", !main_copy.value.find("autoload")->b);
+
+    // Zusatzfelder bleiben erhalten, mehrdeutige Schlüssel werden abgelehnt.
+    const ScriptEdit extra = script_copy_prepare(doc, doc.find("scripts")->arr[1]);
+    check("Zusatzfeld bleibt erhalten", extra.value.find("extra") && extra.value.find("extra")->number() == 7);
+    const JsonValue ambiguous = json_parse(R"({"name":"x","code":"a","code":"b"})");
+    check("mehrdeutiges code-Feld wird abgelehnt", !script_copy_prepare(doc, ambiguous).ok);
+    const JsonValue bad_name = json_parse(R"({"name":5,"code":"a"})");
+    check("Name als Zahl wird abgelehnt", !script_copy_prepare(doc, bad_name).ok);
+
+    // Duplizieren stellt die Kopie HINTER das Original.
+    JsonValue dup = json_parse(text);
+    const ScriptListEdit d = script_duplicate(dup, 1);
+    check("Duplizieren erfolgreich", d.ok && d.index == 2);
+    check("Kopie steht hinter dem Original", dup.find("scripts")->arr[2].find("name")->str == "Kopie von Projekt");
+    check("Original bleibt stehen", dup.find("scripts")->arr[1].find("name")->str == "Projekt");
+    check("Liste wächst um eins", dup.find("scripts")->arr.size() == 4);
+    check("Wurzel-Zusatzdaten bleiben", dup.find("custom") != nullptr);
+    check("ohne Auswahl kein Duplikat", !script_duplicate(dup, -1).ok);
+    check("Index hinter dem Ende", !script_duplicate(dup, 99).ok);
+    // Zweites Duplikat bekommt einen freien Namen.
+    const ScriptListEdit d2 = script_duplicate(dup, 1);
+    check("zweites Duplikat heißt anders", d2.ok &&
+          dup.find("scripts")->arr[2].find("name")->str == "Kopie von Projekt (2)");
+
+    // Einfügen vor der Auswahl, ohne Auswahl vor Main.
+    JsonValue paste = json_parse(text);
+    const ScriptListEdit p = script_paste(paste, clip.entry, 1);
+    check("Einfügen vor der Auswahl", p.ok && p.index == 1 &&
+          paste.find("scripts")->arr[1].find("name")->str == "Kopie von Projekt");
+    JsonValue paste2 = json_parse(text);
+    const ScriptListEdit p2 = script_paste(paste2, clip.entry, -1);
+    check("ohne Auswahl wird vor Main eingefügt", p2.ok && p2.index == 2);
+    check("ungültige Ablage wird abgelehnt", !script_paste(paste2, JsonValue::make_obj(), 0).ok);
+
+    // Umhängen verändert keinen Inhalt.
+    JsonValue move = json_parse(text);
+    const std::string before_first = json_write(move.find("scripts")->arr[0]);
+    const ScriptListEdit m = script_move(move, 0, 2);
+    check("Umhängen erfolgreich", m.ok && m.index == 2);
+    check("Reihenfolge geändert", move.find("scripts")->arr[2].find("name")->str == "000 - Game_Temp" &&
+          move.find("scripts")->arr[0].find("name")->str == "Projekt");
+    check("verschobener Eintrag bytegleich", json_write(move.find("scripts")->arr[2]) == before_first);
+    check("xp_default bleibt beim Umhängen", move.find("scripts")->arr[2].find("xp_default")->str == "000");
+    check("autoload bleibt beim Umhängen", move.find("scripts")->arr[2].find("autoload")->b);
+    check("gleicher Index ist erlaubt", script_move(move, 1, 1).ok);
+    check("Verschiebung außerhalb wird abgelehnt", !script_move(move, 0, 3).ok);
+    check("negativer Index wird abgelehnt", !script_move(move, -1, 0).ok);
+    check("Liste bleibt vollständig", move.find("scripts")->arr.size() == 3);
+    // Rückwärts verschieben
+    JsonValue back = json_parse(text);
+    check("rückwärts umhängen", script_move(back, 2, 0).ok &&
+          back.find("scripts")->arr[0].find("name")->str == "089 - Main");
+
+    // Section-Zählung folgt der neuen Reihenfolge (Fehlerzeile bleibt korrekt).
+    // Nach dem Umhängen: Projekt ist Section000, Game_Temp Section001
+    // (Main hat autoload = false und zählt nicht mit).
+    const ScriptErrorLocation sec0 = script_error_parse_line("Section000:1:in 'x'");
+    const ScriptErrorLocation sec1 = script_error_parse_line("Section001:1:in 'x'");
+    check("Section 0 folgt der neuen Reihenfolge", script_error_resolve(move, sec0, 0) == 0);
+    check("Section 1 folgt der neuen Reihenfolge", script_error_resolve(move, sec1, 0) == 2);
+
+    // Drag-Ziel
+    check("Ziel innerhalb der Liste", script_drop_target(3, 1, true) == 1);
+    check("Ziel außerhalb wird verworfen", script_drop_target(3, 1, false) == -1);
+    check("Ziel hinter dem Ende", script_drop_target(3, 3, true) == -1);
+    check("leere Liste hat kein Ziel", script_drop_target(0, 0, true) == -1);
+
+    // Roundtrip: alles zusammen bleibt serialisierbar und verlustfrei.
+    const std::string saved = json_write(move);
+    check("Ergebnis ist roundtrip-fähig", json_write(json_parse(saved)) == saved);
+}
+
+void script_error_tests() {
+    using namespace rune::editor;
+    std::printf("== Editor: F11 Fehlerzeile aus Prüfung und Backtrace ==\n");
+    using S = ScriptErrorSource;
+
+    // Die Formen, die die Engine wirklich ausgibt (scripts.rb, error_report).
+    ScriptErrorLocation loc = script_error_parse_line("Script '007 - Game_Actor' Zeile 12: RuntimeError ist aufgetreten.");
+    check("Kopfzeile des Fehlerfensters", loc.ok && loc.line == 12 &&
+          loc.name == "007 - Game_Actor" && loc.source == S::Name);
+    loc = script_error_parse_line("  Script '007 - Game_Actor':12:in 'update'");
+    check("Backtrace-Zeile mit Einrückung", loc.ok && loc.line == 12 &&
+          loc.name == "007 - Game_Actor" && loc.source == S::Name);
+    loc = script_error_parse_line("Section007:12:in 'update'");
+    check("roher Section-Backtrace", loc.ok && loc.line == 12 && loc.section == 7 && loc.source == S::Section);
+    loc = script_error_parse_line("F11:3: syntax error, unexpected end-of-input");
+    check("Syntaxprüfung des Editors", loc.ok && loc.line == 3 && loc.source == S::Current);
+    loc = script_error_parse_line("  42  ");
+    check("nackte Zeilennummer", loc.ok && loc.line == 42 && loc.source == S::Current);
+    check("Text ohne Angabe", !script_error_parse_line("irgendwas ohne Zahl").ok);
+    check("Section ohne Zeile", !script_error_parse_line("Section007:in 'x'").ok);
+    check("Script ohne Zeile", !script_error_parse_line("Script 'Name':in 'x'").ok);
+    check("Zeile 0 wird verworfen", !script_error_parse("F11:0: Fehler").ok);
+    check("überlange Zahl läuft nicht über", !script_error_parse_line("F11:99999999999999: x").ok);
+
+    // Ganzer Fehlertext: die Kopfzeile steht vor dem Backtrace und gewinnt.
+    const std::string report =
+        "Script '007 - Game_Actor' Zeile 12: NoMethodError ist aufgetreten.\n"
+        "\n"
+        "undefined method 'foo'\n"
+        "\n"
+        "Backtrace:\n"
+        "  Script '007 - Game_Actor':12:in 'update'\n"
+        "  Script '089 - Main':4:in 'block in main'\n";
+    loc = script_error_parse(report);
+    check("erste brauchbare Angabe gewinnt", loc.ok && loc.line == 12 && loc.name == "007 - Game_Actor");
+    check("mehrzeiliger Text wird durchsucht", script_error_parse("\n\nF11:9: x").line == 9);
+    check("leerer Text liefert nichts", !script_error_parse("").ok);
+
+    // Auflösung gegen die Scriptliste.
+    const JsonValue doc = json_parse(R"({"scripts":[
+        {"name":"ohne autoload","code":"a"},
+        {"name":"000 - Game_Temp","code":"b","autoload":true,"xp_default":"000"},
+        {"name":"Projekt","code":"c","autoload":true},
+        {"name":"089 - Main","code":"d","autoload":true,"xp_default":"089"},
+        {"name":"Danach","code":"e","autoload":true}
+    ]})");
+    loc = script_error_parse_line("Script 'Projekt':1:in 'x'");
+    check("Name wird aufgelöst", script_error_resolve(doc, loc, 0) == 2);
+    loc = script_error_parse_line("Script 'Gibt es nicht':1:in 'x'");
+    check("unbekannter Name löst nicht auf", script_error_resolve(doc, loc, 0) == -1);
+    loc = script_error_parse_line("F11:2: x");
+    check("ohne Namen gilt das aktuelle Script", script_error_resolve(doc, loc, 3) == 3);
+    check("ungültiges aktuelles Script", script_error_resolve(doc, loc, 99) == -1);
+
+    // Section-Zählung wie load_project: nur autoload, XP 89 fehlt.
+    check("Section 0 ist der erste Autoload-Eintrag", script_error_section_index(doc, 0) == 1);
+    check("Section 1 überspringt Nicht-Autoload", script_error_section_index(doc, 1) == 2);
+    check("Section 2 überspringt XP 89", script_error_section_index(doc, 2) == 4);
+    check("Section hinter dem Ende", script_error_section_index(doc, 3) == -1);
+    check("negative Section", script_error_section_index(doc, -1) == -1);
+    loc = script_error_parse_line("Section002:5:in 'x'");
+    check("Section-Angabe wird aufgelöst", script_error_resolve(doc, loc, 0) == 4);
+    check("xp_default als Zahl zählt gleich", script_error_xp_number(json_parse("\"089\"")) == 89 &&
+          script_error_xp_number(json_parse("89")) == 89 && script_error_xp_number(json_parse("\"abc\"")) == 0);
+
+    // Zeilenbereich für Sprung und Markierung.
+    const std::string code = "eins\nzwei\ndrei\n";
+    std::size_t a = 0, b = 0;
+    check("Zeile 1 beginnt am Anfang", script_error_line_span(code, 1, a, b) && a == 0 && b == 4);
+    check("Zeile 2 ohne Zeilenende", script_error_line_span(code, 2, a, b) && a == 5 && b == 9);
+    check("letzte leere Zeile erreichbar", script_error_line_span(code, 4, a, b) && a == 15 && b == 15);
+    check("Zeile hinter dem Ende", !script_error_line_span(code, 5, a, b));
+    check("Zeile 0 gibt es nicht", !script_error_line_span(code, 0, a, b));
+    check("CRLF-Zeile endet vor dem CR", script_error_line_span("a\r\nbb\r\n", 1, a, b) && a == 0 && b == 1);
+    check("Sprungposition passt zur Anzeige", script_display_offset(code, 5) == 6);
+
+    // Die Syntaxprüfung liest nur ihre eigene Form: geprüfter Code kann selbst
+    // wie eine Backtrace-Zeile aussehen und darf die Zeile nicht verfälschen.
+    const std::string tricky = "  puts \"Script 'Fake':1:in 'x'\"\nF11:7: syntax error\n";
+    check("Syntaxprüfung nimmt die F11-Zeile", script_error_parse_syntax(tricky).line == 7);
+    check("Codeinhalt lenkt die Syntaxprüfung nicht ab", script_error_parse(tricky).line == 1);
+    check("Syntaxprüfung ohne F11 meldet nichts", !script_error_parse_syntax("kein Dateiname").ok);
+    check("Syntaxprüfung ignoriert Zeile 0", !script_error_parse_syntax("F11:0: x").ok);
+
+    // B8 Backtrace-Fenster: Methodenname und Mehrframe-Parser.
+    check("Methode aus in 'update'", script_error_method("Script 'X':1:in 'update'") == "update");
+    check("Methode aus in `update' (Backtick)", script_error_method("Script 'X':1:in `update'") == "update");
+    check("Methode mit Leerzeichen nach in", script_error_method("Section001:2:in  'main'") == "main");
+    check("keine Methode ohne in", script_error_method("Script 'X' Zeile 1: Fehler").empty());
+    check("leere Methode wird verworfen", script_error_method("Script 'X':1:in ''").empty());
+    check("Methode ohne Schlussquote", script_error_method("Script 'X':1:in 'update").empty());
+
+    const std::vector<ScriptBacktraceFrame> frames = script_error_parse_backtrace(report);
+    check("Backtrace liefert alle Frames (Kopfzeile + 2)", frames.size() == 3);
+    check("Frame-Reihenfolge bleibt erhalten", frames.size() == 3 &&
+          frames[0].loc.line == 12 && frames[0].loc.name == "007 - Game_Actor" &&
+          frames[1].loc.line == 12 && frames[2].loc.line == 4 && frames[2].loc.name == "089 - Main");
+    check("Kopfzeile hat keine Methode", frames.size() == 3 && frames[0].method.empty());
+    check("Frames tragen ihre Methode", frames.size() == 3 &&
+          frames[1].method == "update" && frames[2].method == "block in main");
+    check("Backtrace aus Section-Zeilen", [&]{
+        const auto f = script_error_parse_backtrace("Section000:1:in 'a'\nSection002:5:in 'b'");
+        return f.size() == 2 && f[0].loc.section == 0 && f[1].loc.section == 2 &&
+               f[0].loc.source == S::Section && f[1].method == "b";
+    }());
+    check("Backtrace überspringt nicht brauchbare Zeilen", [&]{
+        const auto f = script_error_parse_backtrace("Backtrace:\nirgendwas\n  Script 'X':3:in 'm'\n");
+        return f.size() == 1 && f[0].loc.line == 3 && f[0].method == "m";
+    }());
+    check("Backtrace ohne Angabe ist leer", script_error_parse_backtrace("kein Fehler\nnur Text").empty());
+    check("leerer Backtrace ist leer", script_error_parse_backtrace("").empty());
+    check("Backtrace verwirft Zeile 0", script_error_parse_backtrace("F11:0: x\nF11:5: y").size() == 1);
+    check("einzelner Frame", [&]{
+        const auto f = script_error_parse_backtrace("  42  ");
+        return f.size() == 1 && f[0].loc.line == 42 && f[0].loc.source == S::Current && f[0].method.empty();
+    }());
+}
+
+// Härtetest an der echten Nutzlast: den 90 XP-Defaultscripts, die das Spiel
+// tragen. Ein Ersetzen muss rückholbar sein und darf nichts außer dem Treffer
+// anfassen — insbesondere nicht Namen, Autoload oder Zeilenenden.
+void script_replace_default_tests(const std::string& wurzel) {
+    using namespace rune::editor;
+    std::printf("== Editor: F11 Ersetzen an den 90 XP-Defaultscripts ==\n");
+    const std::filesystem::path ordner = std::filesystem::path(wurzel) / "XP-Defaultscript";
+    std::error_code ec;
+    if (!std::filesystem::is_directory(ordner, ec)) {
+        std::printf("  --   XP-Defaultscript fehlt, Prüfung übersprungen\n");
+        return;
+    }
+    std::vector<std::string> dateien;
+    for (const auto& eintrag : std::filesystem::directory_iterator(ordner, ec)) {
+        if (!eintrag.is_regular_file()) continue;
+        const std::string name = eintrag.path().filename().string();
+        if (xp_default_number(name) >= 0) dateien.push_back(name);
+    }
+    std::sort(dateien.begin(), dateien.end());
+    JsonValue doc = JsonValue::make_obj();
+    JsonValue& list = doc.set("scripts", JsonValue::make_arr());
+    for (const std::string& name : dateien) {
+        std::string code;
+        if (!datei_lesen((ordner / name).string(), code)) continue;
+        list.arr.push_back(xp_default_entry(name, std::move(code)));
+    }
+    check("alle 90 Defaultscripts geladen", list.arr.size() == 90);
+    const std::string original = json_write(doc);
+
+    // Suchtext == Ersatz darf nichts anfassen — bei exakter Schreibweise.
+    JsonValue noop = doc;
+    const ScriptReplacePlan same = script_replace_plan(noop, "def", "def", 0, true);
+    check("gleicher Ersatz: kein betroffenes Script", same.affected.empty() && same.replacements == 0);
+    script_replace_apply(noop, "def", "def", 0, true);
+    check("gleicher Ersatz: Dokument bytegleich", json_write(noop) == original);
+
+    // Warum exakte Schreibweise die Vorgabe ist: groß/klein-ignoriertes
+    // Ersetzen überschreibt die Original-Schreibweise (DEFAULT -> defAULT).
+    JsonValue folding = doc;
+    script_replace_apply(folding, "def", "def", 0, false);
+    check("groß/klein-ignoriertes Ersetzen ändert die Schreibweise", json_write(folding) != original);
+
+    // Hin und zurück muss bytegleich sein. "zzq" kommt im Original nicht vor,
+    // sonst wäre die Rückrichtung nicht eindeutig.
+    check("Rück-Ersatz ist eindeutig", script_search_all(doc, "zzq").total == 0);
+    JsonValue mut = doc;
+    const ScriptReplaceOutcome hin = script_replace_apply(mut, "def", "zzq", 0, true);
+    check("Hin-Ersetzen trifft die Defaultscripts", hin.ok && hin.scripts > 0 && hin.replacements > 0);
+    check("geschützte Defaultscripts gibt es nicht", hin.scripts == 90);
+    const ScriptReplaceOutcome zurueck = script_replace_apply(mut, "zzq", "def", 0, true);
+    check("Rück-Ersetzen erfolgreich", zurueck.ok);
+    check("Hin und Zurück ist bytegleich", json_write(mut) == original);
+    check("gleiche Zahl hin und zurück", hin.replacements == zurueck.replacements);
+
+    // Nur das code-Feld ändert sich; Namen, Autoload und Zeilenenden bleiben.
+    JsonValue once = doc;
+    script_replace_apply(once, "def", "zzq", 0, true);
+    const JsonValue* before_list = doc.find("scripts");
+    const JsonValue* after_list = once.find("scripts");
+    bool meta_ok = true, eol_ok = true, name_ok = true;
+    for (std::size_t i = 0; i < before_list->arr.size(); ++i) {
+        const ScriptForm a = script_form_read(before_list->arr[i]);
+        const ScriptForm b = script_form_read(after_list->arr[i]);
+        if (a.name != b.name || a.autoload != b.autoload) name_ok = false;
+        const JsonValue* xp_a = before_list->arr[i].find("xp_default");
+        const JsonValue* xp_b = after_list->arr[i].find("xp_default");
+        if (!xp_a || !xp_b || xp_a->str != xp_b->str) meta_ok = false;
+        if (std::count(a.code.begin(), a.code.end(), '\r') !=
+            std::count(b.code.begin(), b.code.end(), '\r')) eol_ok = false;
+    }
+    check("Namen und Autoload unverändert", name_ok);
+    check("xp_default-Kennung unverändert", meta_ok);
+    check("Zeilenenden unverändert", eol_ok);
+    const ScriptForm main_before = script_form_read(before_list->arr[89]);
+    const ScriptForm main_after = script_form_read(after_list->arr[89]);
+    check("089 - Main bleibt nicht autoload", !main_before.autoload && !main_after.autoload);
+
+    // Die Suche findet nach dem Ersetzen den alten Begriff nicht mehr.
+    check("alter Begriff nach Ersetzen weg", script_search_all(once, "def", SCRIPT_SEARCH_MAX_HITS, true).total == 0);
+    check("neuer Begriff auffindbar", script_search_all(once, "zzq", SCRIPT_SEARCH_MAX_HITS, true).total == hin.replacements);
+}
+
+void map_dialog_layout_tests() {
+    using namespace rune::editor;
+    std::printf("== Editor: F2 / Neue Karte — Inhaltsflächen ==\n");
+    check("F2-Entwurfsfläche", MAP_PROPS_CLIENT_WIDTH == 580 && MAP_PROPS_CLIENT_HEIGHT == 470);
+    check("F2: äußerste Control-Kanten passen", map_props_content_fits());
+    check("F2: Übernehmen/Abbrechen erreichbar",
+          MAP_PROPS_CONTENT_BOTTOM <= MAP_PROPS_CLIENT_HEIGHT &&
+          MAP_PROPS_CONTENT_RIGHT <= MAP_PROPS_CLIENT_WIDTH);
+    check("Neue Karte-Entwurfsfläche", MAP_NEW_CLIENT_WIDTH == 370 && MAP_NEW_CLIENT_HEIGHT == 214);
+    // "Abbrechen" 260+90 / 170+30 ist der äußerste Knopf von "Neue Karte".
+    check("Neue Karte: Knöpfe passen", 260 + 90 <= MAP_NEW_CLIENT_WIDTH &&
+          170 + 30 <= MAP_NEW_CLIENT_HEIGHT);
+    // Die Flächen sind kleiner als der Bildschirm, aber bei 200 % DPI grösser —
+    // genau dafür gibt es jetzt Scrollleisten statt abgeschnittener Knöpfe.
+    check("F2 bei 200 % braucht Scrollen auf kleinen Schirmen",
+          main_layout_scale(MAP_PROPS_CLIENT_HEIGHT, 192) > 768);
+}
+
+void script_layout_tests() {
+    using namespace rune::editor;
+    std::printf("== Editor: F11 Script-Layout (Reflow statt Scrollen) ==\n");
+    // Alle Rechtecke müssen in die Clientfläche passen — bei Mindestgröße und
+    // bei 100/125/150/200 % DPI. Das ist die Zusage "nichts abgeschnitten".
+    const auto all_fit = [](const ScriptLayout& L, int w, int h) {
+        const ScriptRect every[] = {
+            L.list_label, L.list, L.neu, L.del, L.close,
+            L.name_label, L.name, L.autoload, L.code_label, L.gutter, L.code,
+            L.find_label, L.find, L.find_next, L.find_all,
+            L.replace_label, L.replace, L.replace_one, L.replace_all,
+            L.status, L.cursor, L.apply, L.check, L.save, L.reload
+        };
+        for (const ScriptRect& r : every) if (!script_rect_fits(r, w, h)) return false;
+        return true;
+    };
+    bool min_ok = true, design_ok = true;
+    for (unsigned dpi : { 96u, 120u, 144u, 192u }) {
+        // Mindestgröße laut WM_GETMINMAXINFO, abzüglich Rahmen/Titelleiste.
+        const int mw = main_layout_scale(SCRIPT_MIN_WIDTH - 16, dpi);
+        const int mh = main_layout_scale(SCRIPT_MIN_HEIGHT - 39, dpi);
+        if (!all_fit(script_layout_compute(mw, mh, dpi, main_layout_scale(40, dpi)), mw, mh)) min_ok = false;
+        // Entwurfsgröße 1080x700, ebenfalls abzüglich Rahmen/Titelleiste.
+        const int dw = main_layout_scale(1080 - 16, dpi);
+        const int dh = main_layout_scale(700 - 39, dpi);
+        if (!all_fit(script_layout_compute(dw, dh, dpi, main_layout_scale(40, dpi)), dw, dh)) design_ok = false;
+    }
+    check("Mindestgröße: nichts abgeschnitten (100..200 %)", min_ok);
+    check("Entwurfsgröße: nichts abgeschnitten (100..200 %)", design_ok);
+
+    const ScriptLayout L = script_layout_compute(1064, 661, 96, 40);
+    check("Codefenster wächst mit dem Fenster", L.code.h > 300);
+    check("Zeilennummern links vom Code", L.gutter.right() == L.code.x);
+    check("Code und Zeilennummern gleich hoch", L.gutter.h == L.code.h);
+    // Die Zeilennummernspalte darf den Code nicht auffressen.
+    const ScriptLayout wide = script_layout_compute(1064, 661, 96, 100000);
+    check("Zeilennummern auf Drittel begrenzt", wide.gutter_used <= 1064 / 3);
+    check("Code bleibt neben breiter Nummernspalte nutzbar", wide.code.w > 200);
+    // Untere Knöpfe teilen die Breite und überlappen nicht.
+    check("Knöpfe überlappen nicht", L.apply.right() <= L.check.x && L.check.right() <= L.save.x &&
+          L.save.right() <= L.reload.x);
+    check("Suchen liegt über Ersetzen", L.find.bottom() <= L.replace.y);
+    check("Ersetzen liegt über der Statuszeile", L.replace.bottom() <= L.status.y);
+    // Auch eine winzige Fläche liefert gültige (nicht negative) Größen.
+    const ScriptLayout tiny = script_layout_compute(1, 1, 96, 40);
+    check("winzige Fläche: keine Größe unter 1", tiny.code.w >= 1 && tiny.code.h >= 1 &&
+          tiny.list.w >= 1 && tiny.apply.w >= 1);
+
+    // B6: „Weiter“ und „Alle Scripts“ teilen die Suchzeile, ohne zu überlappen.
+    check("Suchfeld lässt Platz für beide Knöpfe", L.find.right() <= L.find_next.x);
+    check("Weiter und Alle Scripts überlappen nicht", L.find_next.right() <= L.find_all.x);
+    bool find_row_ok = true;
+    for (unsigned dpi : { 96u, 120u, 144u, 192u }) {
+        const int mw = main_layout_scale(SCRIPT_MIN_WIDTH - 16, dpi);
+        const int mh = main_layout_scale(SCRIPT_MIN_HEIGHT - 39, dpi);
+        const ScriptLayout m = script_layout_compute(mw, mh, dpi, main_layout_scale(40, dpi));
+        if (m.find.right() > m.find_next.x || m.find_next.right() > m.find_all.x) find_row_ok = false;
+    }
+    check("Suchzeile bei 100..200 % überlappungsfrei", find_row_ok);
+
+    // B6: Trefferfenster — nichts abgeschnitten, Liste wächst, Knöpfe getrennt.
+    const auto search_fit = [](const ScriptSearchLayout& S, int w, int h) {
+        return script_rect_fits(S.summary, w, h) && script_rect_fits(S.match_case, w, h) &&
+               script_rect_fits(S.list, w, h) &&
+               script_rect_fits(S.jump, w, h) && script_rect_fits(S.replace, w, h) &&
+               script_rect_fits(S.close, w, h);
+    };
+    bool search_min = true, search_design = true, search_order = true;
+    for (unsigned dpi : { 96u, 120u, 144u, 192u }) {
+        const int mw = main_layout_scale(SCRIPT_SEARCH_MIN_WIDTH - 16, dpi);
+        const int mh = main_layout_scale(SCRIPT_SEARCH_MIN_HEIGHT - 39, dpi);
+        const ScriptSearchLayout m = script_search_layout_compute(mw, mh, dpi);
+        if (!search_fit(m, mw, mh)) search_min = false;
+        if (m.summary.right() > m.match_case.x || m.match_case.bottom() > m.list.y ||
+            m.summary.bottom() > m.list.y || m.list.bottom() > m.jump.y ||
+            m.jump.right() > m.replace.x || m.replace.right() > m.close.x) search_order = false;
+        const int dw = main_layout_scale(900 - 16, dpi);
+        const int dh = main_layout_scale(600 - 39, dpi);
+        if (!search_fit(script_search_layout_compute(dw, dh, dpi), dw, dh)) search_design = false;
+    }
+    check("Trefferfenster Mindestgröße: nichts abgeschnitten", search_min);
+    check("Trefferfenster Entwurfsgröße: nichts abgeschnitten", search_design);
+    check("Trefferfenster: Kopf, Liste, Knöpfe gestapelt", search_order);
+    const ScriptSearchLayout small = script_search_layout_compute(544, 281, 96);
+    const ScriptSearchLayout big = script_search_layout_compute(884, 561, 96);
+    check("Trefferliste wächst mit dem Fenster", big.list.h > small.list.h && big.list.w > small.list.w);
+    const ScriptSearchLayout narrow = script_search_layout_compute(1, 1, 96);
+    // Bei 1x1 px ist Überlappung unvermeidlich; zugesagt ist nur, dass keine
+    // Größe negativ wird. Getrennte Knöpfe gelten ab der Mindestgröße (oben).
+    check("Trefferfenster winzig: keine Größe unter 1", narrow.list.w >= 1 && narrow.list.h >= 1 &&
+          narrow.jump.w >= 1 && narrow.replace.w >= 1 && narrow.close.w >= 1 &&
+          narrow.match_case.w >= 1);
+}
+
+void database_layout_tests() {
+    using namespace rune::editor;
+    std::printf("== Editor: F9-Geometrie (Etappe 41) ==\n");
+
+    const DatabaseLayout full = database_layout(DATABASE_FORM_FIELDS, false);
+    bool inside = true, no_overlap = true, columns = true;
+    for (int i = 0; i < DATABASE_FORM_FIELDS; ++i) {
+        const DatabaseRect& l = full.label[i];
+        const DatabaseRect& f = full.field[i];
+        if (l.x < 0 || l.y < 0 || l.right() > DATABASE_CLIENT_WIDTH || l.bottom() > DATABASE_CLIENT_HEIGHT) inside = false;
+        if (f.x < 0 || f.y < 0 || f.right() > DATABASE_CLIENT_WIDTH || f.bottom() > DATABASE_CLIENT_HEIGHT) inside = false;
+        if (database_rect_overlap(l, f)) no_overlap = false;
+        if (i % DATABASE_FORM_ROWS != 0 && database_rect_overlap(full.field[i - 1], f)) no_overlap = false;
+        if (i >= DATABASE_FORM_ROWS && full.field[i].x <= full.field[i - DATABASE_FORM_ROWS].x) columns = false;
+        for (int j = 0; j < i; ++j)
+            if (database_rect_overlap(full.field[i], full.field[j])) no_overlap = false;
+    }
+    check("alle 16 Formularfelder liegen in der Arbeitsfläche", inside);
+    check("Beschriftungen und Felder überlappen nicht", no_overlap);
+    check("die zweite Spalte liegt rechts der ersten", columns);
+    check("Registerleiste, Liste und Knöpfe liegen im Fenster",
+          full.tabs.right() <= DATABASE_CLIENT_WIDTH && full.list.bottom() < full.button_new.y &&
+          full.button_close.right() <= full.list.right() &&
+          full.button_save.bottom() <= DATABASE_CLIENT_HEIGHT &&
+          full.button_reload.bottom() <= DATABASE_CLIENT_HEIGHT &&
+          full.status.bottom() < full.button_save.y);
+    check("Change-Maximum-Knopf liegt in der Liste und über Schließen",
+          full.button_max.right() <= full.list.right() &&
+          full.button_max.bottom() <= full.button_close.y &&
+          !database_rect_overlap(full.button_max, full.button_delete) &&
+          !database_rect_overlap(full.button_max, full.button_close) &&
+          full.button_close.bottom() <= DATABASE_CLIENT_HEIGHT);
+    check("Fenster ist größer als die nutzbare Fläche",
+          DATABASE_WINDOW_WIDTH > DATABASE_CLIENT_WIDTH && DATABASE_WINDOW_HEIGHT > DATABASE_CLIENT_HEIGHT);
+
+    const DatabaseLayout big = database_layout(4, true, true);
+    check("großes JSON-Feld liegt unter den Spalten und über dem Hinweis",
+          big.big.y > big.field[3].bottom() && big.big.bottom() <= big.hint.y &&
+          big.big.right() <= DATABASE_CLIENT_WIDTH && big.has_big &&
+          !database_rect_overlap(big.big, big.hint) && !database_rect_overlap(big.big, big.field[3]));
+    check("ohne JSON-Feld nutzt der Hinweis die freie Fläche",
+          !full.has_big && full.hint.h > big.hint.h && full.hint.bottom() <= full.status.y);
+    check("System blendet die Liste ab, behält aber die Knöpfe",
+          !database_layout(6, false, false).has_list && database_layout(6, false, true).has_list);
+    check("Feldanzahl wird auf den möglichen Bereich begrenzt",
+          database_layout(-3, false).used == 0 &&
+          database_layout(99, false).used == DATABASE_FORM_FIELDS);
+
+    // B5: F9 scrollt. Auf kleinen Schirmen und bei 150-200 % DPI ist der
+    // Ausschnitt kleiner als die Inhaltsfläche - die unteren Knöpfe müssen
+    // durch Scrollen erreichbar bleiben, statt abgeschnitten zu sein.
+    std::printf("== Editor: F9-Scrollausschnitt (B5) ==\n");
+    const int inhalt_h = DATABASE_CLIENT_HEIGHT;
+    const int inhalt_w = DATABASE_CLIENT_WIDTH;
+    {
+        // 200 % DPI auf 1366x768: nur gut die Hälfte der Höhe bleibt übrig.
+        const int ausschnitt_h = 380, ausschnitt_w = 500;
+        check("kleiner Ausschnitt hat echten Scrollweg nach unten",
+              event_scroll_max(inhalt_h, ausschnitt_h) == inhalt_h - ausschnitt_h);
+        check("kleiner Ausschnitt hat echten Scrollweg nach rechts",
+              event_scroll_max(inhalt_w, ausschnitt_w) == inhalt_w - ausschnitt_w);
+
+        const DatabaseRect& speichern = full.button_save;
+        const int pos = event_scroll_reveal(inhalt_h, ausschnitt_h, 0,
+                                            speichern.y, speichern.bottom(), 8);
+        check("Speichern-Knopf lässt sich in den Ausschnitt holen",
+              pos >= 0 && speichern.y - pos >= 0 &&
+              speichern.bottom() - pos <= ausschnitt_h);
+        const DatabaseRect& schliessen = full.button_close;
+        const int pos2 = event_scroll_reveal(inhalt_h, ausschnitt_h, 0,
+                                             schliessen.y, schliessen.bottom(), 8);
+        check("Schliessen-Knopf lässt sich in den Ausschnitt holen",
+              schliessen.y - pos2 >= 0 && schliessen.bottom() - pos2 <= ausschnitt_h);
+        const DatabaseRect& laden = full.button_reload;
+        const int pos3 = event_scroll_reveal(inhalt_h, ausschnitt_h, pos,
+                                             laden.y, laden.bottom(), 8);
+        check("Nachbar-Knopf bleibt sichtbar, ohne zurückzuspringen", pos3 == pos);
+
+        const int unten = event_scroll_move(inhalt_h, ausschnitt_h, 0, 1000000);
+        check("Scrollen endet am Inhaltsende, nicht darüber hinaus",
+              unten == event_scroll_max(inhalt_h, ausschnitt_h));
+        check("negatives Scrollen bleibt bei 0",
+              event_scroll_move(inhalt_h, ausschnitt_h, 50, -1000000) == 0);
+        const int rechts = event_scroll_reveal(inhalt_w, ausschnitt_w, 0,
+                                               full.gold.x, full.gold.right(), 8);
+        check("Gold-Feld rechts lässt sich waagerecht erreichen",
+              full.gold.x - rechts >= 0 && full.gold.right() - rechts <= ausschnitt_w);
+    }
+    {
+        // Großer Schirm: kein Scrollweg, die Leisten bleiben deaktiviert.
+        const int ausschnitt_h = 900, ausschnitt_w = 1200;
+        check("großer Ausschnitt braucht kein Scrollen",
+              event_scroll_max(inhalt_h, ausschnitt_h) == 0 &&
+              event_scroll_max(inhalt_w, ausschnitt_w) == 0);
+        check("Fokus-Nachführung verschiebt nichts, wenn alles sichtbar ist",
+              event_scroll_reveal(inhalt_h, ausschnitt_h, 0,
+                                  full.button_save.y, full.button_save.bottom(), 8) == 0);
+    }
+    check("Inhaltsfläche deckt alle Knöpfe ab",
+          full.button_save.bottom() <= inhalt_h && full.button_reload.bottom() <= inhalt_h &&
+          full.button_close.bottom() <= inhalt_h && full.status.bottom() <= inhalt_h &&
+          full.gold.right() <= inhalt_w && full.tabs.right() <= inhalt_w);
 }
 
 void object_props_tests(const std::string& wurzel) {
@@ -1361,7 +2904,37 @@ void object_props_tests(const std::string& wurzel) {
     drag = object_drag_prepare(movable, movable, 2.0, 2000000.0, 1.0);
     check("ungültiges Drag-Ziel verwirft beide Achsen ohne Teiländerung",
           !drag.ok && !drag.changed && json_write(drag.value) == json_write(movable));
-    check("ungültiges Raster wird abgelehnt", !object_drag_prepare(movable, movable, 1.0, 1.0, 0.0).ok);
+    check("negatives Raster wird abgelehnt", !object_drag_prepare(movable, movable, 1.0, 1.0, -1.0).ok);
+    ObjectDragEdit frei = object_drag_prepare(movable, movable, 0.37, 0.0, 0.0);
+    check("Raster 0 erlaubt freie Bewegung ohne Rundung", frei.ok && frei.changed &&
+          frei.value.find("x")->number() == 1.37 && frei.value.find("z")->number() == 2.0);
+    frei = object_drag_prepare(frei.value, movable, 0.0, 0.0, 0.0);
+    check("freie Bewegung kann bitgenau zurückgenommen werden", frei.ok && frei.changed &&
+          json_write(frei.value) == json_write(movable));
+
+    ObjectDragEdit action = object_duplicate_prepare(movable, 0.5);
+    check("Duplikat folgt dem Raster und bewahrt Y sowie Fremdfelder",
+          action.ok && action.changed && action.value.find("x")->number() == 1.5 &&
+          action.value.find("z")->number() == 2.5 &&
+          json_write(*action.value.find("y")) == json_write(*movable.find("y")) &&
+          json_write(movable) == json_write(json_parse(R"({"x":1,"z":2,"rot":0,"y":0.25})")));
+    action = object_duplicate_prepare(empty, 0.25);
+    check("Duplikat ergänzt fehlende Koordinaten statt darüberzuliegen",
+          action.ok && action.value.find("x") && action.value.find("z") &&
+          action.value.find("x")->number() == 0.25 && action.value.find("z")->number() == 0.25);
+    check("Duplizieren lehnt ungültige Position und Versatz ab",
+          !object_duplicate_prepare(damaged, 1.0).ok && !object_duplicate_prepare(movable, 0.0).ok);
+    const JsonValue elevated = json_parse(R"({"type":"baum","x":1,"y":2.5,"z":3,"extra":{"a":1}})");
+    action = object_drop_to_terrain_prepare(elevated);
+    check("Auf Gelände absetzen entfernt nur den Y-Versatz",
+          action.ok && action.changed && !action.value.find("y") && action.value.find("extra") &&
+          json_write(*action.value.find("extra")) == json_write(*elevated.find("extra")) &&
+          elevated.find("y") && elevated.find("y")->number() == 2.5);
+    check("Bereits abgesetztes Objekt erzeugt keinen Undo-Schritt",
+          object_drop_to_terrain_prepare(movable).ok && !object_drop_to_terrain_prepare(movable).changed &&
+          object_drop_to_terrain_prepare(empty).ok && !object_drop_to_terrain_prepare(empty).changed);
+    check("Absetzen ersetzt kein ungültiges Y stillschweigend",
+          !object_drop_to_terrain_prepare(json_parse(R"({"x":1,"y":"hoch","z":2})")).ok);
 
     for (const char* path : {"game/data/maps/dorf.json", "projekte/dorf/data/maps/dorf.json"}) {
         std::string text;
@@ -1672,7 +3245,38 @@ void event_form_tests(const std::string& wurzel) {
         R"({"cmd":"state","actor":"alle","name":"gift","mode":"add","turns":3})",
         R"({"cmd":"actor_param","actor":"arik","param":"max_hp","amount":10})",
         R"({"cmd":"actor_name","actor":"arik","name":"Arik der Kuehne"})",
-        R"({"cmd":"actor_skill","actor":"arik","name":"eisspeer","mode":"add"})"
+        R"({"cmd":"actor_skill","actor":"arik","name":"eisspeer","mode":"add"})",
+        R"({"cmd":"conditional_branch","kind":"switch","switch_id":101,"comparator":"=="})",
+        R"({"cmd":"change_weapons","weapon_id":"rune_blade","amount":1,"operation":"add"})",
+        R"({"cmd":"change_armors","armor_id":"warded_cloak","amount":1,"operation":"add"})",
+        R"({"cmd":"change_windowskin","skin_key":"skin/obsidian"})",
+        R"({"cmd":"change_battle_bgm","bgm_key":"bgm/kampf.wav","volume":100,"pitch":100})",
+        R"({"cmd":"change_battle_end_me","me_key":"me/sieg.wav","volume":100})",
+        R"({"cmd":"scroll_map","direction":"right","distance":3,"speed":4})",
+        R"({"cmd":"change_map_settings","target":"battleback","asset_key":"battleback/wald"})",
+        R"({"cmd":"change_fog_color_tone","r":10,"g":-5,"b":20,"duration":30})",
+        R"({"cmd":"change_fog_opacity","opacity":160,"duration":20})",
+        R"({"cmd":"show_animation","target":"player","animation_key":"animation/hit"})",
+        R"({"cmd":"change_transparent_flag","transparent":true})",
+        R"({"cmd":"wait_for_move_completion"})",
+        R"({"cmd":"prepare_transition","transition_key":"transition/fade","duration":20})",
+        R"({"cmd":"stop_se"})",
+        R"({"cmd":"change_equipment","actor_id":1,"slot":"weapon","item_id":"rune_blade"})",
+        R"({"cmd":"change_actor_class","actor_id":1,"class_id":"vanguard"})",
+        R"({"cmd":"change_actor_graphic","actor_id":1,"character_key":"character/arik"})",
+        R"({"cmd":"change_enemy_hp","slot":0,"amount":-5,"operation":"add"})",
+        R"({"cmd":"change_enemy_sp","slot":0,"amount":3,"operation":"add"})",
+        R"({"cmd":"change_enemy_state","slot":0,"state_id":11,"operation":"add"})",
+        R"({"cmd":"enemy_recover_all"})",
+        R"({"cmd":"enemy_appearance","slot":0,"hidden":true})",
+        R"({"cmd":"enemy_transform","slot":0,"enemy_id":"wolf"})",
+        R"({"cmd":"show_battle_animation","animation_key":"animation/hit","target_slot":-1})",
+        R"({"cmd":"deal_damage","target_slot":0,"amount":10})",
+        R"({"cmd":"force_action","slot":0,"action_key":"kraftschlag","target_slot":-1})",
+        R"({"cmd":"abort_battle"})",
+        R"({"cmd":"game_over"})",
+        R"({"cmd":"return_to_title_screen"})",
+        R"({"cmd":"set_event_location","target":"event","event_id":"Wache","x":5,"y":7,"direction":6})"
     };
     check("Beispiel für jeden Befehlstyp vorhanden", samples.size() == ET_COUNT);
     for (size_t i = 0; i < samples.size(); ++i) {
@@ -1723,6 +3327,97 @@ void event_form_tests(const std::string& wurzel) {
         check(patch_label.c_str(), patched.ok && patched.changed && patched.value.find("extra_meta") &&
               json_write(*patched.value.find("extra_meta")) == json_write(*c.find("extra_meta")));
     }
+    // == A7: Event positionieren (XP 202), Character-Bedingung (XP 111) und
+    // die neuen Operanden-Quellen (XP 122) im Editor-Formular ==
+    {
+        JsonValue ort = json_parse(samples[ET_SET_EVENT_LOCATION]);
+        EventCommandForm ab = event_command_form_read(ort), aa = ab;
+        check("XP 202 liest Ziel/Event/x/y/Richtung", ab.type == ET_SET_EVENT_LOCATION &&
+              ab.op == 2 && ab.name == "Wache" && ab.val1 == "5" && ab.val2 == "7" && ab.val3 == "6");
+        aa.val1 = "9"; aa.val3 = "";
+        edit = event_command_prepare(&ort, ab, aa);
+        check("XP 202 patcht x und leert die Richtung", edit.ok && edit.value.find("x") &&
+              edit.value.find("x")->number() == 9 && !edit.value.find("direction") &&
+              edit.value.find("y") && edit.value.find("y")->number() == 7);
+        JsonValue alt = json_parse(R"({"cmd":"set_event_location","target":"player","x":1,"z":2})");
+        ab = event_command_form_read(alt); aa = ab; aa.val2 = "3";
+        edit = event_command_prepare(&alt, ab, aa);
+        check("XP 202 löst altes z durch y ab", edit.ok && edit.value.find("y") &&
+              edit.value.find("y")->number() == 3 && !edit.value.find("z"));
+        aa = ab; aa.val3 = "5";
+        edit = event_command_prepare(&alt, ab, aa);
+        check("XP 202 lehnt eine ungültige Blickrichtung ab", !edit.ok);
+        check("XP 202 blendet die Event-Angabe nur für Ziel event ein",
+              !ec_location_field_visible(0, 0) && !ec_location_field_visible(1, 0) &&
+              ec_location_field_visible(2, 0) && ec_location_field_visible(0, 1));
+
+        // Character-Bedingung: Figur + Wert + Vergleich, variantenscharf gelesen.
+        EventCommandForm cb{};
+        cb.type = ET_CONDITIONAL_BRANCH; cb.op = 12; cb.name = "Wache";
+        cb.val1 = "6"; cb.val2 = "direction"; cb.val3 = "==";
+        edit = event_command_prepare(nullptr, EventCommandForm{}, cb);
+        check("XP 111 Character schreibt Figur/Wert/Vergleich", edit.ok &&
+              edit.value.find("kind") && edit.value.find("kind")->str == "character" &&
+              edit.value.find("character") && edit.value.find("character")->str == "Wache" &&
+              edit.value.find("param") && edit.value.find("param")->str == "direction" &&
+              edit.value.find("comparator") && edit.value.find("comparator")->str == "==" &&
+              edit.value.find("value") && edit.value.find("value")->number() == 6);
+        EventCommandForm zurueck = event_command_form_read(edit.value);
+        check("XP 111 Character liest variantenscharf zurück", zurueck.op == 12 &&
+              zurueck.name == "Wache" && zurueck.val1 == "6" && zurueck.val2 == "direction" &&
+              zurueck.val3 == "==");
+        cb.val2 = "quatsch";
+        check("XP 111 Character lehnt einen unbekannten Figurwert ab",
+              !event_command_prepare(nullptr, EventCommandForm{}, cb).ok);
+        // Schalter-Variante: ID + an/aus, kein Wert/Vergleich-Feld.
+        JsonValue schalter = json_parse(R"({"cmd":"conditional_branch","kind":"switch","switch_id":"101","value":true})");
+        zurueck = event_command_form_read(schalter);
+        check("XP 111 Schalter liest ID und an/aus", zurueck.op == 0 && zurueck.name == "101" && zurueck.flag == 0);
+        check("XP 111 Sichtbarkeit je Bedingungsart",
+              ec_cond_field_visible(0, 0) && ec_cond_field_visible(0, 6) && !ec_cond_field_visible(0, 1) &&
+              !ec_cond_field_visible(0, 4) && ec_cond_field_visible(1, 3) && !ec_cond_field_visible(1, 6) &&
+              ec_cond_field_visible(11, 4) && !ec_cond_field_visible(11, 1) &&
+              ec_cond_field_visible(12, 2) && !ec_cond_field_visible(12, 6) &&
+              ec_cond_field_visible(5, 1) && !ec_cond_field_visible(5, 0) &&
+              ec_cond_field_visible(9, 5) && !ec_cond_field_visible(-1, 0));
+
+        // Operanden-Quellen: Held/Gegner/Figur/Zähler brauchen param.
+        EventCommandForm var{};
+        var.type = ET_VARIABLE; var.name = "zaehler"; var.op = 0; var.val1 = "0";
+        var.source = 5; var.text = "arik"; var.val2 = "level";
+        edit = event_command_prepare(nullptr, EventCommandForm{}, var);
+        check("XP 122 Heldenquelle schreibt src und param", edit.ok &&
+              edit.value.find("source") && edit.value.find("source")->str == "actor" &&
+              edit.value.find("src") && edit.value.find("src")->str == "arik" &&
+              edit.value.find("param") && edit.value.find("param")->str == "level");
+        zurueck = event_command_form_read(edit.value);
+        check("XP 122 Heldenquelle liest zurück", zurueck.source == 5 && zurueck.text == "arik" && zurueck.val2 == "level");
+        var.source = 8; var.val2 = "gold"; var.text = "";
+        edit = event_command_prepare(nullptr, EventCommandForm{}, var);
+        check("XP 122 Spielzähler schreibt param ohne src", edit.ok &&
+              edit.value.find("source") && edit.value.find("source")->str == "other" &&
+              edit.value.find("param") && edit.value.find("param")->str == "gold" && !edit.value.find("src"));
+        var.val2 = "gibtsnicht";
+        check("XP 122 lehnt einen unbekannten Quellwert ab",
+              !event_command_prepare(nullptr, EventCommandForm{}, var).ok);
+        var.source = 0; var.val2 = "level"; var.val1 = "7";
+        edit = event_command_prepare(nullptr, EventCommandForm{}, var);
+        check("XP 122 Konstante schreibt kein param", edit.ok && !edit.value.find("param") && !edit.value.find("src"));
+        const char* const* liste = nullptr;
+        check("XP 122 Wertlisten je Quelle",
+              ec_variable_param_options(5, &liste) == static_cast<int>(EVENT_HELD_WERT_COUNT) && liste == EVENT_HELD_WERT &&
+              ec_variable_param_options(6, &liste) == static_cast<int>(EVENT_GEGNER_WERT_COUNT) && liste == EVENT_GEGNER_WERT &&
+              ec_variable_param_options(7, &liste) == static_cast<int>(EVENT_FIGUR_WERT_COUNT) && liste == EVENT_FIGUR_WERT &&
+              ec_variable_param_options(8, &liste) == static_cast<int>(EVENT_SPIEL_ZAEHLER_COUNT) && liste == EVENT_SPIEL_ZAEHLER &&
+              ec_variable_param_options(0, &liste) == 0 && liste == nullptr);
+        check("XP 122 Quell-ID-Sichtbarkeit je Quelle",
+              !ec_variable_src_visible(0) && ec_variable_src_visible(1) && !ec_variable_src_visible(2) &&
+              ec_variable_src_visible(3) && !ec_variable_src_visible(4) && ec_variable_src_visible(5) &&
+              ec_variable_src_visible(6) && ec_variable_src_visible(7) && !ec_variable_src_visible(8));
+        check("XP 122 Wertname-Sichtbarkeit je Quelle",
+              !ec_variable_param_visible(4) && ec_variable_param_visible(5) && ec_variable_param_visible(6) &&
+              ec_variable_param_visible(7) && ec_variable_param_visible(8) && !ec_variable_param_visible(9));
+    }
     JsonValue move = json_parse(samples[ET_MOVE_PLAYER]);
     move.set("extra", json_parse(R"({"data":[1,2]})"));
     EventCommandForm cmd_before = event_command_form_read(move), cmd_after = cmd_before;
@@ -1735,6 +3430,49 @@ void event_form_tests(const std::string& wurzel) {
     cmd_before = event_command_form_read(script); cmd_after = cmd_before; cmd_after.name = "b";
     edit = event_command_prepare(&script, cmd_before, cmd_after);
     check("Script-Änderung erhält unsichtbaren Inline-Code", edit.ok && edit.value.find("code")->str == "side_effect");
+    // == B4: Zweig-Vertrag für alle zehn Wenn-Typen ==
+    // Jeder neue Wenn-Befehl legt then/else sofort an; ein bestehender Behält
+    // seine Zweige beim Patchen; die Pfadauflösung akzeptiert alle Typen.
+    {
+        const int zweig_typen[] = { ET_IF_SWITCH, ET_IF_VARIABLE, ET_IF_SELF_SWITCH,
+            ET_IF_GOLD, ET_IF_ITEM, ET_IF_SCRIPT, ET_IF_ACTOR, ET_IF_BUTTON,
+            ET_IF_BATTLE_RESULT, ET_CONDITIONAL_BRANCH };
+        for (int typ : zweig_typen) {
+            const EventCommandForm form = event_command_form_read(json_parse(samples[typ]));
+            const EventEdit neu_cmd = event_command_prepare(nullptr, EventCommandForm{}, form);
+            const std::string label = "neuer Wenn-Befehl legt then/else an: " + std::string(EV_TYPES[typ]);
+            const JsonValue* th = neu_cmd.value.find("then");
+            const JsonValue* el = neu_cmd.value.find("else");
+            check(label.c_str(), neu_cmd.ok && th && th->is_arr() && th->arr.empty() &&
+                  el && el->is_arr() && el->arr.empty());
+        }
+        // Ein bestehender Wenn-Befehl behält seine Zweige beim Feld-Patch.
+        JsonValue if_actor = json_parse(R"({"cmd":"if_actor","name":"arik","then":[{"cmd":"log","text":"drin"}],"else":[{"cmd":"log","text":"draußen"}]})");
+        EventCommandForm ab = event_command_form_read(if_actor), aa = ab; aa.name = "boris";
+        const EventEdit gepatcht = event_command_prepare(&if_actor, ab, aa);
+        check("if_actor behält beide Zweige beim Namens-Patch", gepatcht.ok &&
+              json_write(*gepatcht.value.find("then")) == json_write(*if_actor.find("then")) &&
+              json_write(*gepatcht.value.find("else")) == json_write(*if_actor.find("else")));
+        // Pfadauflösung: then/else jedes Wenn-Typs ist beschreibbar.
+        for (int typ : zweig_typen) {
+            JsonValue e = json_parse(R"({"pages":[{"commands":[]}]})");
+            const EventCommandForm form = event_command_form_read(json_parse(samples[typ]));
+            const EventEdit neu_cmd = event_command_prepare(nullptr, EventCommandForm{}, form);
+            e.find("pages")->arr[0].find("commands")->arr.push_back(neu_cmd.value);
+            EventCommandPath pfad; pfad.push_back({0, "then", 0});
+            std::string fehler;
+            JsonValue* zweig = event_command_list_mutable(e, 0, pfad, true, fehler);
+            const std::string label = "then-Zweig auflösbar: " + std::string(EV_TYPES[typ]);
+            check(label.c_str(), zweig && zweig->is_arr() && fehler.empty());
+        }
+        // Ein Nicht-Wenn-Befehl lehnt den Zweig-Pfad weiterhin ab.
+        {
+            JsonValue e = json_parse(R"({"pages":[{"commands":[{"cmd":"log","text":"x"}]}]})");
+            EventCommandPath pfad; pfad.push_back({0, "then", 0});
+            std::string fehler;
+            check("log lehnt then-Zweig ab", !event_command_list_mutable(e, 0, pfad, true, fehler) && !fehler.empty());
+        }
+    }
     JsonValue var = json_parse(samples[ET_VARIABLE]);
     cmd_before = event_command_form_read(var); cmd_after = cmd_before; cmd_after.name = "b";
     edit = event_command_prepare(&var, cmd_before, cmd_after);
@@ -2090,8 +3828,8 @@ void event_form_tests(const std::string& wurzel) {
     cmd_before = event_command_form_read(long_text); cmd_after = cmd_before;
     check("mehr als 8192 Textzeichen bleiben beim Lesen und unverändertem Übernehmen erhalten",
           cmd_before.text.size() == 20000 && json_write(event_command_prepare(&long_text, cmd_before, cmd_after).value) == json_write(long_text));
-    EventCommandForm invalid_new; invalid_new.type = ET_INPUT_NUMBER; invalid_new.name = "n"; invalid_new.val1 = "7";
-    check("Ziffernzahl außerhalb 1–6 wird nicht geklemmt", !event_command_prepare(nullptr, EventCommandForm{}, invalid_new).ok);
+    EventCommandForm invalid_new; invalid_new.type = ET_INPUT_NUMBER; invalid_new.name = "n"; invalid_new.val1 = "9";
+    check("Ziffernzahl außerhalb 1–8 wird nicht geklemmt", !event_command_prepare(nullptr, EventCommandForm{}, invalid_new).ok);
     invalid_new.val1 = "3"; invalid_new.val2 = "-1";
     check("negativer Startwert wird nicht still verworfen", !event_command_prepare(nullptr, EventCommandForm{}, invalid_new).ok);
     invalid_new.val1 = "2"; invalid_new.val2 = "100";
@@ -2593,8 +4331,12 @@ void map_tree_icons_tests() {
           map_tree_has_children(depths, 0) && map_tree_has_children(depths, 1) &&
           !map_tree_has_children(depths, 2) && !map_tree_has_children(depths, 3) &&
           !map_tree_has_children(depths, 4) && !map_tree_has_children(depths, 5));
+    // B3: die Bildliste ist um Ordner (geschlossen/offen) und drei frei
+    // wählbare Karten-Icons gewachsen; die alten vier Plätze behalten ihren Wert.
     check("Ordner, Blatt und Startkarte sind getrennte Icons",
-          MapIconCount == 4 && map_tree_icon(0, true, false) == MapIconBranch &&
+          MapIconCount == 9 && MapIconRoot == 0 && MapIconBranch == 1 &&
+          MapIconLeaf == 2 && MapIconStart == 3 &&
+          map_tree_icon(0, true, false) == MapIconBranch &&
           map_tree_icon(2, false, false) == MapIconLeaf &&
           map_tree_icon(0, false, true) == MapIconStart &&
           map_tree_icon(0, true, true) == MapIconStart &&
@@ -2676,6 +4418,68 @@ void brush_tools_tests() {
           !brush_stroke_should_stamp({0.0f, 0.0f}, {NAN, 0.0f}, 1.0f, 1.0f));
     check("Gelände-Neuaufbau gedrosselt",
           !brush_regen_due(1030, 1000) && brush_regen_due(1060, 1000) && brush_regen_due(5, 1000));
+    // B2: Zeichenformen (Stift/Rechteck/Ellipse) für Boden und Höhe.
+    check("Formnamen wie XP", std::string(brush_shape_name(BrushShape::Pen)) == "Stift" &&
+          std::string(brush_shape_name(BrushShape::Rect)) == "Rechteck" &&
+          std::string(brush_shape_name(BrushShape::Ellipse)) == "Ellipse" &&
+          std::string(brush_shape_name(BrushShape::Fill)) == "Füllen");
+    check("nur Rechteck/Ellipse sind Flächen", !brush_shape_is_area(BrushShape::Pen) &&
+          brush_shape_is_area(BrushShape::Rect) && brush_shape_is_area(BrushShape::Ellipse) &&
+          !brush_shape_is_area(BrushShape::Fill));
+    check("Füllen ist ein eigenes Werkzeug", brush_shape_is_fill(BrushShape::Fill) &&
+          !brush_shape_is_fill(BrushShape::Rect));
+    {
+        const auto stift = brush_shape_stamps(BrushShape::Pen, {0, 0}, {3.4f, 2.2f}, 2.0f, 1.0f);
+        check("Stift setzt einen gerasterten Stempel", stift.size() == 1 &&
+              stift[0].x == 3.0f && stift[0].z == 2.0f);
+
+        const auto rechteck = brush_shape_stamps(BrushShape::Rect, {0, 0}, {8, 8}, 4.0f, 1.0f);
+        // Fläche 8x8 plus halbe Pinselgröße (2) an jedem Rand => -2..10, Schritt 2.
+        check("Rechteck füllt die ganze Fläche", rechteck.size() == 49);
+        check("Rechteck beginnt in der ersten Ecke", rechteck.front().x == -2.0f &&
+              rechteck.front().z == -2.0f);
+        check("Rechteck endet in der letzten Ecke", rechteck.back().x == 10.0f &&
+              rechteck.back().z == 10.0f);
+        bool steigend = true;
+        for (size_t i = 1; i < rechteck.size(); ++i) {
+            if (rechteck[i].z < rechteck[i - 1].z) steigend = false;
+            if (rechteck[i].z == rechteck[i - 1].z && rechteck[i].x <= rechteck[i - 1].x)
+                steigend = false;
+        }
+        check("Reihenfolge ist Zeilen entlang x", steigend);
+
+        const auto ellipse = brush_shape_stamps(BrushShape::Ellipse, {0, 0}, {8, 8}, 4.0f, 1.0f);
+        check("Ellipse lässt die Ecken weg", ellipse.size() < rechteck.size() &&
+              ellipse.size() > rechteck.size() / 2);
+        bool keine_ecke = true;
+        for (const auto& p : ellipse) if (p.x == -2.0f && p.z == -2.0f) keine_ecke = false;
+        check("Eckzelle gehört nicht zur Ellipse", keine_ecke);
+
+        const auto klein = brush_shape_stamps(BrushShape::Rect, {5, 5}, {5, 5}, 2.0f, 1.0f);
+        check("Klick ohne Zug malt eine Pinselbreite", klein.size() == 9);
+
+        const auto begrenzt = brush_shape_stamps(BrushShape::Rect, {0, 0}, {200, 200}, 1.0f, 1.0f, 50);
+        check("Stempelzahl ist begrenzt", begrenzt.size() == 50);
+
+        const auto unendlich = brush_shape_stamps(BrushShape::Rect, {NAN, 0}, {4, 4}, 2.0f, 1.0f);
+        check("ungültige Koordinate ergibt nichts", unendlich.empty());
+
+        const auto umriss = brush_shape_outline(BrushShape::Rect, {0, 0}, {8, 8}, 4.0f, 1.0f);
+        check("Rechteck-Umriss ist geschlossen", umriss.size() == 5 &&
+              umriss.front().x == umriss.back().x && umriss.front().z == umriss.back().z);
+        const auto rund = brush_shape_outline(BrushShape::Ellipse, {0, 0}, {8, 8}, 4.0f, 1.0f);
+        check("Ellipsen-Umriss ist ein geschlossener Zug", rund.size() == 49 &&
+              std::fabs(rund.front().x - rund.back().x) < 0.001f &&
+              std::fabs(rund.front().z - rund.back().z) < 0.001f);
+        check("Stift hat keinen Flächen-Umriss",
+              brush_shape_outline(BrushShape::Pen, {0, 0}, {8, 8}, 4.0f, 1.0f).empty());
+
+        const auto fuellen = brush_shape_stamps(BrushShape::Fill, {0, 0}, {8, 8}, 4.0f, 1.0f);
+        check("Füllen erzeugt genau einen Anker, keine Stempelflut",
+              fuellen.size() == 1 && fuellen[0].x == 8.0f && fuellen[0].z == 8.0f);
+        check("Füllen hat keinen Zieh-Umriss",
+              brush_shape_outline(BrushShape::Fill, {0, 0}, {8, 8}, 4.0f, 1.0f).empty());
+    }
     const auto ring = brush_ring_points(0.0f, 0.0f, 4.0f);
     bool on_circle = !ring.empty();
     for (const BrushPoint& p : ring) on_circle = on_circle && std::fabs(std::sqrt(p.x * p.x + p.z * p.z) - 4.0f) < 1e-3f;
@@ -2704,6 +4508,620 @@ void brush_tools_tests() {
           !map_marker_move(map, MapMarkerKind::Npc, 0, 1.0, 1.0) &&
           !map_marker_move(map, MapMarkerKind::Event, 0, NAN, 1.0) &&
           !map_marker_move(map, MapMarkerKind::Event, 5, 1.0, 1.0));
+
+    JsonValue nudge_map = json_parse(R"({"events":[{"id":1,"x":1.2,"z":2.4,"pages":[]}]})");
+    double nx = 0.0, nz = 0.0;
+    bool nudge_changed = false;
+    check("Pfeiltastenziel rundet auf das Raster und bleibt endlich",
+          map_marker_nudge_target(nudge_map, MapMarkerKind::Event, 0, 1, 0, 1.0, nx, nz, nudge_changed) &&
+          nx == 2.0 && nz == 2.0 && nudge_changed);
+    check("Pfeiltaste ohne Richtung erzeugt keinen Schritt",
+          !map_marker_nudge_target(nudge_map, MapMarkerKind::Event, 0, 0, 0, 1.0, nx, nz, nudge_changed));
+    check("ungültiges Raster fällt auf einen Meter zurück",
+          map_marker_nudge_target(nudge_map, MapMarkerKind::Event, 0, -1, 0, 0.0, nx, nz, nudge_changed) &&
+          nx == 0.0 && nz == 2.0 && nudge_changed);
+    map_marker_move(nudge_map, MapMarkerKind::Event, 0, nx, nz);
+    check("Pfeiltaste ändert am Marker nur X/Z",
+          nudge_map.find("events")->arr[0].find("x")->number() == 0.0 &&
+          nudge_map.find("events")->arr[0].find("pages")->arr.empty());
+
+    JsonValue area_map = json_parse(
+        R"({"objects":[{"x":1,"z":2},{"x":20,"z":3},{"x":5,"z":6}],)"
+        R"("events":[{"id":1,"x":3,"z":4,"pages":[]}],)"
+        R"("npcs":[{"x":30,"z":1}]})");
+    const MapAreaSelection area = map_area_select(area_map, map_area_rect(0.0, 0.0, 10.0, 10.0));
+    check("Bereich wählt Objekte und Eventmarker, aber keine fremden Felder um",
+          area.objects.size() == 2 && area.objects[0] == 0 && area.objects[1] == 2 &&
+          area.markers.size() == 1 && area.markers[0].kind == MapMarkerKind::Event &&
+          area.count() == 3 && !area.empty());
+    check("leerer Bereich wählt nichts",
+          map_area_select(area_map, map_area_rect(100.0, 100.0, 110.0, 110.0)).empty());
+    check("Marker-Löschen entfernt nur den Eintrag",
+          map_marker_remove(area_map, MapMarkerKind::Event, 0) &&
+          area_map.find("events")->arr.empty() &&
+          area_map.find("npcs")->arr.size() == 1 &&
+          area_map.find("objects")->arr.size() == 3);
+
+    JsonValue clip_map = json_parse(
+        R"({"objects":[{"x":1,"z":2,"type":"haus"},{"x":5,"z":6,"type":"baum"}],)"
+        R"("events":[{"id":1,"name":"Tor","x":3,"z":4,"pages":[]}]})");
+    const MapAreaSelection clip_sel = map_area_select(clip_map, map_area_rect(0.0, 0.0, 10.0, 10.0));
+    MapAreaClipboard clip;
+    check("Bereichs-Kopie nimmt Objekte und Event, aber keine NPCs",
+          map_area_copy(clip, clip_map, clip_sel) && clip.has_value() && clip.count() == 3 &&
+          clip.objects.arr.size() == 2 && clip.events.size() == 1);
+    double center_x = 0.0, center_z = 0.0;
+    check("Kopie merkt die Mitte der Anordnung",
+          map_area_paste_center(clip, center_x, center_z) && center_x == 3.0 && center_z == 4.0);
+    const MapAreaPasteResult paste = map_area_paste(clip_map, clip, 13.0, 14.0);
+    check("Einfügen versetzt die Anordnung um den Zielpunkt",
+          paste.ok && paste.objects == 2 && paste.events == 1 &&
+          clip_map.find("objects")->arr[2].find("x")->number() == 11.0 &&
+          clip_map.find("objects")->arr[3].find("z")->number() == 16.0);
+    check("Eingefügtes Event hat neue ID, neuen Namen und die Bereichsmitte",
+          clip_map.find("events")->arr[1].find("id")->text() == "2" &&
+          clip_map.find("events")->arr[1].find("name")->str != "Tor" &&
+          clip_map.find("events")->arr[1].find("x")->number() == 13.0 &&
+          clip_map.find("events")->arr[1].find("z")->number() == 14.0);
+
+    JsonValue layout_map = json_parse(
+        R"({"objects":[{"x":0,"z":0},{"x":4,"z":4}],)"
+        R"("events":[{"id":1,"name":"A","x":-2,"z":2,"pages":[]},)"
+        R"({"id":2,"name":"A","x":6,"z":8,"pages":[]}]})");
+    MapAreaClipboard layout_clip;
+    check("Mehrere Events werden als Anordnung kopiert",
+          map_area_copy(layout_clip, layout_map,
+                        map_area_select(layout_map, map_area_rect(-10.0, -10.0, 10.0, 10.0))) &&
+          map_area_paste_center(layout_clip, center_x, center_z) && center_x == 2.0 && center_z == 4.0);
+    const MapAreaPasteResult layout_paste = map_area_paste(layout_map, layout_clip, 12.0, 14.0);
+    check("Objekte und Events behalten beim Einfügen ihre relativen Abstände",
+          layout_paste.ok && layout_paste.objects == 2 && layout_paste.events == 2 &&
+          layout_map.find("objects")->arr[2].find("x")->number() == 10.0 &&
+          layout_map.find("objects")->arr[3].find("x")->number() == 14.0 &&
+          layout_map.find("events")->arr[2].find("x")->number() == 8.0 &&
+          layout_map.find("events")->arr[2].find("z")->number() == 12.0 &&
+          layout_map.find("events")->arr[3].find("x")->number() == 16.0 &&
+          layout_map.find("events")->arr[3].find("z")->number() == 18.0 &&
+          layout_map.find("events")->arr[2].find("name")->str !=
+              layout_map.find("events")->arr[3].find("name")->str);
+
+    JsonValue event_only = json_parse(
+        R"({"events":[{"id":9,"name":"A","x":-4,"z":6,"pages":[]},)"
+        R"({"id":10,"name":"B","x":0,"z":10,"pages":[]}]})");
+    MapAreaClipboard event_clip;
+    check("Reine Event-Auswahl hat einen eigenen Anker",
+          map_area_copy(event_clip, event_only,
+                        map_area_select(event_only, map_area_rect(-5.0, 0.0, 5.0, 20.0))) &&
+          map_area_paste_center(event_clip, center_x, center_z) && center_x == -2.0 && center_z == 8.0);
+    JsonValue empty_target = json_parse(R"({"name":"Ziel"})");
+    const MapAreaPasteResult event_paste = map_area_paste(empty_target, event_clip, 8.0, 2.0);
+    check("Event-Kopie legt fehlende Zielliste an und stapelt Events nicht",
+          event_paste.ok && event_paste.events == 2 && event_paste.objects == 0 &&
+          !empty_target.find("objects") && empty_target.find("events")->arr.size() == 2 &&
+          empty_target.find("events")->arr[0].find("x")->number() == 6.0 &&
+          empty_target.find("events")->arr[1].find("z")->number() == 4.0);
+
+    MapAreaClipboard broken = clip;
+    broken.events[0].set("x", JsonValue::make_str("kaputt"));
+    const std::string unchanged = json_write(clip_map);
+    check("Fehlerhafte Bereichskopie lässt die Karte dank Transaktion unverändert",
+          !map_area_paste(clip_map, broken, 30.0, 30.0).ok && json_write(clip_map) == unchanged);
+    MapAreaClipboard leere;
+    check("leere Ablage wird nicht eingefügt", !leere.has_value() &&
+          !map_area_paste(clip_map, leere, 0.0, 0.0).ok);
+}
+
+void event_template_tests() {
+    std::printf("== Editor: Event-Vorlagen ==\n");
+    JsonValue map = json_parse(
+        R"({"objects":[],"events":[{"id":8,"name":"Truhe","x":0,"z":0,"pages":[]}]})");
+    const std::string before = json_write(map);
+
+    const EventEdit blank = event_template_prepare(map, EventTemplateKind::Blank, 1.0, 2.0);
+    check("Leere Vorlage behält den bisherigen neuen Event-Vertrag",
+          blank.ok && blank.changed && blank.value.find("id")->text() == "9" &&
+          blank.value.find("name")->str == "Event 9" &&
+          blank.value.find("x")->number() == 1.0 && blank.value.find("z")->number() == 2.0 &&
+          blank.value.find("pages")->arr.size() == 1 &&
+          blank.value.find("pages")->arr[0].find("commands")->arr.empty());
+
+    const EventEdit message = event_template_prepare(map, EventTemplateKind::Message, 3.0, 4.0);
+    check("Text-NPC enthält einen bearbeitbaren Textbefehl",
+          message.ok && message.value.find("name")->str == "Text-NPC" &&
+          message.value.find("pages")->arr[0].find("commands")->arr.size() == 1 &&
+          message.value.find("pages")->arr[0].find("commands")->arr[0].find("cmd")->str == "text" &&
+          message.value.find("pages")->arr[0].find("commands")->arr[0].find("lines")->arr.size() == 2);
+
+    const EventEdit chest = event_template_prepare(map, EventTemplateKind::Chest, 5.0, 6.0);
+    const JsonValue& chest_pages = *chest.value.find("pages");
+    const JsonValue& chest_commands = *chest_pages.arr[0].find("commands");
+    check("Truhe vergibt Item und setzt Self-Switch A",
+          chest.ok && chest.value.find("name")->str == "Truhe 2" && chest_pages.arr.size() == 2 &&
+          chest_commands.arr.size() == 3 && chest_commands.arr[0].find("cmd")->str == "text" &&
+          chest_commands.arr[1].find("cmd")->str == "item" &&
+          chest_commands.arr[1].find("name")->str == "heiltrank" &&
+          chest_commands.arr[1].find("count")->text() == "1" &&
+          chest_commands.arr[2].find("cmd")->str == "self_switch" &&
+          chest_commands.arr[2].find("letter")->str == "A" &&
+          chest_commands.arr[2].find("value")->b);
+    const JsonValue& chest_second = chest_pages.arr[1];
+    check("Geöffnete Truhe hat eine bedingte zweite Seite",
+          chest_second.find("conditions")->find("self_switch")->find("letter")->str == "A" &&
+          chest_second.find("conditions")->find("self_switch")->find("value")->b &&
+          chest_second.find("commands")->arr[0].find("cmd")->str == "text");
+
+    const EventEdit door = event_template_prepare(map, EventTemplateKind::Door, 0.0, 0.0);
+    const EventEdit lever = event_template_prepare(map, EventTemplateKind::Switch, 0.0, 0.0);
+    check("Tür und Schalter verwenden dasselbe XP-Seitenmuster",
+          door.ok && lever.ok && door.value.find("pages")->arr.size() == 2 &&
+          lever.value.find("pages")->arr.size() == 2 &&
+          door.value.find("pages")->arr[0].find("commands")->arr[1].find("cmd")->str == "self_switch" &&
+          door.value.find("pages")->arr[1].find("commands")->arr.empty() &&
+          lever.value.find("pages")->arr[1].find("commands")->arr.size() == 1 &&
+          door.value.find("pages")->arr[1].find("conditions")->find("self_switch") &&
+          lever.value.find("pages")->arr[1].find("conditions")->find("self_switch"));
+
+    check("Vorbereiten verändert die Quellkarte nicht", json_write(map) == before);
+    map.find("events")->arr.push_back(chest.value);
+    const EventEdit next_chest = event_template_prepare(map, EventTemplateKind::Chest, 7.0, 8.0);
+    check("Weitere Vorlage erhält freie ID und eindeutigen Namen",
+          next_chest.ok && next_chest.value.find("id")->text() == "10" &&
+          next_chest.value.find("name")->str == "Truhe 3");
+    check("Vorlagen bleiben vollständig serialisierbar",
+          editor_json_serializable(blank.value) && editor_json_serializable(message.value) &&
+          editor_json_serializable(chest.value) && editor_json_serializable(door.value) &&
+          editor_json_serializable(lever.value));
+
+    const std::string unchanged = json_write(map);
+    check("Ungültige Position und unbekannte Vorlage werden abgelehnt",
+          !event_template_prepare(map, EventTemplateKind::Chest, NAN, 0.0).ok &&
+          !event_template_prepare(map, static_cast<EventTemplateKind>(99), 0.0, 0.0).ok &&
+          json_write(map) == unchanged);
+    JsonValue wrong = json_parse(R"({"events":false})");
+    JsonValue duplicate = json_parse(R"({"events":[],"events":[]})");
+    check("Beschädigte Eventliste verhindert neue Vorlagen",
+          !event_template_prepare(wrong, EventTemplateKind::Message, 0.0, 0.0).ok &&
+          !event_template_prepare(duplicate, EventTemplateKind::Message, 0.0, 0.0).ok);
+}
+
+// == Teil C: Post-Processing-Einstellungen (Bloom/Vignette/Color) ==
+void post_settings_tests() {
+    using namespace rune::gfx;
+    PostSettings s;
+    check("Standard: alles aus", !s.any() && !s.bloom_on && !s.vignette_on && !s.color_on);
+    s.bloom_on = true;
+    check("Bloom an -> any()", s.any());
+    // Sanitize klemmt Werte.
+    PostSettings wild;
+    wild.bloom_threshold = 5.0f; wild.bloom_intensity = -3.0f;
+    wild.vignette_intensity = 9.0f; wild.vignette_radius = -1.0f; wild.vignette_softness = 0.0f;
+    wild.brightness = 4.0f; wild.contrast = 7.0f; wild.saturation = -2.0f; wild.temperature = 3.0f;
+    const PostSettings clean = post_sanitized(wild);
+    check("Bloom-Werte geklemmt", clean.bloom_threshold == 1.0f && clean.bloom_intensity == 0.0f);
+    check("Vignette-Werte geklemmt", clean.vignette_intensity == 1.0f && clean.vignette_radius == 0.0f &&
+          clean.vignette_softness == 0.05f);
+    check("Color-Werte geklemmt", clean.brightness == 1.0f && clean.contrast == 2.0f &&
+          clean.saturation == 0.0f && clean.temperature == 1.0f);
+    // NaN -> Standard.
+    PostSettings nan;
+    nan.bloom_threshold = NAN; nan.contrast = NAN; nan.saturation = NAN;
+    const PostSettings fixed = post_sanitized(nan);
+    check("NaN wird zum Standard", fixed.bloom_threshold == 0.70f && fixed.contrast == 1.0f &&
+          fixed.saturation == 1.0f);
+    // Gültige Werte bleiben.
+    PostSettings ok;
+    ok.bloom_threshold = 0.5f; ok.contrast = 1.2f; ok.saturation = 0.8f;
+    const PostSettings kept = post_sanitized(ok);
+    check("gültige Werte bleiben unverändert", kept.bloom_threshold == 0.5f &&
+          kept.contrast == 1.2f && kept.saturation == 0.8f);
+    // C12/C8: DoF + Outline.
+    PostSettings dof;
+    check("DoF/Outline Standard aus", !dof.dof_on && !dof.outline_on);
+    dof.dof_on = true;
+    check("DoF an -> any()", dof.any());
+    PostSettings dout; dout.outline_on = true;
+    check("Outline an -> any()", dout.any());
+    PostSettings dw;
+    dw.dof_focus = 5.0f; dw.dof_range = 0.0f; dw.dof_intensity = -2.0f;
+    dw.outline_intensity = 9.0f; dw.outline_threshold = 0.0f; dw.outline_thickness = 99.0f;
+    const PostSettings dc = post_sanitized(dw);
+    check("DoF-Werte geklemmt", dc.dof_focus == 1.0f && dc.dof_range == 0.001f && dc.dof_intensity == 0.0f);
+    check("Outline-Werte geklemmt", dc.outline_intensity == 1.0f && dc.outline_threshold == 0.0001f &&
+          dc.outline_thickness == 3.0f);
+    PostSettings dn; dn.dof_focus = NAN; dn.outline_threshold = NAN;
+    const PostSettings df = post_sanitized(dn);
+    check("DoF/Outline NaN -> Standard", df.dof_focus == 0.5f && df.outline_threshold == 0.02f);
+    // C3: SSAO.
+    PostSettings ao;
+    check("AO Standard aus", !ao.ao_on);
+    ao.ao_on = true;
+    check("AO an -> any()", ao.any());
+    PostSettings aw; aw.ao_radius = 999.0f; aw.ao_intensity = -1.0f; aw.ao_bias = 0.0f; aw.ao_range = 99.0f;
+    const PostSettings ac = post_sanitized(aw);
+    check("AO-Werte geklemmt", ac.ao_radius == 32.0f && ac.ao_intensity == 0.0f &&
+          ac.ao_bias == 0.001f && ac.ao_range == 10.0f);
+    PostSettings an; an.ao_radius = NAN; an.ao_range = NAN;
+    const PostSettings af = post_sanitized(an);
+    check("AO NaN -> Standard", af.ao_radius == 8.0f && af.ao_range == 2.0f);
+    // C2: Kantenglättung.
+    PostSettings sm;
+    check("SMAA Standard aus", !sm.smaa_on && sm.smaa_intensity == 1.0f);
+    sm.smaa_on = true;
+    check("SMAA an -> any()", sm.any());
+    PostSettings sw; sw.smaa_intensity = 5.0f;
+    check("SMAA-Intensität geklemmt", post_sanitized(sw).smaa_intensity == 1.0f);
+    PostSettings sn; sn.smaa_intensity = NAN;
+    check("SMAA NaN -> Standard", post_sanitized(sn).smaa_intensity == 1.0f);
+}
+
+// == C4: Textur-Filterung + Mip-Level ==
+void texture_filter_tests() {
+    using namespace rune::gfx;
+    TextureFilterSettings s;
+    check("Filter-Standard ist Point", s.mode == 0 && s.anisotropy == 8 && s.lod_bias == 0.0f);
+    check("Point/Bilinear brauchen keine Mips", !tex_filter_needs_mips(0) && !tex_filter_needs_mips(1));
+    check("Trilinear/Anisotrop brauchen Mips", tex_filter_needs_mips(2) && tex_filter_needs_mips(3));
+    // Unbekannter Mode -> Point.
+    TextureFilterSettings wild; wild.mode = 9; wild.anisotropy = 99; wild.lod_bias = 50.0f;
+    const TextureFilterSettings clean = texture_filter_sanitized(wild);
+    check("unbekannter Filter-Mode -> Point", clean.mode == 0);
+    check("Anisotropie geklemmt (1..16)", clean.anisotropy == 16);
+    check("LOD-Bias geklemmt (-3..3)", clean.lod_bias == 3.0f);
+    TextureFilterSettings low; low.mode = -4; low.anisotropy = 0; low.lod_bias = -9.0f;
+    const TextureFilterSettings cl = texture_filter_sanitized(low);
+    check("negativer Mode -> Point", cl.mode == 0);
+    check("Anisotropie unten geklemmt", cl.anisotropy == 1);
+    check("LOD-Bias unten geklemmt", cl.lod_bias == -3.0f);
+    // NaN -> Standard.
+    TextureFilterSettings nan; nan.lod_bias = NAN;
+    check("NaN-LOD -> Standard", texture_filter_sanitized(nan).lod_bias == 0.0f);
+    // Gültige Werte bleiben.
+    TextureFilterSettings ok; ok.mode = 3; ok.anisotropy = 4; ok.lod_bias = -0.5f;
+    const TextureFilterSettings kept = texture_filter_sanitized(ok);
+    check("gültige Filter-Werte bleiben", kept.mode == 3 && kept.anisotropy == 4 && kept.lod_bias == -0.5f);
+    check("Filter-Gleichheit", kept == texture_filter_sanitized(ok));
+}
+
+// == C5: OBJ-Modell-Loader ==
+void model_loader_tests() {
+    using namespace rune::gfx;
+    ModelData m; std::string err;
+    // Einfaches Dreieck mit Normalen + UV.
+    const char* tri =
+        "# kommentar\n"
+        "v 0 0 0\nv 1 0 0\nv 0 1 0\n"
+        "vn 0 0 1\nvt 0 0\nvt 1 0\nvt 0 1\n"
+        "f 1/1/1 2/2/1 3/3/1\n";
+    check("OBJ-Dreieck parsebar", parse_obj(tri, m, err) && m.verts.size() == 3 && m.indices.size() == 3);
+    check("OBJ-Position übernommen", m.verts.size() == 3 && m.verts[1].pos.x == 1.0f && m.verts[2].pos.y == 1.0f);
+    check("OBJ-Normale übernommen", m.verts.size() == 3 && m.verts[0].nrm.z == 1.0f);
+    check("OBJ-UV übernommen", m.verts.size() == 3 && m.verts[1].uv[0] == 1.0f);
+    // Quad -> Fan-Triangulation (2 Dreiecke, 4 Vertices).
+    const char* quad = "v 0 0 0\nv 1 0 0\nv 1 1 0\nv 0 1 0\nf 1 2 3 4\n";
+    check("OBJ-Quad trianguliert", parse_obj(quad, m, err) && m.verts.size() == 4 && m.indices.size() == 6);
+    check("OBJ-Quad Fan-Indizes", m.indices.size() == 6 && m.indices[0] == 0 && m.indices[1] == 1 &&
+          m.indices[2] == 2 && m.indices[3] == 0 && m.indices[4] == 2 && m.indices[5] == 3);
+    // Fehlende Normalen -> Flächennormale berechnet (Quad in XY -> +Z).
+    check("OBJ-Flächennormale berechnet", m.verts.size() == 4 && m.verts[0].nrm.z > 0.99f);
+    // v//vn Format + negative (relative) Indizes.
+    const char* rel = "v 0 0 0\nv 1 0 0\nv 0 1 0\nvn 0 0 1\nf -3//-1 -2//-1 -1//-1\n";
+    check("OBJ relative Indizes + v//vn", parse_obj(rel, m, err) && m.verts.size() == 3 && m.verts[0].nrm.z == 1.0f);
+    // Ungültiger Index -> Fehler.
+    check("OBJ Index ausserhalb -> Fehler", !parse_obj("v 0 0 0\nf 1 2 3\n", m, err) && !err.empty());
+    // Keine Faces -> Fehler.
+    check("OBJ ohne Faces -> Fehler", !parse_obj("v 0 0 0\nv 1 0 0\n", m, err));
+    // Ungültige Zahl -> Fehler.
+    check("OBJ ungültige Zahl -> Fehler", !parse_obj("v x 0 0\nf 1 1 1\n", m, err));
+    // Unbekannte Zeilen werden ignoriert.
+    const char* misc = "o cube\ng grp\ns off\nmtllib x.mtl\nusemtl mat\nv 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n";
+    check("OBJ unbekannte Zeilen ignoriert", parse_obj(misc, m, err) && m.indices.size() == 3);
+}
+
+// == C6: Wasser-Einstellungen ==
+void water_settings_tests() {
+    using namespace rune::gfx;
+    WaterSettings w;
+    check("Wasser Standard aus", !w.on && !w.any());
+    w.on = true;
+    check("Wasser an -> any()", w.any());
+    WaterSettings wild; wild.height = 999.0f; wild.reflectivity = -1.0f; wild.waves = 5.0f; wild.alpha = 0.0f;
+    const WaterSettings c = water_sanitized(wild);
+    check("Wasserhöhe geklemmt", c.height == 200.0f);
+    check("Reflexivität geklemmt", c.reflectivity == 0.0f);
+    check("Wellen geklemmt", c.waves == 1.0f);
+    check("Alpha geklemmt (min 0.3)", c.alpha == 0.3f);
+    WaterSettings nan; nan.height = NAN; nan.reflectivity = NAN; nan.alpha = NAN;
+    const WaterSettings f = water_sanitized(nan);
+    check("Wasser NaN -> Standard", f.height == 0.0f && f.reflectivity == 0.7f && f.alpha == 0.85f);
+    WaterSettings col; col.color = 0xFF123456;
+    check("Wasserfarbe auf RGB maskiert", water_sanitized(col).color == 0x123456);
+    WaterSettings ok; ok.height = -5.0f; ok.reflectivity = 0.4f; ok.waves = 0.2f; ok.alpha = 0.9f;
+    const WaterSettings k = water_sanitized(ok);
+    check("gültige Wasser-Werte bleiben", k.height == -5.0f && k.reflectivity == 0.4f && k.waves == 0.2f && k.alpha == 0.9f);
+    // C6 planar: Spiegelmatrix-Eigenschaften (Zeilenvektor p*R).
+    using namespace rune::math;
+    auto xform = [](const Vec3& p, const Mat4& m) {
+        return Vec3{p.x*m.m[0]+p.y*m.m[4]+p.z*m.m[8]+m.m[12],
+                    p.x*m.m[1]+p.y*m.m[5]+p.z*m.m[9]+m.m[13],
+                    p.x*m.m[2]+p.y*m.m[6]+p.z*m.m[10]+m.m[14]};
+    };
+    const Mat4 R = water_reflection_matrix(3.0f);
+    const Vec3 on_plane = xform(Vec3{7, 3, -2}, R);
+    check("Spiegelung: Punkt auf Ebene bleibt fix", on_plane.x == 7 && on_plane.y == 3 && on_plane.z == -2);
+    const Vec3 above = xform(Vec3{0, 10, 0}, R);
+    check("Spiegelung: oben -> unten (y=2h-y)", above.y == -4.0f);
+    // refl_vp projiziert Ebenenpunkte identisch zur normalen vp.
+    const Mat4 vp = mul(look_to_lh(Vec3{0, 8, -10}, Vec3{0, -0.3f, 1}, Vec3{0, 1, 0}),
+                        perspective_fov_lh(1.0f, 1.5f, 0.1f, 500.0f));
+    const Mat4 rvp = water_reflect_view_proj(vp, 3.0f);
+    const Vec3 a = xform(Vec3{4, 3, 20}, vp);
+    const Vec3 b = xform(Vec3{4, 3, 20}, rvp);
+    check("Spiegel-VP: Ebenenpunkt projiziert gleich", std::fabs(a.x-b.x) < 1e-3f && std::fabs(a.y-b.y) < 1e-3f);
+}
+
+// == B4: Befehls-Zwischenablage (Kopieren/Einfügen in der Befehlsliste) ==
+void event_command_copy_tests() {
+    using namespace rune::editor;
+    JsonValue e = json_parse(R"({"pages":[{"commands":[{"cmd":"text","lines":["eins"]},{"cmd":"wait","seconds":1}]}]})");
+    const JsonValue kopiert = json_parse(R"({"cmd":"log","text":"Hallo","extra":5})");
+    // Einfügen an Index 1 schiebt den Rest nach hinten; Kopie ist tief.
+    EventEdit edit = event_command_insert_copy(e, 0, {}, 1, kopiert);
+    check("Befehl einfügen an Index 1", edit.ok && edit.value.find("pages")->arr[0].find("commands")->arr.size() == 3);
+    check("eingefügter Befehl steht an Index 1", edit.ok &&
+          edit.value.find("pages")->arr[0].find("commands")->arr[1].find("cmd")->str == "log");
+    check("Zusatzfelder des kopierten Befehls bleiben", edit.ok &&
+          edit.value.find("pages")->arr[0].find("commands")->arr[1].find("extra")->number() == 5);
+    check("ursprüngliche Befehle bleiben erhalten", edit.ok &&
+          edit.value.find("pages")->arr[0].find("commands")->arr[0].find("cmd")->str == "text" &&
+          edit.value.find("pages")->arr[0].find("commands")->arr[2].find("cmd")->str == "wait");
+    // Index jenseits der Liste wird ans Ende begrenzt.
+    edit = event_command_insert_copy(e, 0, {}, 99, kopiert);
+    check("Index jenseits der Liste wird ans Ende begrenzt", edit.ok &&
+          edit.value.find("pages")->arr[0].find("commands")->arr.size() == 3 &&
+          edit.value.find("pages")->arr[0].find("commands")->arr[2].find("cmd")->str == "log");
+    // Einfügen in einen Zweig (then) legt ihn bei Bedarf an.
+    JsonValue branch = json_parse(R"({"pages":[{"commands":[{"cmd":"if_switch","name":"a","value":true}]}]})");
+    EventCommandPath pfad; pfad.push_back({0, "then", 0});
+    edit = event_command_insert_copy(branch, 0, pfad, 0, kopiert);
+    check("Einfügen in then-Zweig legt ihn an", edit.ok &&
+          edit.value.find("pages")->arr[0].find("commands")->arr[0].find("then")->arr.size() == 1 &&
+          edit.value.find("pages")->arr[0].find("commands")->arr[0].find("then")->arr[0].find("cmd")->str == "log");
+    // Ungültige Kopie wird abgelehnt.
+    check("kein Objekt wird abgelehnt", !event_command_insert_copy(e, 0, {}, 0, json_parse("[1]")).ok);
+    check("Befehl ohne cmd wird abgelehnt", !event_command_insert_copy(e, 0, {}, 0, json_parse(R"({"x":1})")).ok);
+    check("leerer cmd-Typ wird abgelehnt", !event_command_insert_copy(e, 0, {}, 0, json_parse(R"({"cmd":""})")).ok);
+    // Tiefe Kopie: Original nachträglich ändern leckt nicht in das Ergebnis.
+    JsonValue mut = json_parse(R"({"cmd":"log","text":"original"})");
+    edit = event_command_insert_copy(e, 0, {}, 0, mut);
+    mut.find("text")->str = "geändert";
+    check("eingefügter Befehl ist eine tiefe Kopie", edit.ok &&
+          edit.value.find("pages")->arr[0].find("commands")->arr[0].find("text")->str == "original");
+}
+
+// == B4: Grafische Listen-Editoren — portables Zeilenlisten-Modell ==
+void event_command_list_editor_tests() {
+    using namespace rune::editor;
+    std::printf("== Editor: Befehls-Listen-Editor (Zeilenmodell) ==\n");
+    auto rows = ec_list_split("Ja\nNein\nVielleicht");
+    check("Split: drei Zeilen", rows.size() == 3 && rows[0] == "Ja" && rows[2] == "Vielleicht");
+    check("Split: CRLF wird wie LF behandelt", ec_list_split("a\r\nb\r\nc") == std::vector<std::string>{"a","b","c"});
+    check("Split: leere Eingabe ergibt leere Liste", ec_list_split("").empty());
+    check("Split: leere Endzeilen fallen weg", ec_list_split("a\nb\n\n").size() == 2);
+    check("Split: innere Leerzeile bleibt", ec_list_split("a\n\nb").size() == 3);
+    check("Join: Roundtrip", ec_list_join(ec_list_split("Ja\nNein")) == "Ja\nNein");
+    auto v = ec_list_split("a\nb\nc\nd");
+    ec_list_move(v, 0, 2);
+    check("Move: a nach Position 2", v == std::vector<std::string>{"b","c","a","d"});
+    ec_list_move(v, 3, 0);
+    check("Move: d an den Anfang", v == std::vector<std::string>{"d","b","c","a"});
+    ec_list_move(v, 1, 99);
+    check("Move: Ziel wird geklemmt", v == std::vector<std::string>{"d","c","a","b"});
+    auto before = v;
+    ec_list_move(v, 2, 2);
+    check("Move: gleiche Position ist No-Op", v == before);
+    ec_list_remove(v, 0);
+    check("Remove: erste Zeile weg", v == std::vector<std::string>{"c","a","b"});
+    ec_list_remove(v, 99);
+    check("Remove: ungültiger Index ist No-Op", v.size() == 3);
+    EcShopGood g = ec_shop_parse("Heiltrank,50");
+    check("Shop: Item und Preis", g.item == "Heiltrank" && g.price == 50);
+    check("Shop: ohne Preis => 0", ec_shop_parse("Schwert").price == 0 && ec_shop_parse("Schwert").item == "Schwert");
+    check("Shop: ungültiger Preis => 0", ec_shop_parse("Item, abc").price == 0);
+    check("Shop: Leerzeichen werden getrimmt", ec_shop_parse("  Trank , 25 ").item == "Trank" && ec_shop_parse("  Trank , 25 ").price == 25);
+    check("Shop: Format roundtrip", ec_shop_format("Trank", 25) == "Trank,25");
+}
+
+// == A8/S5: Graphics.freeze/transition — portable Zustandsmaschine ==
+void frame_transition_tests() {
+    using namespace rune::gfx;
+    FrameTransition t;
+    check("Start: keine Überblendung, nicht eingefroren", !t.active() && !t.frozen && t.overlay_alpha() == 0.0f);
+    t.freeze();
+    check("freeze merkt den Zustand", t.frozen && !t.active());
+    check("transition setzt Dauer und hebt freeze auf", t.transition(8) == 8 && !t.frozen && t.active() && t.remaining == 8);
+    check("erster Overlay-Frame ist ganz das alte Bild", t.overlay_alpha() == 1.0f);
+    t.advance();
+    check("Deckkraft sinkt mit den Frames", t.remaining == 7 && t.overlay_alpha() == 7.0f / 8.0f);
+    for (int i = 0; i < 7; ++i) t.advance();
+    check("nach 8 Frames ist die Überblendung fertig", !t.active() && t.remaining == 0 && t.overlay_alpha() == 0.0f);
+    check("transition(0) blendet nicht", t.transition(0) == 0 && !t.active());
+    check("negative Dauer wird zu 0", t.transition(-5) == 0 && !t.active());
+    t.transition(4);
+    t.reset();
+    check("reset räumt Zustand und Dauer ab", !t.active() && !t.frozen && t.total == 0);
+}
+
+// == B4: Befehlsliste — Suche/Filter, Mehrfachauswahl, Umsortieren (Drag) ==
+void event_command_list_tests() {
+    using namespace rune::editor;
+    const std::vector<std::string> labels = {
+        "Text: \"Hallo\"", "Warte 1 s", "Schalter \"tor\" = an", "Bewegungsroute: held"};
+    check("Filter ohne Anfrage liefert alle Zeilen", event_command_filter_rows(labels, "").size() == 4);
+    check("Filter findet Teilstring ohne Groß/Klein",
+          event_command_filter_rows(labels, "SCHALTER") == std::vector<size_t>{2});
+    check("Filter findet mehrere Treffer in Reihenfolge",
+          event_command_filter_rows(labels, "a") == std::vector<size_t>{0, 1, 2});
+    check("Filter ohne Treffer ist leer", event_command_filter_rows(labels, "xyz").empty());
+    check("Filter ist case-insensitive für ASCII",
+          event_command_label_matches("Bewegungsroute", "bewegungs") &&
+          !event_command_label_matches("abc", "abcd"));
+    check("Auswahl wird sortiert und entdoppelt",
+          event_command_selection_normalize({3, 1, 1, 2}, 5) == std::vector<size_t>{1, 2, 3});
+    check("Auswahl verwirft ungültige Indizes",
+          event_command_selection_normalize({0, 9, 2}, 3) == std::vector<size_t>{0, 2});
+
+    auto seq = [](const JsonValue& l) {
+        std::string s; for (const auto& v : l.arr) s += v.find("cmd")->str; return s;
+    };
+    JsonValue list = json_parse(R"([{"cmd":"A"},{"cmd":"B"},{"cmd":"C"},{"cmd":"D"},{"cmd":"E"}])");
+    check("Mehrfachauswahl löschen entfernt absteigend",
+          event_command_remove_selected(list, {1, 3}) && seq(list) == "ACE");
+    check("leere Auswahl löscht nichts", !event_command_remove_selected(list, {}));
+    check("ungültige Auswahl löscht nichts", !event_command_remove_selected(list, {99}));
+
+    list = json_parse(R"([{"cmd":"A"},{"cmd":"B"},{"cmd":"C"},{"cmd":"D"},{"cmd":"E"}])");
+    check("Drag verschiebt Block vor Ziel", event_command_move_selected(list, {1, 3}, 4) && seq(list) == "ACBDE");
+    list = json_parse(R"([{"cmd":"A"},{"cmd":"B"},{"cmd":"C"},{"cmd":"D"},{"cmd":"E"}])");
+    check("Drag an den Anfang", event_command_move_selected(list, {2}, 0) && seq(list) == "CABDE");
+    list = json_parse(R"([{"cmd":"A"},{"cmd":"B"},{"cmd":"C"},{"cmd":"D"},{"cmd":"E"}])");
+    check("Drag zusammenhängender Block", event_command_move_selected(list, {0, 1}, 3) && seq(list) == "CABDE");
+    list = json_parse(R"([{"cmd":"A"},{"cmd":"B"},{"cmd":"C"}])");
+    check("Drag auf eigene Position ist No-Op (links)",
+          !event_command_move_selected(list, {1, 2}, 1) && seq(list) == "ABC");
+    check("Drag auf eigene Position ist No-Op (rechts)",
+          !event_command_move_selected(list, {1, 2}, 3) && seq(list) == "ABC");
+    check("Drag mit leerer Auswahl ist No-Op", !event_command_move_selected(list, {}, 0));
+    check("Drag mit Ziel jenseits der Liste ist ungültig", !event_command_move_selected(list, {0}, 99));
+    list = json_parse(R"([{"cmd":"A"},{"cmd":"B"},{"cmd":"C"},{"cmd":"D"}])");
+    check("Drag nicht zusammenhängender Auswahl kompaktiert",
+          event_command_move_selected(list, {0, 2}, 4) && seq(list) == "BDAC");
+
+    check("Trigger-Icon folgt der Reihenfolge",
+          event_trigger_icon(0) == 0 && event_trigger_icon(1) == 1 &&
+          event_trigger_icon(2) == 2 && event_trigger_icon(3) == 3);
+    check("unbekannter Trigger fällt auf Aktion", event_trigger_icon(7) == 0 && event_trigger_icon(-1) == 0);
+}
+
+// == B4: Seitenvorschau (Trigger + Bedingungen als lesbare Zeile) ==
+void event_page_preview_tests() {
+    using namespace rune::editor;
+    // Immer-Seite ohne Bedingungen, Trigger Aktion.
+    JsonValue e = json_parse(R"({"pages":[{"trigger":"action","commands":[]}]})");
+    check("Immer-Seite zeigt Trigger und [immer]",
+          event_page_preview(e, 0) == "Seite 1  [Aktion]  [immer]");
+    // Schalter-Bedingung mit an/aus.
+    e = json_parse(R"({"pages":[{"trigger":"touch","conditions":{"switch":{"name":"tor","value":true}}}]})");
+    check("Schalter-Bedingung zeigt Name und an",
+          event_page_preview(e, 0) == "Seite 1  [Berührung]  [Schalter 'tor' an]");
+    e = json_parse(R"({"pages":[{"trigger":"auto","conditions":{"switch":{"name":"tor","value":false}}}]})");
+    check("Schalter-Bedingung zeigt aus",
+          event_page_preview(e, 0) == "Seite 1  [Automatisch]  [Schalter 'tor' aus]");
+    // Variable mit Vergleich und Wert.
+    e = json_parse(R"({"pages":[{"trigger":"parallel","conditions":{"variable":{"name":"gold","op":">=","value":100}}}]})");
+    check("Variablen-Bedingung zeigt Vergleich und Wert",
+          event_page_preview(e, 0) == "Seite 1  [Parallel]  [Var 'gold' >= 100]");
+    // Self-Switch mit Buchstabe und an/aus.
+    e = json_parse(R"({"pages":[{"trigger":"action","conditions":{"self_switch":{"letter":"B","value":true}}}]})");
+    check("Self-Switch-Bedingung zeigt Buchstabe und an",
+          event_page_preview(e, 0) == "Seite 1  [Aktion]  [Self-Switch 'B' an]");
+    // Mehrere Bedingungen in einer Seite.
+    e = json_parse(R"({"pages":[{"trigger":"action","conditions":{"switch":{"name":"a","value":true},"variable":{"name":"b","op":"==","value":1}}}]})");
+    check("mehrere Bedingungen werden beide gezeigt",
+          event_page_preview(e, 0) == "Seite 1  [Aktion]  [Schalter 'a' an]  [Var 'b' == 1]");
+    // Leeres conditions-Objekt = immer/weitere.
+    e = json_parse(R"({"pages":[{"trigger":"action","conditions":{}}]})");
+    check("leeres conditions-Objekt zeigt immer/weitere",
+          event_page_preview(e, 0) == "Seite 1  [Aktion]  [immer/+]");
+    // Ungültige Bedingungen (kein Objekt).
+    e = json_parse(R"({"pages":[{"trigger":"action","conditions":5}]})");
+    check("nicht-Objekt-Bedingungen werden gekennzeichnet",
+          event_page_preview(e, 0) == "Seite 1  [Aktion]  [Bedingungen ungültig]");
+    // Ungültiger Trigger.
+    e = json_parse(R"({"pages":[{"trigger":"quatsch","commands":[]}]})");
+    check("unbekannter Trigger wird gekennzeichnet",
+          event_page_preview(e, 0) == "Seite 1  [Trigger?]  [immer]");
+    // Mehrere Seiten: Nummerierung.
+    e = json_parse(R"({"pages":[{"trigger":"action"},{"trigger":"touch"}]})");
+    check("zweite Seite trägt Nummer 2", event_page_preview(e, 1) == "Seite 2  [Berührung]  [immer]");
+    // Implizite Altformat-Seite (keine pages).
+    e = json_parse(R"({"commands":[{"cmd":"text","lines":["x"]}]})");
+    check("Altformat-Seite wird gekennzeichnet",
+          event_page_preview(e, 0) == "Seite 1  [implizit / Altformat]");
+    // Ungültiger Seitenindex.
+    check("ungültiger Seitenindex wird gekennzeichnet",
+          event_page_preview(e, 5) == "Seite 6  [ungültiger Eintrag]");
+    // Trigger-Label und an/aus direkt.
+    check("Trigger-Labels in Reihenfolge",
+          std::string(event_trigger_label(0)) == "Aktion" && std::string(event_trigger_label(3)) == "Parallel" &&
+          std::string(event_trigger_label(9)) == "Trigger?");
+    check("an/aus-Zuordnung", std::string(event_condition_on_off(0)) == "an" &&
+          std::string(event_condition_on_off(1)) == "aus" && std::string(event_condition_on_off(-1)) == "?");
+}
+
+// == B4: Event-Zwischenablage und Rechtsklick-Kontextmenü ==
+void event_clipboard_tests() {
+    using namespace rune::editor;
+    // Kopieren nimmt eine tiefe Kopie; Änderungen am Original lecken nicht.
+    JsonValue original = json_parse(R"({"id":3,"name":"Händler","x":1,"z":2,
+        "pages":[{"trigger":"action","commands":[{"cmd":"text","lines":["Hallo"]}]}],"eigen":9})");
+    EventClipboard clip;
+    check("leere Ablage hat keinen Inhalt", !clip.has_value());
+    check("Event mit Seiten wird kopiert", event_clipboard_copy(clip, original));
+    check("Ablage hat jetzt Inhalt", clip.has_value());
+    original.find("name")->str = "Geändert";
+    check("Kopie ist tief - Originaländerung leckt nicht", clip.event.find("name")->str == "Händler");
+    check("kein Objekt wird abgelehnt", !event_clipboard_copy(clip, json_parse("[1,2]")));
+    check("Event ohne Seiten wird abgelehnt", !event_clipboard_copy(clip, json_parse(R"({"id":1})")));
+    check("Ablage bleibt nach Ablehnung gefüllt", clip.has_value());
+
+    // Einfügen in eine Zielkarte: neue ID, freier Name, Zielposition, Rest bleibt.
+    JsonValue ziel = json_parse(R"({"events":[{"id":1,"name":"Händler","x":0,"z":0,"pages":[]}]})");
+    const EventEdit eingefuegt = event_paste_prepare(clip.event, event_next_id(ziel), &ziel, 5.0, -4.0);
+    check("Einfügen erzeugt neues Event mit freier ID", eingefuegt.ok &&
+          eingefuegt.value.find("id")->number() == 2.0);
+    check("Einfügen nimmt freien Namen (Kollision wird nummeriert)", eingefuegt.ok &&
+          eingefuegt.value.find("name")->str == "Händler 2");
+    check("Einfügen setzt die Zielposition", eingefuegt.ok &&
+          eingefuegt.value.find("x")->number() == 5.0 && eingefuegt.value.find("z")->number() == -4.0);
+    check("Seiten/Befehle/Zusatzfelder bleiben beim Einfügen", eingefuegt.ok &&
+          eingefuegt.value.find("pages")->arr.size() == 1 &&
+          eingefuegt.value.find("eigen")->number() == 9.0 &&
+          json_write(*eingefuegt.value.find("pages")) == json_write(*clip.event.find("pages")));
+    check("ungültige ID wird abgelehnt", !event_paste_prepare(clip.event, 0, &ziel, 0, 0).ok);
+    check("NaN-Position wird abgelehnt", !event_paste_prepare(clip.event, 2, &ziel, NAN, 0).ok);
+    check("zu große Position wird abgelehnt", !event_paste_prepare(clip.event, 2, &ziel, 2e6, 0).ok);
+    check("leere Ablage kann nicht einfügen", !event_paste_prepare(JsonValue::make_obj(), 2, &ziel, 0, 0).ok);
+    clip.clear();
+    check("clear leert die Ablage", !clip.has_value());
+
+    // Kontextmenü-Entscheidung: Marker vs. Boden, Event vs. NPC, Ablage.
+    {
+        MapContextState s;
+        s.marker_hit = true; s.marker_is_event = true;
+        MapContextActions a = map_context_actions(s);
+        check("Event-Marker: Bearbeiten/Kopieren/Löschen, kein Neu/Einfügen/Start",
+              a.edit && a.copy && a.del && !a.neu && !a.paste && !a.start);
+        s.marker_is_event = false;
+        a = map_context_actions(s);
+        check("NPC-Marker: Bearbeiten/Löschen, aber kein Kopieren", a.edit && !a.copy && a.del);
+    }
+    {
+        MapContextState s;
+        s.ground = true; s.events_layer = true; s.clipboard_has_event = true;
+        const MapContextActions a = map_context_actions(s);
+        check("Boden in Ereignisebene mit Ablage: Neu/Einfügen/Start, kein Marker",
+              !a.edit && !a.copy && !a.del && a.neu && a.paste && a.start);
+        s.clipboard_has_event = false;
+        check("ohne Ablage kein Einfügen", !map_context_actions(s).paste);
+        s.events_layer = false;
+        check("außerhalb der Ereignisebene kein Neu, aber Start", !map_context_actions(s).neu &&
+              map_context_actions(s).start);
+    }
+    {
+        const MapContextActions a = map_context_actions(MapContextState{});
+        check("weder Marker noch Boden: alles aus",
+              !a.edit && !a.copy && !a.del && !a.neu && !a.paste && !a.start);
+    }
 }
 
 void icon_alpha_tests() {
@@ -3017,6 +5435,35 @@ void event_view_windows_tests() {
     event_view_size(window, width, height);
     check("Resize begrenzt beide Scrollpositionen neu", view.x <= event_scroll_max(event_view_content_width(view), width) &&
           view.y <= event_scroll_max(event_view_content_height(view), height));
+    // B5: Ein Dialog mit eigener Inhaltsfläche (F9 Datenbank) nutzt dasselbe
+    // Framework. Die Scrollleisten müssen der eingetragenen Fläche folgen,
+    // nicht den F6-Standardmaßen.
+    view.content_width = DATABASE_CLIENT_WIDTH;
+    view.content_height = DATABASE_CLIENT_HEIGHT;
+    event_view_update(view, window, true);
+    event_view_size(window, width, height);
+    check("eigene Inhaltsgröße bestimmt die Scrollweite",
+          event_view_content_width(view) == event_layout_scale(DATABASE_CLIENT_WIDTH, view.dpi) &&
+          event_view_content_height(view) == event_layout_scale(DATABASE_CLIENT_HEIGHT, view.dpi));
+    SendMessageW(window, WM_HSCROLL, SB_BOTTOM, 0);
+    SendMessageW(window, WM_VSCROLL, SB_BOTTOM, 0);
+    check("F9-Fläche scrollt bis zu ihren eigenen Rändern",
+          view.x == event_scroll_max(event_view_content_width(view), width) &&
+          view.y == event_scroll_max(event_view_content_height(view), height));
+    {
+        // Der untere Speichern-Knopf der Datenbank muss erreichbar sein.
+        const DatabaseLayout db = database_layout(DATABASE_FORM_FIELDS, false);
+        const int margin = event_layout_scale(8, view.dpi);
+        const int top = event_layout_scale(db.button_save.y, view.dpi);
+        const int bottom = event_layout_scale(db.button_save.bottom(), view.dpi);
+        event_view_scroll_to(view, window, view.x,
+            event_scroll_reveal(event_view_content_height(view), height, view.y, top, bottom, margin));
+        check("F9-Speichern-Knopf liegt nach dem Scrollen im Ausschnitt",
+              top - view.y >= 0 && bottom - view.y <= height);
+    }
+    view.content_width = EVENT_LAYOUT_WIDTH;
+    view.content_height = EVENT_LAYOUT_HEIGHT;
+    event_view_update(view, window, true);
     // Ein Verlassen des Monitors durch Fensterziehen muss auch ohne DPI-Wechsel
     // auf der dann aktuellen Arbeitsfläche landen.
     SetWindowPos(window, nullptr, work.right + 100, work.top, 0, 0,
@@ -3334,6 +5781,99 @@ void script_editor_tests() {
     check("leerer Suchtext verändert nichts", script_replace_all(changed, L"", L"X") == 0);
 }
 
+void editor_camera_source_contract(const std::string& wurzel) {
+    std::ifstream in(wurzel + "/src/editor/editor_main.cpp", std::ios::binary);
+    std::ostringstream puff;
+    puff << in.rdbuf();
+    const std::string quell = puff.str();
+    const auto hat = [&](const char* text) { return quell.find(text) != std::string::npos; };
+    std::printf("== Editor: Quellvertrag Draufsicht/Kartenbau ==\n");
+    check("Quelle wurde gelesen", quell.size() > 100000);
+    check("Renderer benutzt die orthografische Projektion", hat("math::orthographic_lh("));
+    check("Terrain-Picking nutzt den Strahlursprung", hat("terrain_hit(ray.origin, dir, hit)"));
+    check("Objekt-Picking nutzt den Strahlursprung", hat("object_hit(ray.origin, dir, t)"));
+    check("Rechte Maustaste schiebt in der Draufsicht", hat("meters_per_pixel"));
+    check("Mausrad zoomt die orthografische Spannweite", hat("editor_ortho_zoom(g.cam_ortho_height, delta)"));
+    check("Pfeiltasten nutzen in der Draufsicht Bild-oben = Welt+Z",
+          hat("g.cam_top_down ? math::Vec3{0.0f, 0.0f, 1.0f}"));
+    check("Pfeiltasten bewegen auch Event-/NPC-Marker",
+          hat("map_marker_nudge_target(g.map_root"));
+    check("Shift+R dreht in 5-Grad-Schritten", hat("fein ? math::PI / 36.0f"));
+    check("G schaltet das Raster wirklich aus", hat("g.grid_off = true") &&
+          hat("bool  grid_off = false"));
+    check("Pinsel und Höhenwerkzeug respektieren Raster-aus",
+          hat("height_edit(float cx, float cz, bool sink, bool snap)") &&
+          hat("if (snap) {"));
+    check("Auswahlwerkzeug nutzt portable Bereichslogik",
+          hat("map_area_select(g.map_root, rect)") &&
+          hat("map_marker_remove(g.map_root, marker.kind, marker.index)"));
+    check("Bereichsaktionen haben einen gemeinsamen Undo-Schritt",
+          hat("push_undo_text(\"Bereich gelöscht\", before)") &&
+          hat("push_undo_text(\"Bereich eingefügt\", before)") &&
+          hat("push_undo(\"Bereich dupliziert\")"));
+    check("Bereichskopie wird über Strg+X/C/V und das Bearbeiten-Menü erreicht",
+          hat("cut_area_selection()") && hat("copy_area_selection()") &&
+          hat("paste_area_selection()") && hat("map_area_paste(g.map_root, g.area_clipboard") &&
+          hat("g.event_clipboard.has_value() || g.area_clipboard.has_value()"));
+    check("Strg+D benutzt den rasterversetzten Duplizier-Vertrag", hat("object_duplicate_prepare(original, offset)"));
+    check("Absetzen benutzt den Y-Versatz-Vertrag", hat("object_drop_to_terrain_prepare(g.objects->arr"));
+    check("Menü und Kontextmenü kennen die neuen Befehle",
+          hat("case ID_MENU_TOP_DOWN:") && hat("case ID_MENU_FOCUS_SELECTION:") &&
+          hat("case ID_CTX_DROP_TERRAIN:"));
+    check("Füllwerkzeug legt eine einzige Kartenschicht an",
+          hat("brush_shape_is_fill(g.brush_shape)") &&
+          hat("splat_edit(0.0f, 0.0f, breite, hoehe"));
+    check("Zeichenmenü und Werkzeugleiste kennen das Füllwerkzeug",
+          hat("AppendMenuW(draw_menu, MF_STRING, IDC_BTN_SHAPE_FILL") &&
+          hat("{IDC_BTN_SHAPE_FILL,    ico::shape_fill"));
+    check("Leere und vorbereitete Events teilen denselben Erzeugungspfad",
+          hat("event_template_prepare(g.map_root, kind") &&
+          hat("ev_new_event_from_template(EventTemplateKind::Blank)"));
+    check("Karten-Kontextmenü bietet alle vier Event-Vorlagen",
+          hat("ID_CTX_TEMPLATE_BASE + 0") && hat("ID_CTX_TEMPLATE_BASE + 1") &&
+          hat("ID_CTX_TEMPLATE_BASE + 2") && hat("ID_CTX_TEMPLATE_BASE + 3") &&
+          hat("context_new_event_from_template_at(hit,"));
+}
+
+void editor_camera_tests() {
+    using namespace rune::editor;
+    std::printf("== Editor: Kamera und Draufsicht ==\n");
+    const math::Vec3 eye{0.0f, 12.0f, 26.0f};
+    const EditorViewRay middle = editor_view_ray(false, eye, 0.0f, 0.0f, 60.0f, 0.0f, 0.0f, 1.5f);
+    check("Perspektive startet alle Strahlen an der Kamera",
+          middle.origin.x == eye.x && middle.origin.y == eye.y && middle.origin.z == eye.z);
+    check("Perspektive zeigt in Blickrichtung",
+          middle.direction.z > 0.999f && std::isfinite(middle.direction.x));
+    const EditorViewRay left = editor_view_ray(false, eye, 0.0f, 0.0f, 60.0f, -0.5f, 0.25f, 1.5f);
+    check("Perspektive ändert die Richtung, nicht den Ursprung",
+          left.origin.z == eye.z && left.direction.x < middle.direction.x &&
+          left.direction.y > middle.direction.y);
+    const EditorViewRay top = editor_view_ray(true, eye, 0.0f, -1.57f, 40.0f, 0.0f, 0.0f, 1.5f);
+    check("Draufsicht blickt senkrecht nach unten",
+          top.origin.z == eye.z && top.direction.y < -0.999f &&
+          std::fabs(top.direction.x) < 1e-6f && std::fabs(top.direction.z) < 1e-6f);
+    const EditorViewRay top_left = editor_view_ray(true, eye, 0.0f, -1.57f, 40.0f, -1.0f, 0.0f, 1.5f);
+    const EditorViewRay top_up = editor_view_ray(true, eye, 0.0f, -1.57f, 40.0f, 0.0f, 1.0f, 1.5f);
+    check("Orthografie verschiebt den Strahlursprung um die halbe Spannweite",
+          std::fabs(top_left.origin.x + 30.0f) < 1e-5f &&
+          std::fabs(top_up.origin.z - 20.0f) < 1e-5f);
+    check("Orthografie behält eine gemeinsame Richtung",
+          top_left.direction.y < -0.999f && top_up.direction.y < -0.999f);
+    check("Ungültiger Aspekt erzeugt keine NaN-Strahlen",
+          std::isfinite(editor_view_ray(true, eye, 0.0f, 0.0f, 40.0f, 1.0f, 1.0f, 0.0f).origin.x));
+    const float zoomed_in = editor_ortho_zoom(40.0f, 1.0f);
+    const float zoomed_out = editor_ortho_zoom(40.0f, -1.0f);
+    check("Rad verkleinert/vergrößert die sichtbare Spannweite",
+          zoomed_in < 40.0f && zoomed_out > 40.0f);
+    check("Zoom bleibt endlich und begrenzt",
+          editor_ortho_zoom(40.0f, 1000.0f) >= EDITOR_ORTHO_MIN_HEIGHT &&
+          editor_ortho_zoom(40.0f, -1000.0f) <= EDITOR_ORTHO_MAX_HEIGHT &&
+          std::isfinite(editor_ortho_zoom(40.0f, std::numeric_limits<float>::quiet_NaN())));
+    check("Senkrechter Blick benutzt eine nicht parallele Oben-Referenz",
+          editor_camera_up(true).z == 1.0f &&
+          std::fabs(math::cross(editor_camera_up(true), editor_camera_forward(true, 0.0f, 0.0f)).x) > 0.9f);
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -3618,8 +6158,25 @@ int main(int argc, char** argv) {
     texture_path_tests();
     placement_form_tests();
     database_form_tests(wurzel);
+    database_catalog_tests(wurzel);
+    database_area_form_tests();
+    database_resize_tests();
+    database_duplicate_tests();
+    database_numbered_tests();
+    tileset_layout_tests();
+    script_layout_tests();
+    script_syntax_tests();
+    script_search_tests();
+    script_replace_tests();
+    script_list_ops_tests();
+    script_error_tests();
+    script_replace_default_tests(wurzel);
+    map_dialog_layout_tests();
+    database_layout_tests();
     map_document_tests(wurzel);
     object_props_tests(wurzel);
+    editor_camera_tests();
+    editor_camera_source_contract(wurzel);
     event_form_tests(wurzel);
     event_npc_list_tests();
     material_display_tests();
@@ -3632,6 +6189,17 @@ int main(int argc, char** argv) {
     map_tree_icons_tests();
     icon_alpha_tests();
     brush_tools_tests();
+    event_template_tests();
+    post_settings_tests();
+    texture_filter_tests();
+    model_loader_tests();
+    water_settings_tests();
+    event_command_copy_tests();
+    event_command_list_tests();
+    event_command_list_editor_tests();
+    frame_transition_tests();
+    event_page_preview_tests();
+    event_clipboard_tests();
     sky_tests();
     script_editor_tests();
     event_layout_tests(wurzel);

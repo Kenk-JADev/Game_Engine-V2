@@ -15,10 +15,14 @@ namespace rune::editor {
 // Zweigen erschienen im Editor-Backlog (F10) nicht, obwohl MapCheck sie fand.
 // Etappe 20d: if_gold/if_item/if_script bringen dieselben Zweige mit.
 // Etappe 20f: if_battle_result (XP 601-603) ebenso.
+// B4: if_actor/if_button (20d) und conditional_branch (Etappe 48, XP 111)
+// fehlten hier - der Issue-Scan übersprang ihre Zweige, obwohl MapCheck und
+// Interpreter sie auswerten. Jetzt gilt die Liste für Scan, Baum und Anlegen.
 inline bool event_cmd_has_branches(const std::string& cmd) {
     return cmd == "if_switch" || cmd == "if_variable" || cmd == "if_self_switch" ||
            cmd == "if_gold" || cmd == "if_item" || cmd == "if_script" ||
-           cmd == "if_battle_result";
+           cmd == "if_battle_result" || cmd == "if_actor" || cmd == "if_button" ||
+           cmd == "conditional_branch";
 }
 
 // Kommandos, die einen Self-Switch-Buchstaben tragen (A-D).

@@ -13,6 +13,10 @@
 
 #include <d3dcompiler.h>
 
+#include "gfx/smaa_reference.h"
+#include "gfx/smaa_area_tex.h"
+#include "gfx/smaa_search_tex.h"
+
 using namespace rune::core;
 using namespace rune::math;
 
@@ -38,6 +42,7 @@ cbuffer FrameCB : register(b0)
     float4   gAmbColor; // rgb = Umgebungslicht-Farbe, w = Schatten-Texel (1/Auflösung)
     float4   gCloud;    // x = Bedeckung, yz = Tempo m/s, w = Zeit s
     float4   gTone;     // rgb = XP-Tönung -1..1, w = Grau 0..1
+    float4   gClipPlane; // C6 planar: x = an, y = Wasserhöhe (Unterwasser clippen)
 };
 
 // --- Etappe 35: Wolken-Rauschen (gleich für Himmel und Wolkenschatten) ----
@@ -102,6 +107,9 @@ struct VSIn
     float3 nrm  : NORMAL;
     float3 vcol : COLOR;
     float2 uv   : TEXCOORD0;
+    // B7: zweite Atlas-Zelle und Mischgewicht für weiche Boden-Übergänge.
+    float2 uv2  : TEXCOORD1;
+    float  blend: TEXCOORD2;
 };
 
 struct VSOut
@@ -112,6 +120,8 @@ struct VSOut
     float2 uv   : TEXCOORD0;
     float4 lpos : TEXCOORD1;   // Position im Licht-Raum (Schatten)
     float3 wpos : TEXCOORD2;   // Weltposition (Nebel-Distanz)
+    float2 uv2  : TEXCOORD3;   // B7: zweite Atlas-Zelle
+    float  blend: TEXCOORD4;   // B7: Anteil der zweiten Zelle (0..1)
 };
 
 VSOut VSMain(VSIn i)
@@ -146,15 +156,30 @@ VSOut VSMain(VSIn i)
     {
         o.uv = i.uv * gParams.z;
     }
+    // B7: Die zweite Zelle liegt wie die erste schon fertig im Atlas-UV-Raum
+    // (generate_splat rechnet sie pro Vertex), sie wird nicht mehr skaliert.
+    o.uv2 = i.uv2;
+    o.blend = i.blend;
     return o;
 }
 
 float4 PSMain(VSOut i) : SV_TARGET
 {
+    // C6 planar: im Reflexions-Pass Geometrie unterhalb der Wasserfläche clippen.
+    if (gClipPlane.x > 0.5f && i.wpos.y < gClipPlane.y) discard;
     float3 base = i.col.rgb;
     if (gParams.x >= 0.0f)
     {
-        base *= gTex.Sample(gSamp, i.uv).rgb;
+        // B7: Weiche Boden-Übergänge. Nur Vertices an einer Splat-Kante tragen
+        // ein Gewicht; im Flächeninneren und bei allen Nicht-Gelände-Meshes
+        // bleibt es beim einfachen Abgriff.
+        float3 tex = gTex.Sample(gSamp, i.uv).rgb;
+        if (i.blend > 0.0f)
+        {
+            float3 tex2 = gTex.Sample(gSamp, i.uv2).rgb;
+            tex = lerp(tex, tex2, saturate(i.blend));
+        }
+        base *= tex;
     }
 
     float3 L = normalize(gSun.xyz);
@@ -224,6 +249,7 @@ cbuffer SkyCB : register(b0)
     float4   gSkyCloudRgb;
     float4   gSkyTone;
     float4   gSkyFog;     // rgb = Nebelfarbe, w = an (0/1) - Etappe 36
+    float4   gSkyRot;     // xyz = Euler (Radiant), w = an - Himmel-Rotation (C1)
 };
 
 struct SkyVSOut
@@ -241,11 +267,25 @@ SkyVSOut SkyVS(uint id : SV_VertexID)
     return o;
 }
 
+// C1: Blickstrahl um Euler-Winkel drehen (Reihenfolge wie C++
+// rotation_roll_pitch_yaw, Zeilenvektor-Konvention). Standard: Winkel 0.
+float3 sky_rotate(float3 d, float3 e)
+{
+    float cx = cos(e.x), sx = sin(e.x);
+    d = float3(d.x, d.y * cx - d.z * sx, d.y * sx + d.z * cx);
+    float cy = cos(e.y), sy = sin(e.y);
+    d = float3(d.x * cy + d.z * sy, d.y, -d.x * sy + d.z * cy);
+    float cz = cos(e.z), sz = sin(e.z);
+    d = float3(d.x * cz - d.y * sz, d.x * sz + d.y * cz, d.z);
+    return d;
+}
+
 float4 SkyPS(SkyVSOut i) : SV_TARGET
 {
     float2 ndc = float2(i.uv.x * 2.0f - 1.0f, 1.0f - i.uv.y * 2.0f);
     float4 wp = mul(gInvViewProj, float4(ndc, 1.0f, 1.0f));
     float3 dir = normalize(wp.xyz / wp.w - gSkyCam.xyz);
+    if (gSkyRot.w > 0.5f) dir = sky_rotate(dir, gSkyRot.xyz);   // C1
     float up = dir.y;
 
     // Verlauf: am Horizont hell/dunstig, zum Zenit kräftig; unter dem
@@ -305,7 +345,369 @@ ShadowVSOut ShadowVS(VSIn i)
     o.clip = mul(gLightVP, worldPos);
     return o;
 }
+
+// ---------------------------------------------------------------- Wasser (C6)
+cbuffer WaterCB : register(b1)
+{
+    float4x4 gWaterVP;
+    float4   gWaterCam;       // xyz = Kamera
+    float4   gWaterParams;    // x height, y reflectivity, z waves, w time
+    float4   gWaterColor;     // rgb = Wasserfarbe, w = alpha
+    float4   gWaterSkyTop;
+    float4   gWaterSkyBottom;
+    float4   gWaterSun;       // xyz = Richtung zur Sonne
+    float4   gWaterSunRgb;
+    float4   gWaterTone;
+    float4   gWaterTexel;     // x = 1/Breite, y = 1/Höhe, z = Szenen-Reflexion an
+};
+
+Texture2D    gReflection : register(t2);   // C6 planar: gespiegelte Szene
+SamplerState gWaterSamp  : register(s0);
+
+struct WaterVSOut
+{
+    float4 clip : SV_POSITION;
+    float3 wpos : TEXCOORD0;
+};
+
+// Kamerafolgendes Quad (±1000 m) auf der Wasserhöhe, ohne Vertexbuffer.
+WaterVSOut WaterVS(uint id : SV_VertexID)
+{
+    float2 corners[6] = {
+        float2(-1,-1), float2(1,-1), float2(-1,1),
+        float2(-1,1),  float2(1,-1), float2(1,1)
+    };
+    float2 c = corners[id] * 1000.0f;
+    float3 wp = float3(gWaterCam.x + c.x, gWaterParams.x, gWaterCam.z + c.y);
+    WaterVSOut o;
+    o.clip = mul(gWaterVP, float4(wp, 1.0f));
+    o.wpos = wp;
+    return o;
+}
+
+float4 WaterPS(WaterVSOut i) : SV_TARGET
+{
+    float3 V = normalize(i.wpos - gWaterCam.xyz);
+    float w = gWaterParams.z;
+    float t = gWaterParams.w;
+    float3 N = float3(0.0f, 1.0f, 0.0f);
+    if (w > 0.001f)
+    {
+        float r1 = sin(i.wpos.x * 0.3f + t * 1.3f) * cos(i.wpos.z * 0.2f + t * 0.9f);
+        float r2 = sin(i.wpos.x * 0.7f - t * 1.1f) * cos(i.wpos.z * 0.5f + t * 1.7f);
+        N = normalize(float3(r1 * w * 0.15f, 1.0f, r2 * w * 0.15f));
+    }
+    float3 R = reflect(V, N);
+    // Himmel-Reflexion (Fallback): Verlauf + Sonnenglanz, getönt.
+    float up = R.y;
+    float3 sky = lerp(gWaterSkyBottom.rgb, gWaterSkyTop.rgb, pow(saturate(up), 0.5f));
+    float sd = saturate(dot(R, normalize(gWaterSun.xyz)));
+    sky += gWaterSunRgb.rgb * (pow(sd, 800.0f) * 3.0f + pow(sd, 20.0f) * 0.3f);
+    sky = apply_tone(sky, gWaterTone);
+
+    // C6 planar: echte Szenen-Reflexion aus dem Spiegel-Target. Screen-UV aus
+    // der Clip-Position; Wellen verzerren leicht. Zum Bildschirmrand hin blendet
+    // die Reflexion zum Himmel-Fallback (dort fehlen Szenendaten).
+    float3 refl = sky;
+    if (gWaterTexel.z > 0.5f)
+    {
+        float2 suv = i.clip.xy * gWaterTexel.xy;
+        float2 ruv = suv + N.xz * gWaterParams.z * 0.03f;
+        float3 scene_refl = gReflection.Sample(gWaterSamp, ruv).rgb;  // bereits getönt
+        float2 e = smoothstep(0.0f, 0.08f, ruv) * smoothstep(0.0f, 0.08f, 1.0f - ruv);
+        refl = lerp(sky, scene_refl, saturate(e.x * e.y));
+    }
+
+    // Fresnel: flacher Blick = mehr Spiegelung.
+    float f = pow(1.0f - saturate(dot(-V, N)), 5.0f);
+    f = lerp(0.02f, 1.0f, f);
+    float3 water_t = apply_tone(gWaterColor.rgb, gWaterTone);
+    float3 col = lerp(water_t, refl, saturate(f * gWaterParams.y));
+    return float4(col, gWaterColor.w);
+}
 )";
+
+// ---------------------------------------------------------------- Post (Teil C)
+// Fullscreen-Pässe: Bright-Pass + Blur (Bloom) und Komposition (Bloom addieren,
+// Color Correction, Vignette). Lesen die Szene als Textur, schreiben aufs Ziel.
+const char* kPostShaderSource = R"(
+Texture2D    gScene   : register(t0);
+Texture2D    gBloomIn : register(t1);
+Texture2D    gDepth   : register(t2);   // C12/C8: Szene-Tiefe (NDC 0..1)
+SamplerState gLinear  : register(s0);
+
+cbuffer PostCB : register(b0)
+{
+    float4 gBloom;    // x threshold, y intensity, z dirX, w dirY
+    float4 gVignette; // x intensity, y radius, z softness, w on
+    float4 gColor;    // x brightness, y contrast, z saturation, w temperature
+    float4 gFlags;    // x bloomOn, y vignetteOn, z colorOn, w unused
+    float4 gTexel;    // x texelX, y texelY
+    float4 gDof;      // C12: x focus, y range, z intensity, w on
+    float4 gOutline;  // C8: x intensity, y threshold, z thickness, w on
+    float4 gAO;       // C3: x radius(px), y intensity, z bias(m), w on
+    float4 gDepthParams; // x near, y far, z ao_range(m)
+    float4 gSmaa;     // C2: x intensity, w on
+};
+
+struct PostVSOut
+{
+    float4 clip : SV_POSITION;
+    float2 uv   : TEXCOORD0;
+};
+
+PostVSOut PostVS(uint id : SV_VertexID)
+{
+    PostVSOut o;
+    o.uv = float2((id << 1) & 2, id & 2);
+    o.clip = float4(o.uv * float2(2.0f, -2.0f) + float2(-1.0f, 1.0f), 0.0f, 1.0f);
+    return o;
+}
+
+// Bright-Pass: nur helle Anteile über der Schwelle behalten.
+float4 BrightPS(PostVSOut i) : SV_TARGET
+{
+    float3 c = gScene.Sample(gLinear, i.uv).rgb;
+    float l = dot(c, float3(0.299f, 0.587f, 0.114f));
+    float contrib = max(0.0f, l - gBloom.x) / max(l, 1e-4f);
+    return float4(c * contrib, 1.0f);
+}
+
+// Separabler 9-Tap-Gauß entlang gBloom.zw * gTexel.xy.
+float4 BlurPS(PostVSOut i) : SV_TARGET
+{
+    float2 dir = gBloom.zw * gTexel.xy;
+    float3 acc = gScene.Sample(gLinear, i.uv).rgb * 0.227027f;
+    acc += gScene.Sample(gLinear, i.uv + dir * 1.0f).rgb * 0.1945946f;
+    acc += gScene.Sample(gLinear, i.uv - dir * 1.0f).rgb * 0.1945946f;
+    acc += gScene.Sample(gLinear, i.uv + dir * 2.0f).rgb * 0.1216216f;
+    acc += gScene.Sample(gLinear, i.uv - dir * 2.0f).rgb * 0.1216216f;
+    acc += gScene.Sample(gLinear, i.uv + dir * 3.0f).rgb * 0.054054f;
+    acc += gScene.Sample(gLinear, i.uv - dir * 3.0f).rgb * 0.054054f;
+    acc += gScene.Sample(gLinear, i.uv + dir * 4.0f).rgb * 0.016216f;
+    acc += gScene.Sample(gLinear, i.uv - dir * 4.0f).rgb * 0.016216f;
+    return float4(acc, 1.0f);
+}
+
+// Komposition: Bloom addieren, Color Correction, Vignette.
+// C3: NDC-Tiefe -> lineare Sichttiefe (Meter). near/far aus gDepthParams.
+float ao_linear_depth(float d)
+{
+    float n = gDepthParams.x, f = gDepthParams.y;
+    return n * f / max(f - d * (f - n), 1e-5f);
+}
+
+static const int2 AO_DIRS[8] = {
+    int2(1,0), int2(-1,0), int2(0,1), int2(0,-1),
+    int2(1,1), int2(-1,1), int2(1,-1), int2(-1,-1)
+};
+
+float4 CompositePS(PostVSOut i) : SV_TARGET
+{
+    float3 c = gScene.Sample(gLinear, i.uv).rgb;
+
+    // C3 SSAO: nähere Nachbarn verdecken das Zentrum -> Kontaktverschattung.
+    if (gAO.w > 0.5f)
+    {
+        int2 px = int2(i.clip.xy);
+        float z0 = ao_linear_depth(gDepth.Load(int3(px, 0)).r);
+        int rad = max(1, (int)gAO.x);
+        float occ = 0.0f;
+        [unroll] for (int k = 0; k < 8; ++k)
+        {
+            float zn = ao_linear_depth(gDepth.Load(int3(px + AO_DIRS[k] * rad, 0)).r);
+            float diff = z0 - zn;                       // >0: Nachbar näher
+            float range = saturate(gDepthParams.z / max(abs(diff), 1e-3f));
+            occ += saturate((diff - gAO.z) * 2.0f) * range;
+        }
+        occ = saturate(occ * 0.25f);
+        c *= 1.0f - occ * gAO.y;
+    }
+
+    // C12 Depth of Field: Gather-Unschärfe, Radius aus dem Zerstreuungskreis
+    // (CoC) der Tiefe. Fokus + scharfer Bereich in NDC-Tiefe (0..1).
+    if (gDof.w > 0.5f)
+    {
+        int2 px = int2(i.clip.xy);
+        float depth = gDepth.Load(int3(px, 0)).r;
+        float coc = saturate((abs(depth - gDof.x) - gDof.y) / max(gDof.y, 1e-3f));
+        float radius = coc * gDof.z * 6.0f;
+        if (radius > 0.5f)
+        {
+            float2 r = gTexel.xy * radius;
+            float2 rd = r * 0.70710678f;
+            float3 acc = c;
+            acc += gScene.Sample(gLinear, i.uv + float2( r.x, 0)).rgb;
+            acc += gScene.Sample(gLinear, i.uv + float2(-r.x, 0)).rgb;
+            acc += gScene.Sample(gLinear, i.uv + float2(0,  r.y)).rgb;
+            acc += gScene.Sample(gLinear, i.uv + float2(0, -r.y)).rgb;
+            acc += gScene.Sample(gLinear, i.uv + float2( rd.x,  rd.y)).rgb;
+            acc += gScene.Sample(gLinear, i.uv + float2(-rd.x,  rd.y)).rgb;
+            acc += gScene.Sample(gLinear, i.uv + float2( rd.x, -rd.y)).rgb;
+            acc += gScene.Sample(gLinear, i.uv + float2(-rd.x, -rd.y)).rgb;
+            c = acc / 9.0f;
+        }
+    }
+
+    if (gFlags.x > 0.5f)
+        c += gBloomIn.Sample(gLinear, i.uv).rgb * gBloom.y;
+    if (gFlags.z > 0.5f)
+    {
+        c += gColor.x;                              // Helligkeit
+        c = (c - 0.5f) * gColor.y + 0.5f;           // Kontrast
+        float l = dot(c, float3(0.299f, 0.587f, 0.114f));
+        c = lerp(float3(l, l, l), c, gColor.z);     // Sättigung
+        c.r += gColor.w * 0.10f;                    // Temperatur (warm)
+        c.b -= gColor.w * 0.10f;
+    }
+    if (gFlags.y > 0.5f)
+    {
+        float2 d = i.uv - 0.5f;
+        float dist = length(d) * 1.41421356f;       // 0 Mitte .. 1 Ecke
+        float v = smoothstep(gVignette.y, gVignette.y + gVignette.z, dist);
+        c *= 1.0f - v * gVignette.x;
+    }
+
+    // C8 Outline: Tiefen-Kanten (Silhouetten) dunkel nachzeichnen.
+    if (gOutline.w > 0.5f)
+    {
+        int2 px = int2(i.clip.xy);
+        int th = max(1, (int)gOutline.z);
+        float dl = gDepth.Load(int3(px + int2(-th, 0), 0)).r;
+        float dr = gDepth.Load(int3(px + int2( th, 0), 0)).r;
+        float du = gDepth.Load(int3(px + int2(0, -th), 0)).r;
+        float dd = gDepth.Load(int3(px + int2(0,  th), 0)).r;
+        float diff = abs(dl - dr) + abs(du - dd);
+        float edge = saturate(diff / max(gOutline.y, 1e-4f));
+        c *= 1.0f - edge * gOutline.x;
+    }
+    return float4(saturate(c), 1.0f);
+}
+
+// C2: morphologische Kantenglättung (FXAA-Stil). Läuft als eigener Pass auf
+// dem LDR-Ergebnis der Komposition; gScene ist hier das AA-Eingangsziel.
+float aa_luma(float3 c) { return dot(c, float3(0.299f, 0.587f, 0.114f)); }
+
+float4 AAPS(PostVSOut i) : SV_TARGET
+{
+    float2 inv = gTexel.xy;
+    float3 rgbM  = gScene.Sample(gLinear, i.uv).rgb;
+    float3 rgbNW = gScene.Sample(gLinear, i.uv + float2(-inv.x, -inv.y)).rgb;
+    float3 rgbNE = gScene.Sample(gLinear, i.uv + float2( inv.x, -inv.y)).rgb;
+    float3 rgbSW = gScene.Sample(gLinear, i.uv + float2(-inv.x,  inv.y)).rgb;
+    float3 rgbSE = gScene.Sample(gLinear, i.uv + float2( inv.x,  inv.y)).rgb;
+    float lM = aa_luma(rgbM), lNW = aa_luma(rgbNW), lNE = aa_luma(rgbNE);
+    float lSW = aa_luma(rgbSW), lSE = aa_luma(rgbSE);
+    float lMin = min(lM, min(min(lNW, lNE), min(lSW, lSE)));
+    float lMax = max(lM, max(max(lNW, lNE), max(lSW, lSE)));
+    float range = lMax - lMin;
+    if (range < max(0.0312f, lMax * 0.125f))
+        return float4(rgbM, 1.0f);                 // keine Kante -> unverändert
+    float2 dir;
+    dir.x = -((lNW + lNE) - (lSW + lSE));
+    dir.y =  ((lNW + lSW) - (lNE + lSE));
+    float dirReduce = max((lNW + lNE + lSW + lSE) * 0.0625f, 1.0f / 128.0f);
+    float rcpDirMin = 1.0f / (min(abs(dir.x), abs(dir.y)) + dirReduce);
+    dir = clamp(dir * rcpDirMin, -8.0f, 8.0f) * inv;
+    float3 rgbA = 0.5f * (
+        gScene.Sample(gLinear, i.uv + dir * (1.0f / 3.0f - 0.5f)).rgb +
+        gScene.Sample(gLinear, i.uv + dir * (2.0f / 3.0f - 0.5f)).rgb);
+    float3 rgbB = rgbA * 0.5f + 0.25f * (
+        gScene.Sample(gLinear, i.uv + dir * -0.5f).rgb +
+        gScene.Sample(gLinear, i.uv + dir *  0.5f).rgb);
+    float lB = aa_luma(rgbB);
+    float3 aa = (lB < lMin || lB > lMax) ? rgbA : rgbB;
+    return float4(lerp(rgbM, aa, gSmaa.x), 1.0f);
+}
+
+// A8/S5: freeze/transition — das eingefrorene Bild mit fallender Deckkraft über
+// das neue Bild mischen (eigene Register, damit die Post-Pässe ungestört bleiben).
+Texture2D    gFreeze     : register(t5);
+SamplerState gFreezeSamp : register(s5);
+cbuffer FreezeCB : register(b5) { float4 gFreezeParams; };   // x = Deckkraft
+float4 FreezePS(PostVSOut i) : SV_TARGET
+{
+    float3 rgb = gFreeze.Sample(gFreezeSamp, i.uv).rgb;
+    return float4(rgb, saturate(gFreezeParams.x));
+}
+)";
+
+// ---------------------------------------------------------------- SMAA (C2+)
+// Echtes SMAA 1x (Jimenez et al.): Kantenerkennung -> Blend-Gewichte (mit
+// Area-/Search-Lookup-Texturen) -> Nachbarschafts-Blending. Die Referenzshader
+// (kSmaaReference) werden mit Makro-Setup + Entry-Points kombiniert. SMAA_RT_METRICS
+// kommt aus einem Constant-Buffer (laufzeitfähig statt #define).
+const std::string kSmaaShaderSource = std::string(
+    "#define SMAA_HLSL_4_1\n"
+    "#define SMAA_PRESET_HIGH\n"
+    "cbuffer SmaaCB : register(b0) { float4 SMAA_RT_METRICS; float4 gSmaaParams; };\n"
+) + kSmaaReference + R"SMAAENTRY(
+Texture2D colorTex  : register(t0);
+Texture2D edgesTex  : register(t1);
+Texture2D blendTex  : register(t2);
+Texture2D areaTex   : register(t3);
+Texture2D searchTex : register(t4);
+
+struct SmaaEdgeVSOut {
+    float4 pos : SV_POSITION;
+    float2 uv : TEXCOORD0;
+    float4 offset[3] : TEXCOORD1;
+};
+SmaaEdgeVSOut SmaaEdgeVS(uint id : SV_VertexID) {
+    SmaaEdgeVSOut o;
+    float2 uv = float2((id << 1) & 2, id & 2);
+    o.pos = float4(uv * float2(2.0, -2.0) + float2(-1.0, 1.0), 0.0, 1.0);
+    o.uv = uv;
+    SMAAEdgeDetectionVS(uv, o.offset);
+    return o;
+}
+float4 SmaaEdgePS(SmaaEdgeVSOut i) : SV_TARGET {
+    return float4(SMAALumaEdgeDetectionPS(i.uv, i.offset, colorTex), 0.0, 1.0);
+}
+
+struct SmaaBlendVSOut {
+    float4 pos : SV_POSITION;
+    float2 uv : TEXCOORD0;
+    float2 pixcoord : TEXCOORD1;
+    float4 offset[3] : TEXCOORD2;
+};
+SmaaBlendVSOut SmaaBlendVS(uint id : SV_VertexID) {
+    SmaaBlendVSOut o;
+    float2 uv = float2((id << 1) & 2, id & 2);
+    o.pos = float4(uv * float2(2.0, -2.0) + float2(-1.0, 1.0), 0.0, 1.0);
+    o.uv = uv;
+    SMAABlendingWeightCalculationVS(uv, o.pixcoord, o.offset);
+    return o;
+}
+float4 SmaaBlendPS(SmaaBlendVSOut i) : SV_TARGET {
+    return SMAABlendingWeightCalculationPS(i.uv, i.pixcoord, i.offset, edgesTex, areaTex, searchTex, float4(0.0, 0.0, 0.0, 0.0));
+}
+
+struct SmaaNeighVSOut {
+    float4 pos : SV_POSITION;
+    float2 uv : TEXCOORD0;
+    float4 offset : TEXCOORD1;
+};
+SmaaNeighVSOut SmaaNeighVS(uint id : SV_VertexID) {
+    SmaaNeighVSOut o;
+    float2 uv = float2((id << 1) & 2, id & 2);
+    o.pos = float4(uv * float2(2.0, -2.0) + float2(-1.0, 1.0), 0.0, 1.0);
+    o.uv = uv;
+    SMAANeighborhoodBlendingVS(uv, o.offset);
+    return o;
+}
+float4 SmaaNeighPS(SmaaNeighVSOut i) : SV_TARGET {
+    float4 result = SMAANeighborhoodBlendingPS(i.uv, i.offset, colorTex, blendTex);
+    float4 orig = colorTex.SampleLevel(LinearSampler, i.uv, 0);
+    return lerp(orig, result, saturate(gSmaaParams.x));
+}
+)SMAAENTRY";
+
+// C2+: SMAA-Constant-Buffer (Reihenfolge = HLSL-SmaaCB).
+struct SmaaCB {
+    float rt_metrics[4];   // 1/w, 1/h, w, h
+    float params[4];       // x = Intensität
+};
 
 struct BoxVertex {
     Vec3 pos;
@@ -324,6 +726,7 @@ struct FrameCB {
     float amb_color[4];
     float cloud[4];
     float tone[4];
+    float clip_plane[4];   // C6 planar: x = an, y = Wasserhöhe
 };
 
 struct ObjectCB {
@@ -344,6 +747,35 @@ struct SkyCB {
     float cloud_rgb[4];
     float tone[4];
     float fog[4];              // Etappe 36: Nebel am Horizont
+    float rot[4];              // C1: Himmel-Rotation (Radiant), w = an
+};
+
+// C6: Wasser-Constant-Buffer (Reihenfolge = HLSL-WaterCB).
+struct WaterCB {
+    float view_proj[16];
+    float cam[4];
+    float params[4];   // height, reflectivity, waves, time
+    float color[4];    // rgb, alpha
+    float sky_top[4];
+    float sky_bottom[4];
+    float sun[4];
+    float sun_rgb[4];
+    float tone[4];
+    float texel[4];   // 1/w, 1/h, szenen-reflexion an
+};
+
+// Teil C: Post-Processing-Constant-Buffer (Reihenfolge = HLSL-PostCB).
+struct PostCB {
+    float bloom[4];
+    float vignette[4];
+    float color[4];
+    float flags[4];
+    float texel[4];
+    float dof[4];      // C12
+    float outline[4];  // C8
+    float ao[4];       // C3
+    float depth_params[4];  // near, far, ao_range
+    float smaa[4];     // C2
 };
 
 // Schattenkarte (Etappe 35): Auflösung als Konstante, damit Viewport,
@@ -368,6 +800,42 @@ bool compile_stage(const char* entry, const char* target, ID3DBlob** out) {
         msg += " (";
         msg += hresult_text(hr);
         msg += "): ";
+        if (errors) msg += static_cast<const char*>(errors->GetBufferPointer());
+        log_error(msg);
+        if (errors) errors->Release();
+        return false;
+    }
+    if (errors) errors->Release();
+    return true;
+}
+
+// Teil C: kompiliert einen Post-Shader aus kPostShaderSource.
+bool compile_post_stage(const char* entry, const char* target, ID3DBlob** out) {
+    ID3DBlob* errors = nullptr;
+    UINT flags = D3DCOMPILE_ENABLE_STRICTNESS | D3DCOMPILE_OPTIMIZATION_LEVEL3;
+    HRESULT hr = D3DCompile(kPostShaderSource, std::strlen(kPostShaderSource), "rune_post.hlsl",
+                            nullptr, nullptr, entry, target, flags, 0, out, &errors);
+    if (FAILED(hr)) {
+        std::string msg = "Post-Shader-Fehler in ";
+        msg += entry; msg += " ("; msg += hresult_text(hr); msg += "): ";
+        if (errors) msg += static_cast<const char*>(errors->GetBufferPointer());
+        log_error(msg);
+        if (errors) errors->Release();
+        return false;
+    }
+    if (errors) errors->Release();
+    return true;
+}
+
+// C2+: SMAA-Shader aus kSmaaShaderSource kompilieren.
+bool compile_smaa_stage(const char* entry, const char* target, ID3DBlob** out) {
+    ID3DBlob* errors = nullptr;
+    UINT flags = D3DCOMPILE_ENABLE_STRICTNESS | D3DCOMPILE_OPTIMIZATION_LEVEL3;
+    HRESULT hr = D3DCompile(kSmaaShaderSource.c_str(), kSmaaShaderSource.size(), "rune_smaa.hlsl",
+                            nullptr, nullptr, entry, target, flags, 0, out, &errors);
+    if (FAILED(hr)) {
+        std::string msg = "SMAA-Shader-Fehler in ";
+        msg += entry; msg += " ("; msg += hresult_text(hr); msg += "): ";
         if (errors) msg += static_cast<const char*>(errors->GetBufferPointer());
         log_error(msg);
         if (errors) errors->Release();
@@ -497,6 +965,11 @@ bool Renderer::init(HWND hwnd, int width, int height, bool warp) {
     if (!create_targets(width, height)) return false;
     if (!create_shaders()) return false;
     if (!create_cube()) return false;
+    if (!create_post(width, height)) return false;
+    if (!create_water()) return false;
+    // A8/S5: freeze/transition ist optional — schlägt der Aufbau fehl, bleibt
+    // das Feature ein No-Op (Ruby-seitig gibt es denselben Fallback).
+    if (!create_freeze_targets(width, height)) release_freeze_targets();
 
     m_width = width;
     m_height = height;
@@ -542,9 +1015,12 @@ bool Renderer::create_shaders() {
         {"NORMAL",    0, DXGI_FORMAT_R32G32B32_FLOAT, 0, 12, D3D11_INPUT_PER_VERTEX_DATA, 0},
         {"COLOR",     0, DXGI_FORMAT_R32G32B32_FLOAT, 0, 24, D3D11_INPUT_PER_VERTEX_DATA, 0},
         {"TEXCOORD",  0, DXGI_FORMAT_R32G32_FLOAT,    0, 36, D3D11_INPUT_PER_VERTEX_DATA, 0},
+        // B7: zweite Atlas-Zelle + Mischgewicht (siehe MeshVertex).
+        {"TEXCOORD",  1, DXGI_FORMAT_R32G32_FLOAT,    0, 44, D3D11_INPUT_PER_VERTEX_DATA, 0},
+        {"TEXCOORD",  2, DXGI_FORMAT_R32_FLOAT,       0, 52, D3D11_INPUT_PER_VERTEX_DATA, 0},
     };
 
-    hr = m_device->CreateInputLayout(elems, 4, vs_blob->GetBufferPointer(), vs_blob->GetBufferSize(), &m_layout);
+    hr = m_device->CreateInputLayout(elems, 6, vs_blob->GetBufferPointer(), vs_blob->GetBufferSize(), &m_layout);
     vs_blob->Release();
     if (FAILED(hr)) {
         log_error("CreateInputLayout fehlgeschlagen: " + hresult_text(hr));
@@ -561,19 +1037,9 @@ bool Renderer::create_shaders() {
         return false;
     }
 
-    D3D11_SAMPLER_DESC sd{};
-    // Pixel-Schärfe (Etappe 14b): Point-Filterung mit harten Mip-Wechseln —
-    // Texel bleiben auch aus der Ferne krisselig sichtbar (Retro-Look),
-    // statt linear zu verschwimmen.
-    sd.Filter = D3D11_FILTER_MIN_MAG_MIP_POINT;
-    sd.AddressU = D3D11_TEXTURE_ADDRESS_WRAP;
-    sd.AddressV = D3D11_TEXTURE_ADDRESS_WRAP;
-    sd.AddressW = D3D11_TEXTURE_ADDRESS_WRAP;
-    sd.MaxAnisotropy = 1;
-    sd.ComparisonFunc = D3D11_COMPARISON_NEVER;
-    sd.MinLOD = 0.0f;
-    sd.MaxLOD = D3D11_FLOAT32_MAX;
-    if (FAILED(m_device->CreateSamplerState(&sd, &m_samp))) {
+    // C4: Textur-Sampler aus den Filter-Einstellungen (Standard Point).
+    rebuild_texture_sampler();
+    if (!m_samp) {
         log_error("Sampler konnte nicht erstellt werden");
         return false;
     }
@@ -721,19 +1187,33 @@ bool Renderer::create_targets(int width, int height) {
     dd.Height = static_cast<UINT>(height);
     dd.MipLevels = 1;
     dd.ArraySize = 1;
-    dd.Format = DXGI_FORMAT_D24_UNORM_S8_UINT;
+    // Typeless, damit dieselbe Tiefe als DSV (Schreiben) und SRV (Lesen im
+    // Post-Pass) nutzbar ist. Das Render-Verhalten bleibt identisch.
+    dd.Format = DXGI_FORMAT_R24G8_TYPELESS;
     dd.SampleDesc.Count = 1;
     dd.Usage = D3D11_USAGE_DEFAULT;
-    dd.BindFlags = D3D11_BIND_DEPTH_STENCIL;
+    dd.BindFlags = D3D11_BIND_DEPTH_STENCIL | D3D11_BIND_SHADER_RESOURCE;
 
     hr = m_device->CreateTexture2D(&dd, nullptr, &m_depth_tex);
     if (FAILED(hr)) {
         log_error("Tiefentextur fehlgeschlagen: " + hresult_text(hr));
         return false;
     }
-    hr = m_device->CreateDepthStencilView(m_depth_tex, nullptr, &m_dsv);
+    D3D11_DEPTH_STENCIL_VIEW_DESC dsvd{};
+    dsvd.Format = DXGI_FORMAT_D24_UNORM_S8_UINT;
+    dsvd.ViewDimension = D3D11_DSV_DIMENSION_TEXTURE2D;
+    hr = m_device->CreateDepthStencilView(m_depth_tex, &dsvd, &m_dsv);
     if (FAILED(hr)) {
         log_error("CreateDepthStencilView fehlgeschlagen: " + hresult_text(hr));
+        return false;
+    }
+    D3D11_SHADER_RESOURCE_VIEW_DESC dsrv{};
+    dsrv.Format = DXGI_FORMAT_R24_UNORM_X8_TYPELESS;
+    dsrv.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D;
+    dsrv.Texture2D.MipLevels = 1;
+    hr = m_device->CreateShaderResourceView(m_depth_tex, &dsrv, &m_depth_srv);
+    if (FAILED(hr)) {
+        log_error("Tiefen-SRV fehlgeschlagen: " + hresult_text(hr));
         return false;
     }
 
@@ -753,15 +1233,600 @@ bool Renderer::create_targets(int width, int height) {
 
 void Renderer::release_targets() {
     if (m_context) m_context->OMSetRenderTargets(0, nullptr, nullptr);
+    if (m_depth_srv) { m_depth_srv->Release(); m_depth_srv = nullptr; }
     if (m_dsv) { m_dsv->Release(); m_dsv = nullptr; }
     if (m_depth_tex) { m_depth_tex->Release(); m_depth_tex = nullptr; }
     if (m_rtv) { m_rtv->Release(); m_rtv = nullptr; }
+}
+
+// Teil C: HDR-Szenenziel + Bloom-Ziele (halbe Auflösung) + Post-Shader.
+bool Renderer::create_post(int width, int height) {
+    if (width <= 0 || height <= 0) return false;
+    auto make_target = [&](int w, int h, ID3D11Texture2D*& tex,
+                           ID3D11RenderTargetView*& rtv, ID3D11ShaderResourceView*& srv) -> bool {
+        D3D11_TEXTURE2D_DESC td{};
+        td.Width = static_cast<UINT>(w); td.Height = static_cast<UINT>(h);
+        td.MipLevels = 1; td.ArraySize = 1;
+        td.Format = DXGI_FORMAT_R16G16B16A16_FLOAT;
+        td.SampleDesc.Count = 1;
+        td.Usage = D3D11_USAGE_DEFAULT;
+        td.BindFlags = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
+        HRESULT hr = m_device->CreateTexture2D(&td, nullptr, &tex);
+        if (FAILED(hr)) { log_error("Post-Textur fehlgeschlagen: " + hresult_text(hr)); return false; }
+        hr = m_device->CreateRenderTargetView(tex, nullptr, &rtv);
+        if (FAILED(hr)) { log_error("Post-RTV fehlgeschlagen: " + hresult_text(hr)); return false; }
+        hr = m_device->CreateShaderResourceView(tex, nullptr, &srv);
+        if (FAILED(hr)) { log_error("Post-SRV fehlgeschlagen: " + hresult_text(hr)); return false; }
+        return true;
+    };
+    if (!make_target(width, height, m_scene_tex, m_scene_rtv, m_scene_srv)) return false;
+    m_bloom_w = std::max(1, width / 2);
+    m_bloom_h = std::max(1, height / 2);
+    for (int i = 0; i < 2; ++i)
+        if (!make_target(m_bloom_w, m_bloom_h, m_bloom_tex[i], m_bloom_rtv[i], m_bloom_srv[i])) return false;
+
+    // C2+: LDR-Ziele für SMAA — Kompositionsergebnis (colorTex), Kanten (edgesTex)
+    // und Blend-Gewichte (blendTex), alle in voller Auflösung als RGBA8.
+    auto make_rgba8 = [&](ID3D11Texture2D*& tex, ID3D11RenderTargetView*& rtv,
+                          ID3D11ShaderResourceView*& srv, const char* what) -> bool {
+        D3D11_TEXTURE2D_DESC td{};
+        td.Width = static_cast<UINT>(width); td.Height = static_cast<UINT>(height);
+        td.MipLevels = 1; td.ArraySize = 1;
+        td.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+        td.SampleDesc.Count = 1;
+        td.Usage = D3D11_USAGE_DEFAULT;
+        td.BindFlags = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
+        HRESULT h = m_device->CreateTexture2D(&td, nullptr, &tex);
+        if (FAILED(h)) { log_error(std::string(what) + "-Textur fehlgeschlagen: " + hresult_text(h)); return false; }
+        h = m_device->CreateRenderTargetView(tex, nullptr, &rtv);
+        if (FAILED(h)) { log_error(std::string(what) + "-RTV fehlgeschlagen: " + hresult_text(h)); return false; }
+        h = m_device->CreateShaderResourceView(tex, nullptr, &srv);
+        if (FAILED(h)) { log_error(std::string(what) + "-SRV fehlgeschlagen: " + hresult_text(h)); return false; }
+        return true;
+    };
+    if (!make_rgba8(m_aa_tex, m_aa_rtv, m_aa_srv, "AA")) return false;
+    if (!make_rgba8(m_smaa_edges_tex, m_smaa_edges_rtv, m_smaa_edges_srv, "SMAA-Kanten")) return false;
+    if (!make_rgba8(m_smaa_blend_tex, m_smaa_blend_rtv, m_smaa_blend_srv, "SMAA-Blend")) return false;
+
+    // C2+: SMAA-Lookup-Texturen aus den eingebetteten Referenzdaten.
+    auto make_lookup = [&](const unsigned char* data, int w, int ht, DXGI_FORMAT fmt, UINT pitch,
+                           ID3D11Texture2D*& tex, ID3D11ShaderResourceView*& srv, const char* what) -> bool {
+        D3D11_TEXTURE2D_DESC td{};
+        td.Width = static_cast<UINT>(w); td.Height = static_cast<UINT>(ht);
+        td.MipLevels = 1; td.ArraySize = 1;
+        td.Format = fmt;
+        td.SampleDesc.Count = 1;
+        td.Usage = D3D11_USAGE_IMMUTABLE;
+        td.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+        D3D11_SUBRESOURCE_DATA sd{};
+        sd.pSysMem = data;
+        sd.SysMemPitch = pitch;
+        HRESULT h = m_device->CreateTexture2D(&td, &sd, &tex);
+        if (FAILED(h)) { log_error(std::string(what) + "-Textur fehlgeschlagen: " + hresult_text(h)); return false; }
+        h = m_device->CreateShaderResourceView(tex, nullptr, &srv);
+        if (FAILED(h)) { log_error(std::string(what) + "-SRV fehlgeschlagen: " + hresult_text(h)); return false; }
+        return true;
+    };
+    if (!make_lookup(areaTexBytes, AREATEX_WIDTH, AREATEX_HEIGHT, DXGI_FORMAT_R8G8_UNORM,
+                     AREATEX_PITCH, m_smaa_area_tex, m_smaa_area_srv, "SMAA-Area")) return false;
+    if (!make_lookup(searchTexBytes, SEARCHTEX_WIDTH, SEARCHTEX_HEIGHT, DXGI_FORMAT_R8_UNORM,
+                     SEARCHTEX_PITCH, m_smaa_search_tex, m_smaa_search_srv, "SMAA-Search")) return false;
+
+    ID3DBlob* blob = nullptr;
+    if (!compile_post_stage("PostVS", "vs_5_0", &blob)) return false;
+    HRESULT hr = m_device->CreateVertexShader(blob->GetBufferPointer(), blob->GetBufferSize(), nullptr, &m_post_vs);
+    blob->Release();
+    if (FAILED(hr)) { log_error("Post-VS fehlgeschlagen: " + hresult_text(hr)); return false; }
+    auto make_ps = [&](const char* entry, ID3D11PixelShader*& ps) -> bool {
+        ID3DBlob* b = nullptr;
+        if (!compile_post_stage(entry, "ps_5_0", &b)) return false;
+        HRESULT h = m_device->CreatePixelShader(b->GetBufferPointer(), b->GetBufferSize(), nullptr, &ps);
+        b->Release();
+        if (FAILED(h)) { log_error(std::string("Post-PS fehlgeschlagen: ") + entry); return false; }
+        return true;
+    };
+    if (!make_ps("BrightPS", m_bright_ps)) return false;
+    if (!make_ps("BlurPS", m_blur_ps)) return false;
+    if (!make_ps("CompositePS", m_composite_ps)) return false;
+    // C2+: SMAA-Shader (3 Pässe, je VS+PS) + Constant-Buffer.
+    auto make_smaa = [&](const char* vs_entry, ID3D11VertexShader*& vs,
+                         const char* ps_entry, ID3D11PixelShader*& ps) -> bool {
+        ID3DBlob* b = nullptr;
+        if (!compile_smaa_stage(vs_entry, "vs_5_0", &b)) return false;
+        HRESULT h = m_device->CreateVertexShader(b->GetBufferPointer(), b->GetBufferSize(), nullptr, &vs);
+        b->Release();
+        if (FAILED(h)) { log_error(std::string("SMAA-VS fehlgeschlagen: ") + vs_entry); return false; }
+        if (!compile_smaa_stage(ps_entry, "ps_5_0", &b)) return false;
+        h = m_device->CreatePixelShader(b->GetBufferPointer(), b->GetBufferSize(), nullptr, &ps);
+        b->Release();
+        if (FAILED(h)) { log_error(std::string("SMAA-PS fehlgeschlagen: ") + ps_entry); return false; }
+        return true;
+    };
+    if (!make_smaa("SmaaEdgeVS", m_smaa_edge_vs, "SmaaEdgePS", m_smaa_edge_ps)) return false;
+    if (!make_smaa("SmaaBlendVS", m_smaa_blend_vs, "SmaaBlendPS", m_smaa_blend_ps)) return false;
+    if (!make_smaa("SmaaNeighVS", m_smaa_neigh_vs, "SmaaNeighPS", m_smaa_neigh_ps)) return false;
+    {
+        D3D11_BUFFER_DESC scb{};
+        scb.ByteWidth = sizeof(SmaaCB);
+        scb.Usage = D3D11_USAGE_DYNAMIC;
+        scb.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
+        scb.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
+        if (FAILED(m_device->CreateBuffer(&scb, nullptr, &m_smaa_cb))) { log_error("SMAA-CB fehlgeschlagen"); return false; }
+    }
+
+    D3D11_BUFFER_DESC cbd{};
+    cbd.ByteWidth = sizeof(PostCB);
+    cbd.Usage = D3D11_USAGE_DYNAMIC;
+    cbd.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
+    cbd.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
+    if (FAILED(m_device->CreateBuffer(&cbd, nullptr, &m_post_cb))) { log_error("Post-CB fehlgeschlagen"); return false; }
+    D3D11_SAMPLER_DESC sd{};
+    sd.Filter = D3D11_FILTER_MIN_MAG_MIP_LINEAR;
+    sd.AddressU = sd.AddressV = sd.AddressW = D3D11_TEXTURE_ADDRESS_CLAMP;
+    sd.MaxLOD = D3D11_FLOAT32_MAX;
+    if (FAILED(m_device->CreateSamplerState(&sd, &m_post_samp))) { log_error("Post-Sampler fehlgeschlagen"); return false; }
+    // C6 planar: Spiegel-Target (Fehler ist nicht fatal — Wasser fällt auf
+    // Himmel-Reflexion zurück, do_reflection prüft die Handles).
+    if (!create_reflection(width, height)) log_warn_safely("Reflexions-Target nicht verfügbar");
+    return true;
+}
+
+void Renderer::release_post() {
+    release_reflection();
+    if (m_post_samp) { m_post_samp->Release(); m_post_samp = nullptr; }
+    if (m_post_cb) { m_post_cb->Release(); m_post_cb = nullptr; }
+    if (m_aa_srv) { m_aa_srv->Release(); m_aa_srv = nullptr; }
+    if (m_aa_rtv) { m_aa_rtv->Release(); m_aa_rtv = nullptr; }
+    if (m_aa_tex) { m_aa_tex->Release(); m_aa_tex = nullptr; }
+    if (m_smaa_neigh_ps) { m_smaa_neigh_ps->Release(); m_smaa_neigh_ps = nullptr; }
+    if (m_smaa_neigh_vs) { m_smaa_neigh_vs->Release(); m_smaa_neigh_vs = nullptr; }
+    if (m_smaa_blend_ps) { m_smaa_blend_ps->Release(); m_smaa_blend_ps = nullptr; }
+    if (m_smaa_blend_vs) { m_smaa_blend_vs->Release(); m_smaa_blend_vs = nullptr; }
+    if (m_smaa_edge_ps) { m_smaa_edge_ps->Release(); m_smaa_edge_ps = nullptr; }
+    if (m_smaa_edge_vs) { m_smaa_edge_vs->Release(); m_smaa_edge_vs = nullptr; }
+    if (m_smaa_cb) { m_smaa_cb->Release(); m_smaa_cb = nullptr; }
+    if (m_smaa_search_srv) { m_smaa_search_srv->Release(); m_smaa_search_srv = nullptr; }
+    if (m_smaa_search_tex) { m_smaa_search_tex->Release(); m_smaa_search_tex = nullptr; }
+    if (m_smaa_area_srv) { m_smaa_area_srv->Release(); m_smaa_area_srv = nullptr; }
+    if (m_smaa_area_tex) { m_smaa_area_tex->Release(); m_smaa_area_tex = nullptr; }
+    if (m_smaa_blend_srv) { m_smaa_blend_srv->Release(); m_smaa_blend_srv = nullptr; }
+    if (m_smaa_blend_rtv) { m_smaa_blend_rtv->Release(); m_smaa_blend_rtv = nullptr; }
+    if (m_smaa_blend_tex) { m_smaa_blend_tex->Release(); m_smaa_blend_tex = nullptr; }
+    if (m_smaa_edges_srv) { m_smaa_edges_srv->Release(); m_smaa_edges_srv = nullptr; }
+    if (m_smaa_edges_rtv) { m_smaa_edges_rtv->Release(); m_smaa_edges_rtv = nullptr; }
+    if (m_smaa_edges_tex) { m_smaa_edges_tex->Release(); m_smaa_edges_tex = nullptr; }
+    if (m_composite_ps) { m_composite_ps->Release(); m_composite_ps = nullptr; }
+    if (m_blur_ps) { m_blur_ps->Release(); m_blur_ps = nullptr; }
+    if (m_bright_ps) { m_bright_ps->Release(); m_bright_ps = nullptr; }
+    if (m_post_vs) { m_post_vs->Release(); m_post_vs = nullptr; }
+    for (int i = 0; i < 2; ++i) {
+        if (m_bloom_srv[i]) { m_bloom_srv[i]->Release(); m_bloom_srv[i] = nullptr; }
+        if (m_bloom_rtv[i]) { m_bloom_rtv[i]->Release(); m_bloom_rtv[i] = nullptr; }
+        if (m_bloom_tex[i]) { m_bloom_tex[i]->Release(); m_bloom_tex[i] = nullptr; }
+    }
+    if (m_scene_srv) { m_scene_srv->Release(); m_scene_srv = nullptr; }
+    if (m_scene_rtv) { m_scene_rtv->Release(); m_scene_rtv = nullptr; }
+    if (m_scene_tex) { m_scene_tex->Release(); m_scene_tex = nullptr; }
+    m_bloom_w = m_bloom_h = 0;
+}
+
+// Teil C: Post-Kette. Szene liegt in m_scene_srv; Ergebnis geht auf den
+// Backbuffer (m_rtv). Bloom nur wenn aktiv; Vignette/Color immer in der
+// Komposition. Fullscreen-Dreieck ohne Vertexbuffer (SV_VertexID).
+void Renderer::render_post() {
+    if (!m_scene_srv || !m_post_vs || !m_composite_ps || !m_post_cb) return;
+    const PostSettings p = post_sanitized(m_post);
+
+    // Szene-Ziel + Tiefe lösen, bevor sie gleich als SRV gelesen werden
+    // (sonst gleichzeitiges Schreiben/Lesen derselben Ressource).
+    m_context->OMSetRenderTargets(0, nullptr, nullptr);
+    m_context->IASetInputLayout(nullptr);
+    m_context->IASetVertexBuffers(0, 0, nullptr, nullptr, nullptr);
+    m_context->IASetIndexBuffer(nullptr, DXGI_FORMAT_UNKNOWN, 0);
+    m_context->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+    m_context->VSSetShader(m_post_vs, nullptr, 0);
+    m_context->VSSetConstantBuffers(0, 0, nullptr);
+    m_context->PSSetSamplers(0, 1, &m_post_samp);
+    m_context->PSSetConstantBuffers(0, 1, &m_post_cb);
+    m_context->OMSetBlendState(nullptr, nullptr, 0xFFFFFFFF);
+    m_context->RSSetState(nullptr);
+
+    auto set_cb = [&](float dirX, float dirY, float tx, float ty) {
+        D3D11_MAPPED_SUBRESOURCE m{};
+        if (FAILED(m_context->Map(m_post_cb, 0, D3D11_MAP_WRITE_DISCARD, 0, &m))) return;
+        PostCB cb{};
+        cb.bloom[0] = p.bloom_threshold; cb.bloom[1] = p.bloom_intensity;
+        cb.bloom[2] = dirX; cb.bloom[3] = dirY;
+        cb.vignette[0] = p.vignette_intensity; cb.vignette[1] = p.vignette_radius;
+        cb.vignette[2] = p.vignette_softness; cb.vignette[3] = p.vignette_on ? 1.0f : 0.0f;
+        cb.color[0] = p.brightness; cb.color[1] = p.contrast;
+        cb.color[2] = p.saturation; cb.color[3] = p.temperature;
+        cb.flags[0] = p.bloom_on ? 1.0f : 0.0f; cb.flags[1] = p.vignette_on ? 1.0f : 0.0f;
+        cb.flags[2] = p.color_on ? 1.0f : 0.0f; cb.flags[3] = 0.0f;
+        cb.texel[0] = tx; cb.texel[1] = ty; cb.texel[2] = cb.texel[3] = 0.0f;
+        cb.dof[0] = p.dof_focus; cb.dof[1] = p.dof_range;
+        cb.dof[2] = p.dof_intensity; cb.dof[3] = p.dof_on ? 1.0f : 0.0f;
+        cb.outline[0] = p.outline_intensity; cb.outline[1] = p.outline_threshold;
+        cb.outline[2] = p.outline_thickness; cb.outline[3] = p.outline_on ? 1.0f : 0.0f;
+        cb.ao[0] = p.ao_radius; cb.ao[1] = p.ao_intensity;
+        cb.ao[2] = p.ao_bias; cb.ao[3] = p.ao_on ? 1.0f : 0.0f;
+        // near/far wie in camera.cpp (perspective_fov_lh ... 0.08, 600).
+        cb.depth_params[0] = 0.08f; cb.depth_params[1] = 600.0f;
+        cb.depth_params[2] = p.ao_range; cb.depth_params[3] = 0.0f;
+        cb.smaa[0] = p.smaa_intensity; cb.smaa[1] = cb.smaa[2] = 0.0f;
+        cb.smaa[3] = p.smaa_on ? 1.0f : 0.0f;
+        std::memcpy(m.pData, &cb, sizeof(cb));
+        m_context->Unmap(m_post_cb, 0);
+    };
+    auto draw_to = [&](ID3D11RenderTargetView* rtv) {
+        m_context->OMSetRenderTargets(1, &rtv, nullptr);
+        m_context->Draw(3, 0);
+    };
+
+    if (p.bloom_on && m_bright_ps && m_blur_ps && m_bloom_w > 0) {
+        D3D11_VIEWPORT vp{0.0f, 0.0f, static_cast<float>(m_bloom_w), static_cast<float>(m_bloom_h), 0.0f, 1.0f};
+        m_context->RSSetViewports(1, &vp);
+        const float tx = 1.0f / static_cast<float>(m_bloom_w);
+        const float ty = 1.0f / static_cast<float>(m_bloom_h);
+        // Bright-Pass: Szene -> Bloom[0]
+        set_cb(0.0f, 0.0f, tx, ty);
+        m_context->PSSetShader(m_bright_ps, nullptr, 0);
+        m_context->PSSetShaderResources(0, 1, &m_scene_srv);
+        draw_to(m_bloom_rtv[0]);
+        // Blur horizontal: Bloom[0] -> Bloom[1]
+        m_context->PSSetShader(m_blur_ps, nullptr, 0);
+        set_cb(1.0f, 0.0f, tx, ty);
+        m_context->PSSetShaderResources(0, 1, &m_bloom_srv[0]);
+        draw_to(m_bloom_rtv[1]);
+        // Blur vertikal: Bloom[1] -> Bloom[0]
+        set_cb(0.0f, 1.0f, tx, ty);
+        m_context->PSSetShaderResources(0, 1, &m_bloom_srv[1]);
+        draw_to(m_bloom_rtv[0]);
+    }
+
+    // Komposition: Szene (+ Bloom) -> Backbuffer, mit Color/Vignette.
+    D3D11_VIEWPORT vp{0.0f, 0.0f, static_cast<float>(m_width), static_cast<float>(m_height), 0.0f, 1.0f};
+    m_context->RSSetViewports(1, &vp);
+    set_cb(0.0f, 0.0f, 1.0f / static_cast<float>(m_width), 1.0f / static_cast<float>(m_height));
+    m_context->PSSetShader(m_composite_ps, nullptr, 0);
+    m_context->PSSetShaderResources(0, 1, &m_scene_srv);
+    ID3D11ShaderResourceView* bloom_srv = p.bloom_on ? m_bloom_srv[0] : nullptr;
+    m_context->PSSetShaderResources(1, 1, &bloom_srv);
+    // C12/C8: Tiefe nur binden, wenn ein tiefenbasierter Effekt aktiv ist.
+    ID3D11ShaderResourceView* depth_srv = (p.dof_on || p.outline_on || p.ao_on) ? m_depth_srv : nullptr;
+    m_context->PSSetShaderResources(2, 1, &depth_srv);
+    // C2: bei Kantenglättung erst ins LDR-Zwischenziel, sonst direkt Backbuffer.
+    const bool aa = p.smaa_on && m_smaa_edge_vs && m_smaa_edge_ps && m_smaa_blend_vs &&
+                    m_smaa_blend_ps && m_smaa_neigh_vs && m_smaa_neigh_ps &&
+                    m_aa_rtv && m_aa_srv && m_smaa_edges_rtv && m_smaa_blend_rtv &&
+                    m_smaa_area_srv && m_smaa_search_srv && m_smaa_cb;
+    draw_to(aa ? m_aa_rtv : m_rtv);
+    ID3D11ShaderResourceView* null_srv = nullptr;
+    m_context->PSSetShaderResources(0, 1, &null_srv);
+    m_context->PSSetShaderResources(1, 1, &null_srv);
+    m_context->PSSetShaderResources(2, 1, &null_srv);
+
+    // C2+: echtes SMAA 1x in drei Pässen auf das Kompositionsergebnis. Die
+    // Sampler sind statisch im Shader definiert (Referenz), nur Texturen binden.
+    if (aa) {
+        m_context->OMSetRenderTargets(0, nullptr, nullptr);   // Kompositionsziel lösen
+        D3D11_MAPPED_SUBRESOURCE sm{};
+        if (SUCCEEDED(m_context->Map(m_smaa_cb, 0, D3D11_MAP_WRITE_DISCARD, 0, &sm))) {
+            SmaaCB scb;
+            scb.rt_metrics[0] = 1.0f / static_cast<float>(m_width);
+            scb.rt_metrics[1] = 1.0f / static_cast<float>(m_height);
+            scb.rt_metrics[2] = static_cast<float>(m_width);
+            scb.rt_metrics[3] = static_cast<float>(m_height);
+            scb.params[0] = p.smaa_intensity; scb.params[1] = scb.params[2] = scb.params[3] = 0.0f;
+            std::memcpy(sm.pData, &scb, sizeof(scb));
+            m_context->Unmap(m_smaa_cb, 0);
+        }
+        m_context->VSSetConstantBuffers(0, 1, &m_smaa_cb);
+        m_context->PSSetConstantBuffers(0, 1, &m_smaa_cb);
+        const float zero[4] = {0.0f, 0.0f, 0.0f, 0.0f};
+        m_context->ClearRenderTargetView(m_smaa_edges_rtv, zero);   // Edge-Detection discardet Nicht-Kanten
+
+        // Pass 1: Kantenerkennung (colorTex -> edgesTex).
+        m_context->VSSetShader(m_smaa_edge_vs, nullptr, 0);
+        m_context->PSSetShader(m_smaa_edge_ps, nullptr, 0);
+        m_context->PSSetShaderResources(0, 1, &m_aa_srv);
+        draw_to(m_smaa_edges_rtv);
+        m_context->PSSetShaderResources(0, 1, &null_srv);
+
+        // Pass 2: Blend-Gewichte (edgesTex + areaTex + searchTex -> blendTex).
+        m_context->VSSetShader(m_smaa_blend_vs, nullptr, 0);
+        m_context->PSSetShader(m_smaa_blend_ps, nullptr, 0);
+        m_context->PSSetShaderResources(1, 1, &m_smaa_edges_srv);
+        m_context->PSSetShaderResources(3, 1, &m_smaa_area_srv);
+        m_context->PSSetShaderResources(4, 1, &m_smaa_search_srv);
+        draw_to(m_smaa_blend_rtv);
+        m_context->PSSetShaderResources(1, 1, &null_srv);
+        m_context->PSSetShaderResources(3, 1, &null_srv);
+        m_context->PSSetShaderResources(4, 1, &null_srv);
+
+        // Pass 3: Nachbarschafts-Blending (colorTex + blendTex -> Backbuffer).
+        m_context->VSSetShader(m_smaa_neigh_vs, nullptr, 0);
+        m_context->PSSetShader(m_smaa_neigh_ps, nullptr, 0);
+        m_context->PSSetShaderResources(0, 1, &m_aa_srv);
+        m_context->PSSetShaderResources(2, 1, &m_smaa_blend_srv);
+        draw_to(m_rtv);
+        m_context->PSSetShaderResources(0, 1, &null_srv);
+        m_context->PSSetShaderResources(2, 1, &null_srv);
+    }
+}
+
+// A8/S5: Snapshot-Ziele für freeze/transition (Backbuffer-Format, volle Auflösung).
+bool Renderer::create_freeze_targets(int width, int height) {
+    release_freeze_targets();
+    if (!m_device || width <= 0 || height <= 0) return false;
+    D3D11_TEXTURE2D_DESC td{};
+    td.Width = static_cast<UINT>(width); td.Height = static_cast<UINT>(height);
+    td.MipLevels = 1; td.ArraySize = 1;
+    td.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+    td.SampleDesc.Count = 1;
+    td.Usage = D3D11_USAGE_DEFAULT;
+    td.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+    HRESULT h = m_device->CreateTexture2D(&td, nullptr, &m_freeze_last_tex);
+    if (FAILED(h)) { log_error("Freeze-Last-Textur fehlgeschlagen: " + hresult_text(h)); return false; }
+    h = m_device->CreateTexture2D(&td, nullptr, &m_freeze_tex);
+    if (FAILED(h)) { log_error("Freeze-Textur fehlgeschlagen: " + hresult_text(h)); return false; }
+    h = m_device->CreateShaderResourceView(m_freeze_tex, nullptr, &m_freeze_srv);
+    if (FAILED(h)) { log_error("Freeze-SRV fehlgeschlagen: " + hresult_text(h)); return false; }
+    D3D11_BLEND_DESC bd{};
+    bd.RenderTarget[0].BlendEnable = TRUE;
+    bd.RenderTarget[0].SrcBlend = D3D11_BLEND_SRC_ALPHA;
+    bd.RenderTarget[0].DestBlend = D3D11_BLEND_INV_SRC_ALPHA;
+    bd.RenderTarget[0].BlendOp = D3D11_BLEND_OP_ADD;
+    bd.RenderTarget[0].SrcBlendAlpha = D3D11_BLEND_ONE;
+    bd.RenderTarget[0].DestBlendAlpha = D3D11_BLEND_INV_SRC_ALPHA;
+    bd.RenderTarget[0].BlendOpAlpha = D3D11_BLEND_OP_ADD;
+    bd.RenderTarget[0].RenderTargetWriteMask = D3D11_COLOR_WRITE_ENABLE_ALL;
+    h = m_device->CreateBlendState(&bd, &m_freeze_blend);
+    if (FAILED(h)) { log_error("Freeze-Blend fehlgeschlagen: " + hresult_text(h)); return false; }
+    D3D11_BUFFER_DESC cbd{};
+    cbd.ByteWidth = 16;   // float4 gFreezeParams
+    cbd.Usage = D3D11_USAGE_DYNAMIC;
+    cbd.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
+    cbd.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
+    h = m_device->CreateBuffer(&cbd, nullptr, &m_freeze_cb);
+    if (FAILED(h)) { log_error("Freeze-CB fehlgeschlagen: " + hresult_text(h)); return false; }
+    ID3DBlob* b = nullptr;
+    if (!compile_post_stage("FreezePS", "ps_5_0", &b)) return false;
+    h = m_device->CreatePixelShader(b->GetBufferPointer(), b->GetBufferSize(), nullptr, &m_freeze_ps);
+    b->Release();
+    if (FAILED(h)) { log_error("Freeze-PS fehlgeschlagen: " + hresult_text(h)); return false; }
+    return true;
+}
+
+void Renderer::release_freeze_targets() {
+    if (m_freeze_ps) { m_freeze_ps->Release(); m_freeze_ps = nullptr; }
+    if (m_freeze_cb) { m_freeze_cb->Release(); m_freeze_cb = nullptr; }
+    if (m_freeze_blend) { m_freeze_blend->Release(); m_freeze_blend = nullptr; }
+    if (m_freeze_srv) { m_freeze_srv->Release(); m_freeze_srv = nullptr; }
+    if (m_freeze_tex) { m_freeze_tex->Release(); m_freeze_tex = nullptr; }
+    if (m_freeze_last_tex) { m_freeze_last_tex->Release(); m_freeze_last_tex = nullptr; }
+    m_transition.reset();
+}
+
+// Das zuletzt präsentierte Bild sichern (Backbuffer -> m_freeze_last_tex).
+void Renderer::capture_last_frame() {
+    if (!m_freeze_last_tex || !m_swap || !m_context) return;
+    ID3D11Texture2D* back = nullptr;
+    if (FAILED(m_swap->GetBuffer(0, IID_ID3D11Texture2D, reinterpret_cast<void**>(&back))) || !back) return;
+    m_context->CopySubresourceRegion(m_freeze_last_tex, 0, 0, 0, 0, back, 0, nullptr);
+    back->Release();
+}
+
+// A8/S5: das zuletzt gezeigte Bild einfrieren (Snapshot für die Überblendung).
+void Renderer::freeze_frame() {
+    m_transition.freeze();
+    if (!m_freeze_tex || !m_freeze_last_tex || !m_context) return;
+    m_context->CopySubresourceRegion(m_freeze_tex, 0, 0, 0, 0, m_freeze_last_tex, 0, nullptr);
+}
+
+int Renderer::start_transition(int frames) {
+    return m_transition.transition(frames);
+}
+
+// Eingefrorenes Bild mit fallender Deckkraft über das neue Bild mischen.
+void Renderer::render_freeze_blend() {
+    if (!m_transition.active()) return;
+    if (!m_freeze_srv || !m_freeze_ps || !m_freeze_cb || !m_freeze_blend ||
+        !m_post_vs || !m_post_samp || !m_rtv) {
+        m_transition.advance();   // ohne Ziele die Dauer trotzdem herunterzählen
+        return;
+    }
+    m_context->OMSetRenderTargets(1, &m_rtv, nullptr);
+    D3D11_VIEWPORT vp{0.0f, 0.0f, static_cast<float>(m_width), static_cast<float>(m_height), 0.0f, 1.0f};
+    m_context->RSSetViewports(1, &vp);
+    D3D11_MAPPED_SUBRESOURCE sm{};
+    if (SUCCEEDED(m_context->Map(m_freeze_cb, 0, D3D11_MAP_WRITE_DISCARD, 0, &sm))) {
+        const float params[4] = {m_transition.overlay_alpha(), 0.0f, 0.0f, 0.0f};
+        std::memcpy(sm.pData, params, sizeof(params));
+        m_context->Unmap(m_freeze_cb, 0);
+    }
+    // Vollständiger Fullscreen-Zustand: das 2D-UI hat eigene VB/RS hinterlassen.
+    m_context->IASetInputLayout(nullptr);
+    m_context->IASetVertexBuffers(0, 0, nullptr, nullptr, nullptr);
+    m_context->IASetIndexBuffer(nullptr, DXGI_FORMAT_UNKNOWN, 0);
+    m_context->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+    m_context->VSSetShader(m_post_vs, nullptr, 0);
+    m_context->PSSetShader(m_freeze_ps, nullptr, 0);
+    m_context->PSSetConstantBuffers(5, 1, &m_freeze_cb);
+    m_context->PSSetShaderResources(5, 1, &m_freeze_srv);
+    m_context->PSSetSamplers(5, 1, &m_post_samp);
+    m_context->OMSetBlendState(m_freeze_blend, nullptr, 0xFFFFFFFF);
+    m_context->OMSetDepthStencilState(nullptr, 0);
+    m_context->RSSetState(nullptr);
+    m_context->Draw(3, 0);
+    m_context->OMSetBlendState(nullptr, nullptr, 0xFFFFFFFF);
+    ID3D11ShaderResourceView* null_srv = nullptr;
+    m_context->PSSetShaderResources(5, 1, &null_srv);
+    m_transition.advance();
+}
+
+// C6 planar: Spiegel-Target (halbe Auflösung) + Rasterizer ohne Culling.
+bool Renderer::create_reflection(int width, int height) {
+    if (!m_device || width <= 0 || height <= 0) return false;
+    m_refl_w = std::max(1, width / 2);
+    m_refl_h = std::max(1, height / 2);
+    D3D11_TEXTURE2D_DESC td{};
+    td.Width = static_cast<UINT>(m_refl_w); td.Height = static_cast<UINT>(m_refl_h);
+    td.MipLevels = 1; td.ArraySize = 1;
+    td.Format = DXGI_FORMAT_R16G16B16A16_FLOAT;
+    td.SampleDesc.Count = 1;
+    td.Usage = D3D11_USAGE_DEFAULT;
+    td.BindFlags = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
+    HRESULT hr = m_device->CreateTexture2D(&td, nullptr, &m_refl_tex);
+    if (FAILED(hr)) { log_error("Reflexions-Textur fehlgeschlagen: " + hresult_text(hr)); return false; }
+    hr = m_device->CreateRenderTargetView(m_refl_tex, nullptr, &m_refl_rtv);
+    if (FAILED(hr)) { log_error("Reflexions-RTV fehlgeschlagen: " + hresult_text(hr)); return false; }
+    hr = m_device->CreateShaderResourceView(m_refl_tex, nullptr, &m_refl_srv);
+    if (FAILED(hr)) { log_error("Reflexions-SRV fehlgeschlagen: " + hresult_text(hr)); return false; }
+
+    D3D11_TEXTURE2D_DESC dd{};
+    dd.Width = static_cast<UINT>(m_refl_w); dd.Height = static_cast<UINT>(m_refl_h);
+    dd.MipLevels = 1; dd.ArraySize = 1;
+    dd.Format = DXGI_FORMAT_D24_UNORM_S8_UINT;
+    dd.SampleDesc.Count = 1;
+    dd.Usage = D3D11_USAGE_DEFAULT;
+    dd.BindFlags = D3D11_BIND_DEPTH_STENCIL;
+    hr = m_device->CreateTexture2D(&dd, nullptr, &m_refl_depth_tex);
+    if (FAILED(hr)) { log_error("Reflexions-Tiefe fehlgeschlagen: " + hresult_text(hr)); return false; }
+    hr = m_device->CreateDepthStencilView(m_refl_depth_tex, nullptr, &m_refl_dsv);
+    if (FAILED(hr)) { log_error("Reflexions-DSV fehlgeschlagen: " + hresult_text(hr)); return false; }
+
+    D3D11_RASTERIZER_DESC rd{};
+    rd.FillMode = D3D11_FILL_SOLID;
+    rd.CullMode = D3D11_CULL_NONE;   // Spiegelung kehrt die Dreiecks-Windung um
+    rd.DepthClipEnable = TRUE;
+    hr = m_device->CreateRasterizerState(&rd, &m_refl_rs);
+    if (FAILED(hr)) { log_error("Reflexions-Rasterizer fehlgeschlagen: " + hresult_text(hr)); return false; }
+    return true;
+}
+
+void Renderer::release_reflection() {
+    if (m_refl_rs) { m_refl_rs->Release(); m_refl_rs = nullptr; }
+    if (m_refl_dsv) { m_refl_dsv->Release(); m_refl_dsv = nullptr; }
+    if (m_refl_depth_tex) { m_refl_depth_tex->Release(); m_refl_depth_tex = nullptr; }
+    if (m_refl_srv) { m_refl_srv->Release(); m_refl_srv = nullptr; }
+    if (m_refl_rtv) { m_refl_rtv->Release(); m_refl_rtv = nullptr; }
+    if (m_refl_tex) { m_refl_tex->Release(); m_refl_tex = nullptr; }
+    m_refl_w = m_refl_h = 0;
+}
+
+// C6: Wasser-Shader/Blend/DSS/CB anlegen.
+bool Renderer::create_water() {
+    if (!m_device) return false;
+    ID3DBlob* blob = nullptr;
+    if (!compile_stage("WaterVS", "vs_5_0", &blob)) return false;
+    HRESULT hr = m_device->CreateVertexShader(blob->GetBufferPointer(), blob->GetBufferSize(), nullptr, &m_water_vs);
+    blob->Release();
+    if (FAILED(hr)) { log_error("Water-VS fehlgeschlagen: " + hresult_text(hr)); return false; }
+    if (!compile_stage("WaterPS", "ps_5_0", &blob)) return false;
+    hr = m_device->CreatePixelShader(blob->GetBufferPointer(), blob->GetBufferSize(), nullptr, &m_water_ps);
+    blob->Release();
+    if (FAILED(hr)) { log_error("Water-PS fehlgeschlagen: " + hresult_text(hr)); return false; }
+
+    D3D11_BUFFER_DESC cbd{};
+    cbd.ByteWidth = sizeof(WaterCB);
+    cbd.Usage = D3D11_USAGE_DYNAMIC;
+    cbd.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
+    cbd.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
+    if (FAILED(m_device->CreateBuffer(&cbd, nullptr, &m_water_cb))) { log_error("Water-CB fehlgeschlagen"); return false; }
+
+    D3D11_BLEND_DESC bd{};
+    bd.RenderTarget[0].BlendEnable = TRUE;
+    bd.RenderTarget[0].SrcBlend = D3D11_BLEND_SRC_ALPHA;
+    bd.RenderTarget[0].DestBlend = D3D11_BLEND_INV_SRC_ALPHA;
+    bd.RenderTarget[0].BlendOp = D3D11_BLEND_OP_ADD;
+    bd.RenderTarget[0].SrcBlendAlpha = D3D11_BLEND_ONE;
+    bd.RenderTarget[0].DestBlendAlpha = D3D11_BLEND_INV_SRC_ALPHA;
+    bd.RenderTarget[0].BlendOpAlpha = D3D11_BLEND_OP_ADD;
+    bd.RenderTarget[0].RenderTargetWriteMask = D3D11_COLOR_WRITE_ENABLE_ALL;
+    if (FAILED(m_device->CreateBlendState(&bd, &m_water_blend))) { log_error("Water-Blend fehlgeschlagen"); return false; }
+
+    D3D11_DEPTH_STENCIL_DESC dd{};
+    dd.DepthEnable = TRUE;
+    dd.DepthWriteMask = D3D11_DEPTH_WRITE_MASK_ZERO;   // Wasser schreibt keine Tiefe
+    dd.DepthFunc = D3D11_COMPARISON_LESS_EQUAL;
+    if (FAILED(m_device->CreateDepthStencilState(&dd, &m_water_dss))) { log_error("Water-DSS fehlgeschlagen"); return false; }
+    D3D11_SAMPLER_DESC wsd{};
+    wsd.Filter = D3D11_FILTER_MIN_MAG_MIP_LINEAR;
+    wsd.AddressU = wsd.AddressV = wsd.AddressW = D3D11_TEXTURE_ADDRESS_CLAMP;
+    wsd.MaxLOD = D3D11_FLOAT32_MAX;
+    if (FAILED(m_device->CreateSamplerState(&wsd, &m_water_samp))) { log_error("Water-Sampler fehlgeschlagen"); return false; }
+    return true;
+}
+
+void Renderer::release_water() {
+    if (m_water_samp) { m_water_samp->Release(); m_water_samp = nullptr; }
+    if (m_water_dss) { m_water_dss->Release(); m_water_dss = nullptr; }
+    if (m_water_blend) { m_water_blend->Release(); m_water_blend = nullptr; }
+    if (m_water_cb) { m_water_cb->Release(); m_water_cb = nullptr; }
+    if (m_water_ps) { m_water_ps->Release(); m_water_ps = nullptr; }
+    if (m_water_vs) { m_water_vs->Release(); m_water_vs = nullptr; }
+}
+
+// C6: Wasser-Quad nach der opaque Szene (alpha-blendet über den Hintergrund).
+void Renderer::render_water() {
+    if (!m_water.on || !m_water_vs || !m_water_ps || !m_water_cb || !m_water_blend || !m_water_dss) return;
+    const WaterSettings ws = water_sanitized(m_water);
+    D3D11_MAPPED_SUBRESOURCE mapped{};
+    if (FAILED(m_context->Map(m_water_cb, 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped))) return;
+    WaterCB cb;
+    std::memcpy(cb.view_proj, m_view_proj.m, sizeof(cb.view_proj));
+    cb.cam[0] = m_eye.x; cb.cam[1] = m_eye.y; cb.cam[2] = m_eye.z; cb.cam[3] = 0.0f;
+    cb.params[0] = ws.height; cb.params[1] = ws.reflectivity; cb.params[2] = ws.waves; cb.params[3] = sky_time_seconds();
+    cb.color[0] = ((ws.color >> 16) & 0xFF) / 255.0f;
+    cb.color[1] = ((ws.color >> 8) & 0xFF) / 255.0f;
+    cb.color[2] = (ws.color & 0xFF) / 255.0f;
+    cb.color[3] = ws.alpha;
+    cb.sky_top[0] = ((m_sky_top >> 16) & 0xFF) / 255.0f;
+    cb.sky_top[1] = ((m_sky_top >> 8) & 0xFF) / 255.0f;
+    cb.sky_top[2] = (m_sky_top & 0xFF) / 255.0f; cb.sky_top[3] = 1.0f;
+    cb.sky_bottom[0] = ((m_sky_bottom >> 16) & 0xFF) / 255.0f;
+    cb.sky_bottom[1] = ((m_sky_bottom >> 8) & 0xFF) / 255.0f;
+    cb.sky_bottom[2] = (m_sky_bottom & 0xFF) / 255.0f; cb.sky_bottom[3] = 1.0f;
+    const Vec3 sun = normalize(m_sun);
+    cb.sun[0] = sun.x; cb.sun[1] = sun.y; cb.sun[2] = sun.z; cb.sun[3] = 0.0f;
+    for (int k = 0; k < 3; ++k) { cb.sun_rgb[k] = m_look.sun_rgb[k]; cb.tone[k] = m_look.tone[k]; }
+    cb.sun_rgb[3] = 1.0f; cb.tone[3] = m_look.tone[3];
+    const bool have_refl = m_refl_srv && m_water_samp;
+    cb.texel[0] = 1.0f / static_cast<float>(m_width);
+    cb.texel[1] = 1.0f / static_cast<float>(m_height);
+    cb.texel[2] = have_refl ? 1.0f : 0.0f; cb.texel[3] = 0.0f;
+    std::memcpy(mapped.pData, &cb, sizeof(cb));
+    m_context->Unmap(m_water_cb, 0);
+
+    m_context->IASetInputLayout(nullptr);
+    m_context->IASetVertexBuffers(0, 0, nullptr, nullptr, nullptr);
+    m_context->IASetIndexBuffer(nullptr, DXGI_FORMAT_UNKNOWN, 0);
+    m_context->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+    m_context->VSSetShader(m_water_vs, nullptr, 0);
+    m_context->PSSetShader(m_water_ps, nullptr, 0);
+    m_context->VSSetConstantBuffers(1, 1, &m_water_cb);
+    m_context->PSSetConstantBuffers(1, 1, &m_water_cb);
+    if (have_refl) {
+        m_context->PSSetShaderResources(2, 1, &m_refl_srv);
+        m_context->PSSetSamplers(0, 1, &m_water_samp);
+    }
+    m_context->OMSetBlendState(m_water_blend, nullptr, 0xFFFFFFFF);
+    m_context->OMSetDepthStencilState(m_water_dss, 0);
+    m_context->Draw(6, 0);
+    if (have_refl) {
+        ID3D11ShaderResourceView* null_srv = nullptr;
+        m_context->PSSetShaderResources(2, 1, &null_srv);
+    }
+
+    apply_pipeline();   // Hauptszene-Pipeline wiederherstellen
 }
 
 void Renderer::resize(int width, int height) {
     if (!m_swap || width <= 0 || height <= 0) return;
 
     release_targets();
+    release_post();
     HRESULT hr = m_swap->ResizeBuffers(0, static_cast<UINT>(width), static_cast<UINT>(height),
                                       DXGI_FORMAT_UNKNOWN, 0);
     if (FAILED(hr)) {
@@ -769,6 +1834,8 @@ void Renderer::resize(int width, int height) {
         return;
     }
     create_targets(width, height);
+    create_post(width, height);
+    if (!create_freeze_targets(width, height)) release_freeze_targets();
     m_width = width;
     m_height = height;
     m_ui.resize(width, height);
@@ -825,7 +1892,14 @@ void Renderer::begin_frame(const Mat4& view_proj, const Vec3& eye) {
         (m_clear_rgb & 0xFF) / 255.0f,
         1.0f,
     };
-    m_context->ClearRenderTargetView(m_rtv, c);
+    // Teil C: bei aktivem Post auf das HDR-Szenenziel rendern, sonst direkt
+    // auf den Backbuffer (bisheriges Verhalten unverändert).
+    if (post_active()) {
+        m_context->OMSetRenderTargets(1, &m_scene_rtv, m_dsv);
+        m_context->ClearRenderTargetView(m_scene_rtv, c);
+    } else {
+        m_context->ClearRenderTargetView(m_rtv, c);
+    }
     m_context->ClearDepthStencilView(m_dsv, D3D11_CLEAR_DEPTH | D3D11_CLEAR_STENCIL, 1.0f, 0);
 
     D3D11_MAPPED_SUBRESOURCE mapped{};
@@ -891,13 +1965,56 @@ void Renderer::begin_frame(const Mat4& view_proj, const Vec3& eye) {
         cb.cloud[2] = m_look.cloud_speed[1];
         cb.cloud[3] = sky_time_seconds();
         cb.tone[3] = m_look.tone[3];
+        cb.clip_plane[0] = cb.clip_plane[1] = cb.clip_plane[2] = cb.clip_plane[3] = 0.0f;
+        static_assert(sizeof(FrameCB) == sizeof(m_frame_data), "FrameCB-Größe passt nicht zur CPU-Kopie");
+        std::memcpy(m_frame_data, &cb, sizeof(cb));   // C6 planar: für Spiegel-Pass
         std::memcpy(mapped.pData, &cb, sizeof(cb));
         m_context->Unmap(m_frame_cb, 0);
     }
 
     apply_pipeline();
     m_cmds.clear();
+    m_mesh_cmds.clear();
     m_ui.clear();
+}
+
+// C4: baut den Textur-Sampler aus m_tex_filter. Wird beim Start und bei
+// jeder Änderung aufgerufen. Standard mode 0 = Point (bisheriger Retro-Look).
+void Renderer::rebuild_texture_sampler() {
+    if (!m_device) return;
+    const TextureFilterSettings f = texture_filter_sanitized(m_tex_filter);
+    D3D11_SAMPLER_DESC sd{};
+    switch (f.mode) {
+        case 1:  sd.Filter = D3D11_FILTER_MIN_MAG_LINEAR_MIP_POINT; break;  // Bilinear
+        case 2:  sd.Filter = D3D11_FILTER_MIN_MAG_MIP_LINEAR;       break;  // Trilinear
+        case 3:  sd.Filter = D3D11_FILTER_ANISOTROPIC;              break;  // Anisotrop
+        default: sd.Filter = D3D11_FILTER_MIN_MAG_MIP_POINT;        break;  // Point
+    }
+    sd.AddressU = D3D11_TEXTURE_ADDRESS_WRAP;
+    sd.AddressV = D3D11_TEXTURE_ADDRESS_WRAP;
+    sd.AddressW = D3D11_TEXTURE_ADDRESS_WRAP;
+    sd.MaxAnisotropy = static_cast<UINT>(f.mode == 3 ? f.anisotropy : 1);
+    sd.ComparisonFunc = D3D11_COMPARISON_NEVER;
+    sd.MinLOD = 0.0f;
+    sd.MaxLOD = D3D11_FLOAT32_MAX;
+    sd.MipLODBias = f.lod_bias;
+    ID3D11SamplerState* neu = nullptr;
+    if (FAILED(m_device->CreateSamplerState(&sd, &neu)) || !neu) {
+        if (neu) neu->Release();
+        log_warn_safely("Textur-Sampler konnte nicht neu gebaut werden");
+        return;   // alten Sampler behalten
+    }
+    if (m_samp) m_samp->Release();
+    m_samp = neu;
+    // Sofort binden, falls die Pipeline schon steht (Laufzeit-Umschaltung).
+    if (m_context) m_context->PSSetSamplers(0, 1, &m_samp);
+}
+
+void Renderer::set_texture_filter(const TextureFilterSettings& s) {
+    const TextureFilterSettings clean = texture_filter_sanitized(s);
+    if (clean == m_tex_filter && m_samp) return;
+    m_tex_filter = clean;
+    rebuild_texture_sampler();
 }
 
 int Renderer::add_texture(const std::string& name, int w, int h, const uint8_t* rgba) {
@@ -933,33 +2050,38 @@ int Renderer::add_texture_impl(const std::string& name, int w, int h, const uint
         return -1;
     }
 
+    // C4: volle Mip-Kette (GenerateMips), damit lineare/anisotrope Filterung
+    // sauber arbeitet. Der Standard-Point-Sampler liest nur Mip 0 -> das Bild
+    // bleibt unverändert; die Kette wird erst bei Filterwechsel genutzt.
     D3D11_TEXTURE2D_DESC td{};
     td.Width = static_cast<UINT>(w);
     td.Height = static_cast<UINT>(h);
-    td.MipLevels = 1;
+    td.MipLevels = 0;   // komplette Kette bis 1x1
     td.ArraySize = 1;
     td.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
     td.SampleDesc.Count = 1;
-    td.Usage = D3D11_USAGE_IMMUTABLE;
-    td.BindFlags = D3D11_BIND_SHADER_RESOURCE;
-    D3D11_SUBRESOURCE_DATA sd{};
-    sd.pSysMem = rgba;
-    sd.SysMemPitch = static_cast<UINT>(w) * 4;
+    td.Usage = D3D11_USAGE_DEFAULT;
+    td.BindFlags = D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_RENDER_TARGET;
+    td.MiscFlags = D3D11_RESOURCE_MISC_GENERATE_MIPS;
 
     ID3D11Texture2D* tex = nullptr;
-    if (FAILED(m_device->CreateTexture2D(&td, &sd, &tex)) || !tex) {
+    if (FAILED(m_device->CreateTexture2D(&td, nullptr, &tex)) || !tex) {
         if (tex) tex->Release();
         try { log_error("Textur '" + name + "' konnte nicht erstellt werden"); } catch (...) {}
         return -1;
     }
     ID3D11ShaderResourceView* srv = nullptr;
     const HRESULT hr = m_device->CreateShaderResourceView(tex, nullptr, &srv);
-    tex->Release();
     if (FAILED(hr) || !srv) {
         if (srv) srv->Release();
+        tex->Release();
         try { log_error("Textur-View '" + name + "' konnte nicht erstellt werden"); } catch (...) {}
         return -1;
     }
+    // Oberste Mip-Ebene hochladen, dann die übrigen Ebenen generieren.
+    m_context->UpdateSubresource(tex, 0, nullptr, rgba, static_cast<UINT>(w) * 4, 0);
+    m_context->GenerateMips(srv);
+    tex->Release();
 
     const bool reuse = !replace_slot && !m_tex_free.empty();
     const int index = replace_slot ? existing : reuse ? m_tex_free.back() : static_cast<int>(m_tex_srvs.size());
@@ -1200,6 +2322,65 @@ void Renderer::clear_terrain() {
     if (m_terrain_vb) { m_terrain_vb->Release(); m_terrain_vb = nullptr; }
 }
 
+// C5: registriert ein Mesh und liefert seine ID (oder -1 bei Fehler).
+int Renderer::add_mesh(const std::vector<MeshVertex>& verts, const std::vector<uint32_t>& indices) {
+    if (!m_device || verts.empty() || indices.empty()) return -1;
+    if (verts.size() > std::numeric_limits<UINT>::max() / sizeof(MeshVertex) ||
+        indices.size() > std::numeric_limits<UINT>::max() / sizeof(uint32_t) ||
+        indices.size() > static_cast<size_t>(std::numeric_limits<int>::max())) {
+        log_error_safely("Modell-Mesh ist für den Renderer zu groß");
+        return -1;
+    }
+    GpuMesh mesh;
+    D3D11_BUFFER_DESC bd{};
+    bd.Usage = D3D11_USAGE_IMMUTABLE;
+    bd.BindFlags = D3D11_BIND_VERTEX_BUFFER;
+    bd.ByteWidth = static_cast<UINT>(sizeof(MeshVertex) * verts.size());
+    D3D11_SUBRESOURCE_DATA vd{};
+    vd.pSysMem = verts.data();
+    if (FAILED(m_device->CreateBuffer(&bd, &vd, &mesh.vb)) || !mesh.vb) {
+        if (mesh.vb) mesh.vb->Release();
+        log_error_safely("Modell-Vertexbuffer konnte nicht erstellt werden");
+        return -1;
+    }
+    D3D11_BUFFER_DESC ibd{};
+    ibd.Usage = D3D11_USAGE_IMMUTABLE;
+    ibd.BindFlags = D3D11_BIND_INDEX_BUFFER;
+    ibd.ByteWidth = static_cast<UINT>(sizeof(uint32_t) * indices.size());
+    D3D11_SUBRESOURCE_DATA id{};
+    id.pSysMem = indices.data();
+    if (FAILED(m_device->CreateBuffer(&ibd, &id, &mesh.ib)) || !mesh.ib) {
+        if (mesh.ib) mesh.ib->Release();
+        mesh.vb->Release();
+        log_error_safely("Modell-Indexbuffer konnte nicht erstellt werden");
+        return -1;
+    }
+    mesh.count = static_cast<int>(indices.size());
+    m_meshes.push_back(mesh);
+    return static_cast<int>(m_meshes.size()) - 1;
+}
+
+void Renderer::clear_meshes() {
+    for (GpuMesh& m : m_meshes) {
+        if (m.ib) m.ib->Release();
+        if (m.vb) m.vb->Release();
+    }
+    m_meshes.clear();
+    m_mesh_cmds.clear();
+}
+
+void Renderer::push_mesh(int mesh, const Vec3& pos, const Vec3& size, const Vec3& rot,
+                         uint32_t rgb, int tex, float tile) {
+    if (mesh < 0 || mesh >= static_cast<int>(m_meshes.size())) return;
+    MeshCmd cmd{};
+    cmd.mesh = mesh;
+    cmd.pos = pos; cmd.size = size; cmd.rot = rot;
+    cmd.color = Vec4{((rgb >> 16) & 0xFF) / 255.0f, ((rgb >> 8) & 0xFF) / 255.0f,
+                     (rgb & 0xFF) / 255.0f, 1.0f};
+    cmd.tex = tex; cmd.tile = tile;
+    m_mesh_cmds.push_back(cmd);
+}
+
 bool Renderer::save_screenshot(const std::string& path) {
     if (!m_swap || !m_device || !m_context) return false;
 
@@ -1306,6 +2487,161 @@ void Renderer::push_box(const Vec3& pos, const Vec3& size, const Vec3& rot, uint
     m_cmds.push_back(cmd);
 }
 
+// C6 planar: FrameCB mit neuer View-Projection/Kamera hochladen (für den
+// Spiegel-Pass), alle übrigen Felder aus der CPU-Kopie. clip = Unterwasser-Clip.
+void Renderer::upload_frame_cb(const Mat4& vp, const Vec3& cam, bool clip, float clip_h) {
+    D3D11_MAPPED_SUBRESOURCE mapped{};
+    if (FAILED(m_context->Map(m_frame_cb, 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped))) return;
+    FrameCB cb;
+    std::memcpy(&cb, m_frame_data, sizeof(cb));
+    std::memcpy(cb.view_proj, vp.m, sizeof(cb.view_proj));
+    cb.cam_pos[0] = cam.x; cb.cam_pos[1] = cam.y; cb.cam_pos[2] = cam.z;
+    cb.clip_plane[0] = clip ? 1.0f : 0.0f; cb.clip_plane[1] = clip_h;
+    cb.clip_plane[2] = cb.clip_plane[3] = 0.0f;
+    std::memcpy(mapped.pData, &cb, sizeof(cb));
+    m_context->Unmap(m_frame_cb, 0);
+}
+
+// Himmel zeichnen mit gegebener View-Projection/Kamera (Haupt- oder Spiegel-Pass).
+void Renderer::draw_sky(const Mat4& vp, const Vec3& eye) {
+    if (!m_sky_on || !m_sky_vs || !m_sky_ps) return;
+    D3D11_MAPPED_SUBRESOURCE mapped{};
+    if (SUCCEEDED(m_context->Map(m_sky_cb, 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped))) {
+        SkyCB cb;
+        cb.top[0] = ((m_sky_top >> 16) & 0xFF) / 255.0f;
+        cb.top[1] = ((m_sky_top >> 8) & 0xFF) / 255.0f;
+        cb.top[2] = (m_sky_top & 0xFF) / 255.0f;
+        cb.top[3] = 1.0f;
+        cb.bottom[0] = ((m_sky_bottom >> 16) & 0xFF) / 255.0f;
+        cb.bottom[1] = ((m_sky_bottom >> 8) & 0xFF) / 255.0f;
+        cb.bottom[2] = (m_sky_bottom & 0xFF) / 255.0f;
+        cb.bottom[3] = 1.0f;
+        const Mat4 inv = inverse(vp);
+        std::memcpy(cb.inv_view_proj, inv.m, sizeof(cb.inv_view_proj));
+        cb.cam[0] = eye.x; cb.cam[1] = eye.y; cb.cam[2] = eye.z; cb.cam[3] = 0.0f;
+        const Vec3 sun = normalize(m_sun);
+        cb.sun[0] = sun.x; cb.sun[1] = sun.y; cb.sun[2] = sun.z; cb.sun[3] = m_look.night;
+        for (int k = 0; k < 3; ++k) {
+            cb.sun_rgb[k] = m_look.sun_rgb[k];
+            cb.cloud_rgb[k] = m_look.cloud_rgb[k];
+            cb.tone[k] = m_look.tone[k];
+        }
+        cb.sun_rgb[3] = cb.cloud_rgb[3] = 1.0f;
+        cb.cloud[0] = m_look.clouds;
+        cb.cloud[1] = m_look.cloud_speed[0];
+        cb.cloud[2] = m_look.cloud_speed[1];
+        cb.cloud[3] = sky_time_seconds();
+        cb.tone[3] = m_look.tone[3];
+        cb.fog[0] = ((m_fog_rgb >> 16) & 0xFF) / 255.0f;
+        cb.fog[1] = ((m_fog_rgb >> 8) & 0xFF) / 255.0f;
+        cb.fog[2] = (m_fog_rgb & 0xFF) / 255.0f;
+        cb.fog[3] = m_fog_on ? 1.0f : 0.0f;
+        cb.rot[0] = m_sky_rot[0]; cb.rot[1] = m_sky_rot[1]; cb.rot[2] = m_sky_rot[2];
+        cb.rot[3] = (m_sky_rot[0] != 0.0f || m_sky_rot[1] != 0.0f || m_sky_rot[2] != 0.0f) ? 1.0f : 0.0f;
+        std::memcpy(mapped.pData, &cb, sizeof(cb));
+        m_context->Unmap(m_sky_cb, 0);
+    }
+    m_context->OMSetDepthStencilState(m_sky_dss, 0);
+    m_context->VSSetShader(m_sky_vs, nullptr, 0);
+    m_context->PSSetShader(m_sky_ps, nullptr, 0);
+    m_context->VSSetConstantBuffers(0, 1, &m_sky_cb);
+    m_context->PSSetConstantBuffers(0, 1, &m_sky_cb);
+    m_context->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+    m_context->Draw(3, 0);
+    apply_pipeline();
+}
+
+// Gelände + Modell-Instanzen + Boxen zeichnen (aktuelle FrameCB/ObjectCB).
+void Renderer::draw_scene_objects() {
+    if (m_terrain_vb && m_terrain_ib && m_terrain_index_count > 0) {
+        const UINT stride = sizeof(MeshVertex);
+        const UINT offset = 0;
+        m_context->IASetVertexBuffers(0, 1, &m_terrain_vb, &stride, &offset);
+        m_context->IASetIndexBuffer(m_terrain_ib, DXGI_FORMAT_R32_UINT, 0);
+        D3D11_MAPPED_SUBRESOURCE mapped{};
+        if (SUCCEEDED(m_context->Map(m_object_cb, 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped))) {
+            ObjectCB cb;
+            const Mat4 ident = identity();
+            std::memcpy(cb.world, ident.m, sizeof(cb.world));
+            cb.color[0] = cb.color[1] = cb.color[2] = cb.color[3] = 1.0f;
+            cb.size[0] = cb.size[1] = cb.size[2] = cb.size[3] = 0.0f;
+            cb.params[0] = static_cast<float>(m_terrain_tex);
+            cb.params[1] = 0.0f;
+            cb.params[2] = world::terrain_uv_scale(m_terrain_tile);
+            cb.params[3] = 0.0f;
+            std::memcpy(mapped.pData, &cb, sizeof(cb));
+            m_context->Unmap(m_object_cb, 0);
+        }
+        if (m_terrain_tex >= 0 && m_terrain_tex < static_cast<int>(m_tex_srvs.size())) {
+            ID3D11ShaderResourceView* srv = m_tex_srvs[m_terrain_tex];
+            m_context->PSSetShaderResources(0, 1, &srv);
+        }
+        m_context->DrawIndexed(static_cast<UINT>(m_terrain_index_count), 0, 0);
+        m_context->IASetVertexBuffers(0, 1, &m_vb, &stride, &offset);
+        m_context->IASetIndexBuffer(m_ib, DXGI_FORMAT_R16_UINT, 0);
+    }
+
+    if (!m_mesh_cmds.empty()) {
+        const UINT mstride = sizeof(MeshVertex);
+        const UINT moffset = 0;
+        int mesh_bound_tex = -2;
+        for (const MeshCmd& cmd : m_mesh_cmds) {
+            if (cmd.mesh < 0 || cmd.mesh >= static_cast<int>(m_meshes.size())) continue;
+            const GpuMesh& gm = m_meshes[cmd.mesh];
+            if (!gm.vb || !gm.ib || gm.count <= 0) continue;
+            m_context->IASetVertexBuffers(0, 1, &gm.vb, &mstride, &moffset);
+            m_context->IASetIndexBuffer(gm.ib, DXGI_FORMAT_R32_UINT, 0);
+            const Mat4 world = mul(mul(scaling(cmd.size.x, cmd.size.y, cmd.size.z),
+                                       rotation_roll_pitch_yaw(cmd.rot.x, cmd.rot.y, cmd.rot.z)),
+                                   translation(cmd.pos.x, cmd.pos.y, cmd.pos.z));
+            D3D11_MAPPED_SUBRESOURCE mapped{};
+            if (FAILED(m_context->Map(m_object_cb, 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped))) continue;
+            ObjectCB cb;
+            std::memcpy(cb.world, world.m, sizeof(cb.world));
+            cb.color[0] = cmd.color.x; cb.color[1] = cmd.color.y;
+            cb.color[2] = cmd.color.z; cb.color[3] = cmd.color.w;
+            cb.size[0] = cmd.size.x; cb.size[1] = cmd.size.y; cb.size[2] = cmd.size.z; cb.size[3] = 0.0f;
+            cb.params[0] = static_cast<float>(cmd.tex); cb.params[1] = cmd.tile;
+            cb.params[2] = cb.params[3] = 0.0f;
+            std::memcpy(mapped.pData, &cb, sizeof(cb));
+            m_context->Unmap(m_object_cb, 0);
+            if (cmd.tex >= 0 && cmd.tex < static_cast<int>(m_tex_srvs.size()) && cmd.tex != mesh_bound_tex) {
+                ID3D11ShaderResourceView* srv = m_tex_srvs[cmd.tex];
+                m_context->PSSetShaderResources(0, 1, &srv);
+                mesh_bound_tex = cmd.tex;
+            }
+            m_context->DrawIndexed(static_cast<UINT>(gm.count), 0, 0);
+        }
+        m_context->IASetVertexBuffers(0, 1, &m_vb, &mstride, &moffset);
+        m_context->IASetIndexBuffer(m_ib, DXGI_FORMAT_R16_UINT, 0);
+    }
+
+    int bound_tex = -2;
+    for (const DrawCmd& cmd : m_cmds) {
+        const Mat4 world = mul(mul(scaling(cmd.size.x, cmd.size.y, cmd.size.z),
+                                   rotation_roll_pitch_yaw(cmd.rot.x, cmd.rot.y, cmd.rot.z)),
+                               translation(cmd.pos.x, cmd.pos.y, cmd.pos.z));
+        D3D11_MAPPED_SUBRESOURCE mapped{};
+        if (FAILED(m_context->Map(m_object_cb, 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped))) continue;
+        ObjectCB cb;
+        std::memcpy(cb.world, world.m, sizeof(cb.world));
+        cb.color[0] = cmd.color.x; cb.color[1] = cmd.color.y;
+        cb.color[2] = cmd.color.z; cb.color[3] = cmd.color.w;
+        cb.size[0] = cmd.size.x; cb.size[1] = cmd.size.y; cb.size[2] = cmd.size.z; cb.size[3] = 0.0f;
+        cb.params[0] = static_cast<float>(cmd.tex);
+        cb.params[1] = cmd.tile;
+        cb.params[2] = cb.params[3] = 0.0f;
+        std::memcpy(mapped.pData, &cb, sizeof(cb));
+        m_context->Unmap(m_object_cb, 0);
+        if (cmd.tex >= 0 && cmd.tex < static_cast<int>(m_tex_srvs.size()) && cmd.tex != bound_tex) {
+            ID3D11ShaderResourceView* srv = m_tex_srvs[cmd.tex];
+            m_context->PSSetShaderResources(0, 1, &srv);
+            bound_tex = cmd.tex;
+        }
+        m_context->DrawIndexed(static_cast<UINT>(m_index_count), 0, 0);
+    }
+}
+
 void Renderer::end_frame() {
     if (!m_context) return;
 
@@ -1354,132 +2690,66 @@ void Renderer::end_frame() {
             m_context->DrawIndexed(static_cast<UINT>(m_index_count), 0, 0);
         }
 
-        // Haupt-Renderziel + Pipeline zurück.
-        m_context->OMSetRenderTargets(1, &m_rtv, m_dsv);
+        // Haupt-Renderziel + Pipeline zurück (Teil C: Szenenziel bei Post).
+        if (post_active()) m_context->OMSetRenderTargets(1, &m_scene_rtv, m_dsv);
+        else m_context->OMSetRenderTargets(1, &m_rtv, m_dsv);
         D3D11_VIEWPORT vp{0.0f, 0.0f, static_cast<float>(m_width),
                           static_cast<float>(m_height), 0.0f, 1.0f};
         m_context->RSSetViewports(1, &vp);
         apply_pipeline();
     }
 
-    // Himmel zürst: Fullscreen-Dreieck ohne Tiefentest, danach normale Pipeline.
-    if (m_sky_on && m_sky_vs && m_sky_ps) {
-        D3D11_MAPPED_SUBRESOURCE mapped{};
-        if (SUCCEEDED(m_context->Map(m_sky_cb, 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped))) {
-            SkyCB cb;
-            cb.top[0] = ((m_sky_top >> 16) & 0xFF) / 255.0f;
-            cb.top[1] = ((m_sky_top >> 8) & 0xFF) / 255.0f;
-            cb.top[2] = (m_sky_top & 0xFF) / 255.0f;
-            cb.top[3] = 1.0f;
-            cb.bottom[0] = ((m_sky_bottom >> 16) & 0xFF) / 255.0f;
-            cb.bottom[1] = ((m_sky_bottom >> 8) & 0xFF) / 255.0f;
-            cb.bottom[2] = (m_sky_bottom & 0xFF) / 255.0f;
-            cb.bottom[3] = 1.0f;
-            // Etappe 35: Blickstrahl, Sonne, Wolken, Tönung.
-            const Mat4 inv = inverse(m_view_proj);
-            std::memcpy(cb.inv_view_proj, inv.m, sizeof(cb.inv_view_proj));
-            cb.cam[0] = m_eye.x; cb.cam[1] = m_eye.y; cb.cam[2] = m_eye.z; cb.cam[3] = 0.0f;
-            const Vec3 sun = normalize(m_sun);
-            cb.sun[0] = sun.x; cb.sun[1] = sun.y; cb.sun[2] = sun.z; cb.sun[3] = m_look.night;
-            for (int k = 0; k < 3; ++k) {
-                cb.sun_rgb[k] = m_look.sun_rgb[k];
-                cb.cloud_rgb[k] = m_look.cloud_rgb[k];
-                cb.tone[k] = m_look.tone[k];
-            }
-            cb.sun_rgb[3] = cb.cloud_rgb[3] = 1.0f;
-            cb.cloud[0] = m_look.clouds;
-            cb.cloud[1] = m_look.cloud_speed[0];
-            cb.cloud[2] = m_look.cloud_speed[1];
-            cb.cloud[3] = sky_time_seconds();
-            cb.tone[3] = m_look.tone[3];
-            cb.fog[0] = ((m_fog_rgb >> 16) & 0xFF) / 255.0f;
-            cb.fog[1] = ((m_fog_rgb >> 8) & 0xFF) / 255.0f;
-            cb.fog[2] = (m_fog_rgb & 0xFF) / 255.0f;
-            cb.fog[3] = m_fog_on ? 1.0f : 0.0f;
-            std::memcpy(mapped.pData, &cb, sizeof(cb));
-            m_context->Unmap(m_sky_cb, 0);
-        }
-        m_context->OMSetDepthStencilState(m_sky_dss, 0);
-        m_context->VSSetShader(m_sky_vs, nullptr, 0);
-        m_context->PSSetShader(m_sky_ps, nullptr, 0);
-        m_context->VSSetConstantBuffers(0, 1, &m_sky_cb);
-        m_context->PSSetConstantBuffers(0, 1, &m_sky_cb);
-        m_context->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
-        m_context->Draw(3, 0);
-
-        // Szenen-Pipeline zurück (Shader, CBs, Tiefe).
+    // C6 planar: Spiegel-Pass — die gespiegelte Szene in ein eigenes Target
+    // rendern, bevor die Hauptszene kommt. Nur bei aktivem Wasser.
+    const WaterSettings ws = water_sanitized(m_water);
+    const bool do_reflection = ws.on && m_refl_rtv && m_refl_dsv && m_refl_srv && m_refl_rs;
+    if (do_reflection) {
+        const Mat4 refl_vp = water_reflect_view_proj(m_view_proj, ws.height);
+        const Vec3 refl_eye{m_eye.x, 2.0f * ws.height - m_eye.y, m_eye.z};
+        m_context->OMSetRenderTargets(1, &m_refl_rtv, m_refl_dsv);
+        D3D11_VIEWPORT rvp{0.0f, 0.0f, static_cast<float>(m_refl_w), static_cast<float>(m_refl_h), 0.0f, 1.0f};
+        m_context->RSSetViewports(1, &rvp);
+        const float rc[4] = {((m_clear_rgb >> 16) & 0xFF) / 255.0f, ((m_clear_rgb >> 8) & 0xFF) / 255.0f,
+                             (m_clear_rgb & 0xFF) / 255.0f, 1.0f};
+        m_context->ClearRenderTargetView(m_refl_rtv, rc);
+        m_context->ClearDepthStencilView(m_refl_dsv, D3D11_CLEAR_DEPTH | D3D11_CLEAR_STENCIL, 1.0f, 0);
+        upload_frame_cb(refl_vp, refl_eye, true, ws.height);
+        apply_pipeline();
+        m_context->RSSetState(m_refl_rs);          // Spiegelung dreht die Windung
+        draw_sky(refl_vp, refl_eye);               // endet mit apply_pipeline
+        m_context->RSSetState(m_refl_rs);
+        draw_scene_objects();
+        // Hauptszene vorbereiten (Ziel wurde in begin_frame geleert).
+        if (post_active()) m_context->OMSetRenderTargets(1, &m_scene_rtv, m_dsv);
+        else m_context->OMSetRenderTargets(1, &m_rtv, m_dsv);
+        D3D11_VIEWPORT vp{0.0f, 0.0f, static_cast<float>(m_width), static_cast<float>(m_height), 0.0f, 1.0f};
+        m_context->RSSetViewports(1, &vp);
+        upload_frame_cb(m_view_proj, m_eye, false, 0.0f);
         apply_pipeline();
     }
 
-    // Gelände zürst (eigenes Mesh, Weltmatrix = Identität, Farbe weiss).
-    if (m_terrain_vb && m_terrain_ib && m_terrain_index_count > 0) {
-        const UINT stride = sizeof(MeshVertex);
-        const UINT offset = 0;
-        m_context->IASetVertexBuffers(0, 1, &m_terrain_vb, &stride, &offset);
-        m_context->IASetIndexBuffer(m_terrain_ib, DXGI_FORMAT_R32_UINT, 0);
+    // Himmel + Szene (Haupt-Pass).
+    draw_sky(m_view_proj, m_eye);
+    draw_scene_objects();
 
-        D3D11_MAPPED_SUBRESOURCE mapped{};
-        if (SUCCEEDED(m_context->Map(m_object_cb, 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped))) {
-            ObjectCB cb;
-            const Mat4 ident = identity();
-            std::memcpy(cb.world, ident.m, sizeof(cb.world));
-            cb.color[0] = cb.color[1] = cb.color[2] = cb.color[3] = 1.0f;
-            cb.size[0] = cb.size[1] = cb.size[2] = cb.size[3] = 0.0f;
-            cb.params[0] = static_cast<float>(m_terrain_tex);  // UV steckt in den Vertices
-            cb.params[1] = 0.0f;
-            // Etappe 18c: Kachelgrösse des Bodens (Terrain-UV ist auf
-            // 2 m gebacken; Faktor 2/tile skaliert auf die Wunschgrösse).
-            cb.params[2] = world::terrain_uv_scale(m_terrain_tile);
-            cb.params[3] = 0.0f;
-            std::memcpy(mapped.pData, &cb, sizeof(cb));
-            m_context->Unmap(m_object_cb, 0);
-        }
-        if (m_terrain_tex >= 0 && m_terrain_tex < static_cast<int>(m_tex_srvs.size())) {
-            ID3D11ShaderResourceView* srv = m_tex_srvs[m_terrain_tex];
-            m_context->PSSetShaderResources(0, 1, &srv);
-        }
-        m_context->DrawIndexed(static_cast<UINT>(m_terrain_index_count), 0, 0);
+    // C6: Wasserfläche über die opaque Szene blenden (vor Post).
+    render_water();
 
-        // Box-Puffer wieder binden
-        m_context->IASetVertexBuffers(0, 1, &m_vb, &stride, &offset);
-        m_context->IASetIndexBuffer(m_ib, DXGI_FORMAT_R16_UINT, 0);
-    }
-
-    int bound_tex = -2;  // ungültig, damit der erste Draw bindet
-    for (const DrawCmd& cmd : m_cmds) {
-        const Mat4 world = mul(mul(scaling(cmd.size.x, cmd.size.y, cmd.size.z),
-                                   rotation_roll_pitch_yaw(cmd.rot.x, cmd.rot.y, cmd.rot.z)),
-                               translation(cmd.pos.x, cmd.pos.y, cmd.pos.z));
-
-        D3D11_MAPPED_SUBRESOURCE mapped{};
-        if (FAILED(m_context->Map(m_object_cb, 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped))) continue;
-        ObjectCB cb;
-        std::memcpy(cb.world, world.m, sizeof(cb.world));
-        cb.color[0] = cmd.color.x;
-        cb.color[1] = cmd.color.y;
-        cb.color[2] = cmd.color.z;
-        cb.color[3] = cmd.color.w;
-        cb.size[0] = cmd.size.x;
-        cb.size[1] = cmd.size.y;
-        cb.size[2] = cmd.size.z;
-        cb.size[3] = 0.0f;
-        cb.params[0] = static_cast<float>(cmd.tex);
-        cb.params[1] = cmd.tile;
-        cb.params[2] = cb.params[3] = 0.0f;
-        std::memcpy(mapped.pData, &cb, sizeof(cb));
-        m_context->Unmap(m_object_cb, 0);
-
-        if (cmd.tex >= 0 && cmd.tex < static_cast<int>(m_tex_srvs.size()) && cmd.tex != bound_tex) {
-            ID3D11ShaderResourceView* srv = m_tex_srvs[cmd.tex];
-            m_context->PSSetShaderResources(0, 1, &srv);
-            bound_tex = cmd.tex;
-        }
-
-        m_context->DrawIndexed(static_cast<UINT>(m_index_count), 0, 0);
+    // Teil C: Post-Kette auf den Backbuffer, bevor das 2D-Overlay kommt.
+    if (post_active()) {
+        render_post();
+        m_context->OMSetRenderTargets(1, &m_rtv, nullptr);
     }
 
     // 2D-Overlay (Rechtecke + Text) ganz zum Schluss
     m_ui.render();
+
+    // A8/S5: Eingefrorenes Bild über alles legen (Graphics.transition), dann
+    // das tatsächlich gezeigte Bild als Snapshot für das nächste freeze sichern.
+    // Ruby läuft zwischen begin_frame und end_frame — freeze() in Frame N sieht
+    // so exakt das zuletzt präsentierte Bild (Frame N-1), wie RGSS es verlangt.
+    render_freeze_blend();
+    capture_last_frame();
 
     if (!m_shot_path.empty()) {
         const std::string path = m_shot_path;
@@ -1492,8 +2762,12 @@ void Renderer::end_frame() {
 
 void Renderer::shutdown() {
     release_targets();
+    release_post();
+    release_freeze_targets();
+    release_water();
     m_ui.shutdown();
     clear_terrain();
+    clear_meshes();
     if (m_shadow_srv) { m_shadow_srv->Release(); m_shadow_srv = nullptr; }
     if (m_shadow_dsv) { m_shadow_dsv->Release(); m_shadow_dsv = nullptr; }
     if (m_shadow_tex) { m_shadow_tex->Release(); m_shadow_tex = nullptr; }

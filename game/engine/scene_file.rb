@@ -63,6 +63,19 @@ class Scene_File < Scene_Base
         UI.text(104, y + 48,
                 "Karte: #{info['map']}#{zeit}   #{info['saved'].to_s[0, 16]}",
                 UI::TEXT_DIM, 15)
+        # A9: Gesichter der Heldengruppe rechts im Slot (XP Scene_File).
+        # Echte Bilddatei (face_key) wenn gesetzt, sonst die farbige Fläche
+        # mit Initialen wie im Menü (UI.gesicht).
+        faces = Array(info['faces'])
+        faces.each_with_index do |f, fi|
+          fx = 80 + (w - 160) - 12 - (faces.size - fi) * 64
+          fy = y + 14
+          if f['face_key'].to_s != '' && defined?(Textures) && Textures.respond_to?(:draw_image)
+            Textures.draw_image(f['face_key'], fx, fy, 56, 56)
+          else
+            UI.gesicht(fx, fy, 56, f['name'].to_s)
+          end
+        end
       else
         UI.text(104, y + 16, "Slot #{slot}", UI::TEXT_DIM, 19)
         UI.text(104, y + 48, 'Leer', UI::TEXT_DIM, 15)

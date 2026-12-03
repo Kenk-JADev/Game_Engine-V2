@@ -14,6 +14,8 @@ class Scene_Gameover < Scene_Base
   def initialize
     super()
     @start = Time.now.to_f
+    # B5: Game-Over-Klang aus dem System-Register (XP 080: gameover_me).
+    SystemSettings.me('gameover_me') if defined?(SystemSettings)
   end
 
   def update

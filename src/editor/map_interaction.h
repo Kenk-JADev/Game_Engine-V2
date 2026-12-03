@@ -3,6 +3,7 @@
 #include "editor/json.h"
 #include "editor/json_validation.h"
 
+#include <algorithm>
 #include <cmath>
 #include <cstddef>
 #include <exception>
@@ -96,6 +97,85 @@ inline bool map_marker_move(JsonValue& map, MapMarkerKind kind, std::size_t inde
     JsonValue& item = array->arr[index];
     item.set("x", JsonValue::make_num(x, false));
     item.set("z", JsonValue::make_num(z, false));
+    return true;
+}
+
+// Pfeiltasten: Zielpunkt für Event/NPC relativ zur Bildrichtung. Die
+// Rundung entspricht brush_nudge; ein ungültiger oder zu großer Wert wird
+// abgelehnt, bevor ein Undo-Schritt angelegt wird. changed=false bedeutet,
+// dass der Marker bereits auf dem Zielpunkt liegt.
+inline bool map_marker_nudge_target(const JsonValue& map, MapMarkerKind kind,
+                                    std::size_t index, int cells_x, int cells_z,
+                                    double step, double& out_x, double& out_z,
+                                    bool& changed) {
+    MapMarker marker;
+    if (!map_marker_read(map, kind, index, marker) || (cells_x == 0 && cells_z == 0)) return false;
+    if (!std::isfinite(step) || step <= 0.0) step = 1.0;
+    out_x = std::round(marker.x / step) * step + static_cast<double>(cells_x) * step;
+    out_z = std::round(marker.z / step) * step + static_cast<double>(cells_z) * step;
+    if (!std::isfinite(out_x) || !std::isfinite(out_z) ||
+        std::fabs(out_x) > 1000000.0 || std::fabs(out_z) > 1000000.0) return false;
+    changed = out_x != marker.x || out_z != marker.z;
+    return true;
+}
+
+// XP-Auswahlwerkzeug in 3D: rechteckiger Bereich auf dem Gelände. Objekte
+// und Marker zählen, wenn ihr X/Z-Punkt im Bereich liegt. Reine Leselogik —
+// die Win32-Schicht entscheidet, was mit der Auswahl passiert.
+struct MapAreaRect {
+    double min_x = 0, max_x = 0, min_z = 0, max_z = 0;
+};
+
+inline MapAreaRect map_area_rect(double x0, double z0, double x1, double z1) {
+    return {std::min(x0, x1), std::max(x0, x1), std::min(z0, z1), std::max(z0, z1)};
+}
+
+inline bool map_area_contains(const MapAreaRect& rect, double x, double z) {
+    return std::isfinite(x) && std::isfinite(z) &&
+           x >= rect.min_x && x <= rect.max_x && z >= rect.min_z && z <= rect.max_z;
+}
+
+struct MapAreaMarkerRef {
+    MapMarkerKind kind = MapMarkerKind::None;
+    std::size_t index = 0;
+};
+
+struct MapAreaSelection {
+    std::vector<int> objects;
+    std::vector<MapAreaMarkerRef> markers;
+
+    int count() const { return static_cast<int>(objects.size() + markers.size()); }
+    bool empty() const { return count() == 0; }
+};
+
+inline MapAreaSelection map_area_select(const JsonValue& map, const MapAreaRect& rect) {
+    MapAreaSelection out;
+    const JsonValue* objects = map.find("objects");
+    if (objects && objects->is_arr()) {
+        for (std::size_t i = 0; i < objects->arr.size(); ++i) {
+            const JsonValue& item = objects->arr[i];
+            if (!map_field_unique(item, "x") || !map_field_unique(item, "z")) continue;
+            const JsonValue* x = item.find("x");
+            const JsonValue* z = item.find("z");
+            if (!x || !z || !x->is_num() || !z->is_num()) continue;
+            if (map_area_contains(rect, x->number(), z->number()))
+                out.objects.push_back(static_cast<int>(i));
+        }
+    }
+    for (const MapMarker& marker : map_markers(map))
+        if (map_area_contains(rect, marker.x, marker.z))
+            out.markers.push_back({marker.kind, marker.index});
+    return out;
+}
+
+// Ein Marker wird gelöscht, indem nur sein Eintrag aus der Liste entfernt
+// wird; Seiten, Befehle und fremde Felder der übrigen Marker bleiben stehen.
+inline bool map_marker_remove(JsonValue& map, MapMarkerKind kind, std::size_t index) {
+    MapMarker checked;
+    if (!map_marker_read(map, kind, index, checked)) return false;
+    JsonValue* list = map.find(kind == MapMarkerKind::Npc ? "npcs" : "events");
+    if (!list || !list->is_arr() || index >= list->arr.size()) return false;
+    list->arr.erase(list->arr.begin() + static_cast<std::ptrdiff_t>(index));
     return true;
 }
 
@@ -209,6 +289,36 @@ inline bool project_start_marker(const JsonValue& system, const std::string& map
     if (!map || !map->is_str() || map->str != map_id || !flag || flag->type != JsonValue::Type::Bool || !flag->b)
         return false;
     return map_marker_number(*start, "x", x, true) && map_marker_number(*start, "z", z, true);
+}
+
+// B4: Rechtsklick-Kontextmenü auf der Karte. Portable Entscheidung, welche
+// Einträge aktiv sind - der Win32-Teil (editor_main.cpp) setzt sie nur um.
+// Ein Treffer auf einen Event-/NPC-Marker bietet Bearbeiten/Löschen (Kopieren
+// nur für Events, da die Ablage Event-JSON hält); ein Treffer auf freien Boden
+// bietet Neu (nur in der Ereignisebene), Einfügen (nur mit gefüllter Ablage)
+// und die Spieler-Startposition.
+struct MapContextState {
+    bool marker_hit = false;        // Event-/NPC-Marker unter dem Cursor
+    bool marker_is_event = false;   // Event (nicht NPC/Schild)
+    bool ground = false;            // gültige Bodenposition
+    bool events_layer = false;      // Editor in der Ereignisebene
+    bool clipboard_has_event = false;
+};
+
+struct MapContextActions {
+    bool edit = false, copy = false, del = false;
+    bool neu = false, paste = false, start = false;
+};
+
+inline MapContextActions map_context_actions(const MapContextState& s) {
+    MapContextActions a;
+    a.edit = s.marker_hit;
+    a.copy = s.marker_hit && s.marker_is_event;
+    a.del = s.marker_hit;
+    a.neu = s.ground && s.events_layer;
+    a.paste = s.ground && s.clipboard_has_event;
+    a.start = s.ground;
+    return a;
 }
 
 } // namespace rune::editor

@@ -35,13 +35,13 @@ class Window_Status < Window_Base
     draw_actor_parameter(@actor, 96, 368, 5)
     draw_actor_parameter(@actor, 96, 400, 6)
     self.contents.font.color = system_color
-    self.contents.draw_text(320, 48, 80, 32, "EXP")
-    self.contents.draw_text(320, 80, 80, 32, "NEXT")
+    self.contents.draw_text(320, 48, 80, 32, $data_system.words.exp)
+    self.contents.draw_text(320, 80, 80, 32, $data_system.words.next_exp)
     self.contents.font.color = normal_color
     self.contents.draw_text(320 + 80, 48, 84, 32, @actor.exp_s, 2)
     self.contents.draw_text(320 + 80, 80, 84, 32, @actor.next_rest_exp_s, 2)
     self.contents.font.color = system_color
-    self.contents.draw_text(320, 160, 96, 32, "equipment")
+    self.contents.draw_text(320, 160, 96, 32, $data_system.words.equipment)
     draw_item_name($data_weapons[@actor.weapon_id], 320 + 16, 208)
     draw_item_name($data_armors[@actor.armor1_id], 320 + 16, 256)
     draw_item_name($data_armors[@actor.armor2_id], 320 + 16, 304)

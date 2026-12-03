@@ -29,7 +29,7 @@ XP hat **92 Top-Level-Ereignis-Codes** (101–355 plus 601–603). Rune3D hat
 | Textoptionen (Position/Rahmen/Transparenz) | 104 | `text_options` (R27) | ✅ (Schriftart/Windowskin fehlen weiter: 131) |
 | Tastaturabfrage (Button Input) | 105 | `button_input` (R27) | ✅ (speichert die 1-basierte Position in der Tastenliste — LOGIK AC.2) |
 | Warte | 106 | `wait` | ✅ |
-| Verzweigung (13 Bedingungsarten) | 111 | `if_switch` / `if_variable` / `if_self_switch` / **`if_gold` / `if_item` / `if_script` / `if_actor` / `if_button` (R28)** | ⚠️ 8 von 13 Arten; es fehlen Timer, Enemy, Character, Weapon, Armor |
+| Verzweigung (13 Bedingungsarten) | 111 | `conditional_branch` mit `kind` (13 Arten) + die alten `if_*`-Befehle | ✅ alle 13 Arten inkl. **Character** (A7: `param` einer Figur, nicht nur die Blickrichtung) |
 | Schleife | 112 (+413) | `loop` mit `commands`-Zweig (R27) | ✅ |
 | Schleife verlassen | 113 | `break` (R27) | ✅ (auch aus Wenn-Zweigen innerhalb der Schleife) |
 | Event-Ausführung beenden | 115 | `exit_event` (R27) | ✅ |
@@ -43,7 +43,7 @@ XP hat **92 Top-Level-Ereignis-Codes** (101–355 plus 601–603). Rune3D hat
 | XP | Code | Rune3D | Status |
 |---|---|---|---|
 | Schalter setzen | 121 | `switch` | ✅ |
-| Variablen steuern (6 Operationen, 8 Quellen) | 122 | `variable` mit `op` + `value` + `source`/`src` (R28) | ⚠️ alle sechs Operationen und die Quellen const/Variable/Zufall/Item/self (Altform `value`/`add` bleibt gültig); es fehlen die XP-Quellen Actor/Enemy/Character |
+| Variablen steuern (6 Operationen, 8 Quellen) | 122 | `variable` mit `op` + `source`/`src`/`param` | ✅ alle sechs Operationen und alle XP-Quellen (Konstante/Variable/Zufall/Item/Held/Gegner/Figur/Spielzähler) plus Rune3D `self`; Altform `value`/`add` bleibt gültig (A7) |
 | Self-Switch | 123 | `self_switch` | ✅ |
 | Timer steuern | 124 | `timer` (R28) mit `mode` start/stop + `seconds` | ✅ (Restzeit als `mm:ss` oben rechts, im Spielstand gesichert) |
 | Gold ändern | 125 | `gold` | ✅ |
@@ -63,7 +63,7 @@ XP hat **92 Top-Level-Ereignis-Codes** (101–355 plus 601–603). Rune3D hat
 | XP | Code | Rune3D | Status |
 |---|---|---|---|
 | Spieler teleportieren | 201 | `teleport` | ✅ |
-| Event positionieren | 202 | — | ❌ |
+| Event positionieren | 202 | `set_event_location` (A7), auch `move_player` mit `target` | ✅ Spieler/dieses Event/benanntes Event, x/y als Kartenebene, Blickrichtung, relativ |
 | Karte scrollen | 203 | — | ❌ (3D: Kamera-Entsprechung) |
 | Karteneinstellungen (Parallax/Nebel/Battleback) | 204 | F2-Karteneigenschaften | ⚠️ Daten da, kein Befehl zur Laufzeit |
 | Nebelfarbe/-ton | 205 | Karten-Atmosphäre | ⚠️ nur statisch in der Karten-JSON |
@@ -102,8 +102,8 @@ XP hat **92 Top-Level-Ereignis-Codes** (101–355 plus 601–603). Rune3D hat
 | XP | Code | Rune3D | Status |
 |---|---|---|---|
 | Kampf starten | 301 | `battle` | ✅ (ohne Ergebniszweige) |
-| Shop | 302 | `shop` (R30) mit `goods` (item/price) + Laden-Fenster (`UI.shop`) | ✅ Kaufen/Verkaufen, halber Preis beim Verkauf, Gold/Inventar wie XP; bewusst: unbegrenzter Bestand, Esc geht erst zurück zu den Waren |
-| Namenseingabe | 303 | `name_input` (R30) mit NameInput-Fenster (`UI.name_input`) | ⚠️ A-Z/a-z/0-9/Leerzeichen, `max` 1–16 (Default 8), Esc nur bei `cancel`; Umlaute fehlen (Tasten lesen Ein-Zeichen-Namen) |
+| Shop | 302 | `shop` (R30) mit `goods` (item/price/kind); mit XP-Quelle über `Game_Temp.shop_goods` → `XP::Scene_Shop` (`XPDialogBridge`), sonst Laden-Fenster (`UI.shop`) | ✅ Kaufen/Verkaufen für **Items, Waffen und Rüstungen** (Warentyp 0/1/2), halber Preis beim Verkauf, Gold/Inventar wie XP; bewusst: unbegrenzter Bestand, Esc geht erst zurück zu den Waren |
+| Namenseingabe | 303 | `name_input` (R30); mit XP-Quelle über `Game_Temp.name_actor_id/name_max_char` → `XP::Scene_Name` (`XPDialogBridge`), sonst NameInput-Fenster (`UI.name_input`) | ⚠️ A-Z/a-z/0-9/Leerzeichen, `max` 1–16 (Default 8), Esc nur bei `cancel`; Umlaute fehlen (Tasten lesen Ein-Zeichen-Namen) |
 | HP ändern | 311 | `actor_hp` (R28) + `heal` | ✅ Ziel `alle` oder ein Actor, vorzeichenbehaftet (negativ = Schaden), geklemmt auf 0..Max; Operand const oder `source=variable` + `src` (R43) |
 | SP ändern | 312 | `actor_sp` (R28) | ✅ wie `actor_hp`, Rune3D nennt das Feld `mp` (XP: SP); Operand const/Variable (R43) |
 | Zustand ändern | 313 | `state` (R42) | ✅ Ziel `alle`/Held, Zustand per ID oder Name, `mode` add/remove, `turns` optional; Zustände hängen am Helden (Spielstand, Menü) und wandern in den Kampf |
@@ -139,23 +139,35 @@ XP hat **92 Top-Level-Ereignis-Codes** (101–355 plus 601–603). Rune3D hat
 
 ---
 
-## 2. Datenbank — XP: 13 Sammlungen, Rune3D: 4 vollständig (+3 teilweise)
+## 2. Datenbank — XP: 13 Register, Rune3D: 13 Register (7 mit Engine-Wirkung)
 
-| XP (`$data_*`) | Rune3D (F9, `database.json`) | Status |
-|---|---|---|
-| Actors | Helden (9 Felder) | ✅ |
-| Classes | — (Klasse nur als Textfeld) | ❌ |
-| Skills | — | ⚠️ Datenbank `skills`/`states` (20a), F9-Reiter fehlt |
-| Items | Items (7 Felder) | ✅ |
-| Weapons | — | ❌ |
-| Armors | — | ❌ |
-| Enemies | Gegner (12 Felder) | ✅ |
-| Troops | Truppen (4 Felder) | ✅ |
-| States | Datenbank `states` (20a) | ⚠️ Datenbank + Kampf + Event-Befehl (R42), F9-Reiter fehlt |
-| Animations | — | ❌ |
-| Tilesets | eigener Tileset-Editor (F7) | ⚠️ andere Mechanik (3D-Splat) |
-| Common Events | `common_events` + `common_event`-Befehl (20c) | ⚠️ Datenbank + Laufzeit, F9-Reiter fehlt |
-| System | `system.json` | ⚠️ Teilmenge |
+Seit **Etappe 41** hat F9 alle 13 XP-Register als Registerkarten in
+XP-Reihenfolge, mit Liste links und Formular rechts. „Engine" sagt, ob das
+Spiel die Daten heute auswertet — seit B5 tun das alle 13 Register. Einzelne
+Felder warten weiter auf eine Backend-Funktion (etwa `animations.sheet` auf
+Textur-Partikel); das steht im Hinweistext des Registers und in `docs/BACKLOG.md`.
+Details: `docs/ETAPPE_41_F9_DATENBANK.md`.
+
+| XP (`$data_*`) | Rune3D (F9, `database.json`) | Engine | Status |
+|---|---|---|---|
+| Actors | Helden (12 Felder, neu: Stufe/Exp/Fertigkeiten) | liest | ✅ |
+| Classes | Klassen (6 Felder, Kampfposition, erlaubte Ausrüstung) | liest | ✅ |
+| Skills | Fertigkeiten (10 Felder, Art/Ziel als Auswahl) | liest | ✅ |
+| Items | Items (7 Felder, Art als Auswahl) | liest | ✅ |
+| Weapons | Waffen (10 Felder inkl. Angriffselemente) | liest | ✅ |
+| Armors | Rüstungen (10 Felder, Platz: shield/head/body/accessory, eva) | liest | ✅ |
+| Enemies | Gegner (14 Felder, neu: Farbe/Beschreibung) | liest | ✅ |
+| Troops | Truppen (4 Felder) | liest | ✅ |
+| States | Zustände (6 Felder, 10 Arten) | liest | ✅ |
+| Animations | Animationen (8 Felder); Partikeleffekt aus frames/duration/position/se/color, `sheet` wartet auf Textur-Partikel | liest | ✅ |
+| Tilesets | Tilesets (8 Felder) als benannte Boden-Vorlage (`terrain.tileset`); B7 ergänzt `blend` (weiche Boden-Übergänge) und optional `image` (Blatt für das 8-Spalten-Raster in F7); Karten-Gelände weiter in F7 | liest | ✅ |
+| Common Events | Gem. Events (5 Felder inkl. Befehlsliste als JSON) | liest | ✅ |
+| System | System als Einzeldatensatz (6 Felder): Startparty, Titel-/Kampfmusik, Game-Over-/Cursor-/Abbruch-Klang; Projektstart weiter in `system.json` | liest | ✅ |
+
+Bewusste Abweichungen: Rune3D adressiert Daten beim Namen (nur gemeinsame
+Events zählen numerisch wie XP), Auswahlfelder sind Textfelder mit Werteliste
+statt Dropdowns (unbekannte Altdaten bleiben sichtbar), und ein „Change
+Maximum" für die Listengröße gibt es nicht — Neu/Löschen bleibt der Weg.
 
 ---
 
@@ -164,19 +176,35 @@ XP hat **92 Top-Level-Ereignis-Codes** (101–355 plus 601–603). Rune3D hat
 | XP-Szene | Rune3D | Status |
 |---|---|---|
 | Scene_Title (New Game/Continue/Shutdown, per Script überschreibbar) | `Scene_Title` + `Scene_File` (Continue → Slot-Wähler), Launcher entfernt, Override via Projekt-autoload vor dem Szenenaufbau (LOGIK_PRUEFUNG AB, Runde 12) | ✅ |
-| Scene_Map | Game (3D-Karte) | ✅ |
-| Scene_Menu (Item/Skill/Equip/Status/Save/End + PlayTime/Steps/Gold + Gesichter) | Esc-Menü: Gegenstand/Fertigkeit/Status, Speichern/Laden, Titel; Party-Panel mit **prozeduralen Gesichtern** (Farbe + Initialen + HP-Streifen, 20b-Nacharbeit) | ⚠️ Equip fehlt (keine Waffen/Rüstungen), Gesichter sind keine Bilddateien |
-| Scene_Item (Items außerhalb des Kampfs) | — | ❌ |
+| Scene_Map | **`XP::Scene_Map` ist der Default** (S7): `ensure_main_scene!` → `neue_karten_szene`. Karte hält bei Kampf über den XP-Szenenwechsel an (`break if $scene != self`); ein Karten-Interpreter (`map_interpreter` = `Game.interpreter`). Engine-`Scene_Map` bleibt Fallback ohne XP-Quelle / bei totem Fiber | ✅ |
+| Scene_Menu (Item/Skill/Equip/Status/Save/End + PlayTime/Steps/Gold + Gesichter) | Esc-Menü: Gegenstand/Fertigkeit/Status, Speichern/Laden, Titel; Party-Panel mit **prozeduralen Gesichtern** (Farbe + Initialen + HP-Streifen, 20b-Nacharbeit) | ⚠️ Gesichter sind keine Bilddateien (Equip/Ausrüstung ist inzwischen vorhanden) |
+| Scene_Item (Items außerhalb des Kampfs) | `XP::Scene_Item` aus den Defaults, Engine-`Scene_Item` als Fallback; Bestand über die übersetzte ID-Grenze | ⚠️ Sichtprüfung Windows offen |
 | Scene_Skill | Menüpunkt „Fertigkeit": Held → Fertigkeiten mit MP-Kosten und Beschreibung (nur Ansehen wie XP) | ⚠️ kein Anwenden außerhalb des Kampfes |
-| Scene_Equip | — | ❌ |
-| Scene_Status | Party-Zeilen (HP/MP/Level) | ⚠️ ohne Detailwerte (ATK/DEF/EVA, EXP-Balken) |
+| Scene_Equip | `XP::Scene_Equip` + `Window_EquipLeft/Right/Item` aus den Defaults; Ausrüstung in XP-Sicht (Integer-Indizes, vier nach `kind` getrennte Plätze), `weapon_set`/`armor_set` aus `classes[]`, `equippable?` über `Party.equipment_allowed?`. Engine-`Scene_Equip` bleibt Fallback | ✅ Fensterinhalt kopflos geprüft (`xp_submenu_test`); Pixel-Sichtprüfung Windows offen |
+| Scene_Status | `XP::Scene_Status` + `Window_Status` aus den Defaults (Name/Klasse/Level, HP/SP, ATK/PDEF/MDEF/EVA, EXP und Rest-EXP, Ausrüstung); Engine-`Scene_Status` bleibt Fallback | ✅ Fensterinhalt kopflos geprüft (`xp_submenu_test`); Pixel-Sichtprüfung Windows offen |
 | Scene_File / Save / Load | Slots im Menü | ✅ sinngemäß |
 | Scene_End (Beenden) | — | ❌ |
-| Scene_Battle | `battle.rb` | ⚠️ Grundgerüst |
-| Scene_Shop | — | ❌ |
-| Scene_Name (Namenseingabe) | — | ⚠️ als Fenster `UI.name_input` (R30), keine eigene Szene |
+| Scene_Battle | `XP::Scene_Battle` besitzt den Szenen-Lebenszyklus (`XPBattleBridge`, S8): Kampf aus `$game_temp`-Flags starten, in Frames warten, `battle_proc` mit XP-Code 0/1/2, zurück zur Karte. Simulation/Zeichnung: `battle.rb` (3D, A6-Mathematik) | ⚠️ 3D-Kampf statt 2D-Spriteset_Battle/Kampffenster (bewusst, A10); Sichtprüfung Windows offen |
+| Scene_Shop | — | ✅ `XP::Scene_Shop` aus den Defaults; `XPDialogBridge` bindet das Rechenmodul `Shop` an (A10: Engine-Dialog statt 2D-Fenster) |
+| Scene_Name (Namenseingabe) | — | ✅ `XP::Scene_Name` aus den Defaults; `XPDialogBridge` bindet `NameInput` an (A10: Engine-Dialog statt 2D-Fenster) |
 | Scene_Gameover | eigene Szene `Scene_Gameover` (Game-Over-Panel, Taste → Titel) | ✅ |
-| Scene_Debug | — | ❌ |
+| Scene_Debug | — | ❌ (kein Debug-Fenster; B8 setzt im Playtest nur `$DEBUG`, eigene Skripte können darauf reagieren) |
+
+**Standardtexte (`$data_system.words`).** XP hatte einen Teil der
+Beschriftungen fest in den Defaultscripts („New Game", „Play Time", „Buy",
+„number in possession" …). Sie sind jetzt Daten: `RPG::System::Words` hat
+41 Felder — die 20 XP-Namen plus 21 Rune3D-eigene (Menüpunkte, Laden/
+Speichern, Ausrüstung, Kampf, Dialoge) mit deutschen Vorgaben. Die 13
+betroffenen XP-Defaults lesen `$data_system.words` statt eines Literals
+(24 Ersetzungen), `database.json` → `system.words` überschreibt sie, und F9
+zeigt das Feld am Ende des Registers System. Damit ist die Oberfläche
+übersetzbar, ohne ein Skript anzufassen — wie in XP.
+
+Eigene Skripte bleiben geschützt: `tools/xp_defaults_ship.rb` frischt nur
+die mitgelieferten Defaults 000–088 auf, bewahrt Projekt-Skripte und ein
+projekt-eigenes 089, ist idempotent und legt eine `.bak` an;
+`XPScriptsImport.merge` überschreibt nie. Geprüft: `tools/xp_words_test.rb`
+(19 Prüfungen, inklusive „die Fenster zeichnen den Wortschatz wirklich").
 
 ---
 
@@ -206,7 +234,7 @@ XP hat **92 Top-Level-Ereignis-Codes** (101–355 plus 601–603). Rune3D hat
 |---|---|---|
 | Kartenformat | Kachel-Raster | rechteckige Karte mit **3D-Gelände** |
 | Passierbarkeit | pro Kachel 4 Richtungen + Terrain-Tags | `blocked`-Zonen + `solid`-Objekte (`Passage`) ⚠️ keine Kachel-4-Richtungen |
-| Boden-Darstellung | Tileset-Kacheln, Autotiles | Splat-Texturen (Atlas), harter Rand (kein Weich-Übergang) |
+| Boden-Darstellung | Tileset-Kacheln, Autotiles | Splat-Texturen (Atlas) mit **weichen Übergängen** (B7: `terrain.blend`, smoothstep je Vertex, 0 = harte Kanten); zusätzlich XP-Tileset-Raster in F7 (8 Spalten, Terrain-Tags, Autotile-Rechnung) |
 | Höhen | ❌ (flach) | ✅ Höhen-Malwerkzeug, Berge |
 | Nebel/Panorama/Battleback | pro Karte + Befehle | Karten-JSON (Nebel/Panorama) ⚠️, kein Battleback |
 | Wetter | ✅ | ✅ (3D-Partikel) |
@@ -214,7 +242,7 @@ XP hat **92 Top-Level-Ereignis-Codes** (101–355 plus 601–603). Rune3D hat
 | Common Events | ✅ | ❌ |
 | Event-Seiten/Bedingungen | ✅ | ✅ (inkl. Self-Switches A–D) |
 | Event-Trigger | `auto` = Autorun (bis Seitenwechsel), `touch` = Wiederbetreten | ✅ (Z6/D1+D2, LOGIK Runde 17) |
-| Kartenbaum | Baum mit Gruppen/Elternkarten | ✅ (Z8: Einrücktiefe in `system.json` → `map_tree`) |
+| Kartenbaum | Baum mit Gruppen/Elternkarten | ✅ vollständig (B3: Einrücktiefe `map_tree`, **Gruppen/Ordner** `map_groups`, Reihenfolge `map_order`, **Icon je Karte** `map_icons`, **Mehrfachauswahl** für Löschen/Verschieben, Drag&Drop, Startkarte, Kopieren/Einfügen) |
 | Karte während einer Nachricht | Karte läuft weiter (Events/Parallel), Spieler steht | ✅ (Z8/D3, Runde 20) |
 | Nachrichtenfenster | Text + Wahl + Zahleneingabe in EINEM Fenster (Window_Message/Choice) | ✅ (Runde 21: Kombi-Fenster) |
 | Editor-Undo | XP hat keins | ✅ (Z8: ganze Karte, 50 Schritte) |
@@ -235,7 +263,7 @@ XP hat **92 Top-Level-Ereignis-Codes** (101–355 plus 601–603). Rune3D hat
 | `Graphics/Input/Audio`, `Sprite/Window/Viewport/Bitmap` | ✅ | ⚠️ kein Bitmap-Dateiladen, kein freeze/transition, Audio ohne Pitch |
 | `$scene` + Szenen | ✅ (Scripts können Szenen stellen) | ⚠️ Engine-Takt statt eigener Hauptschleife |
 | Tilemap/Plane | — | ❌ bewusst (3D-Terrain ersetzt Kachel-Ebenen) |
-| XP-Defaultscripts (90 Dateien) direkt nutzbar | Manifest `game/engine/xp_manifest.rb` (S1): Reihenfolge, Stufen, Engine-Konflikte; 51 Klassenrümpfe laden isoliert, 38 brauchen RGSS-Grafik, 089 Main gesperrt; 000–004 durch Engine-Wrapper ersetzt, API-Vertrag in `tools/xp_contract_test.rb` (S2); Etappe 28 (ungetestet): F11 zeigt alle 90 Defaults, Start lädt aktive Klassenrümpfe im Namensraum `XP`, Fehler im Backtrace-Fenster; **als Spielablauf läuft noch keine XP-Datei** | ❌ Laufzeit offen (S2–S8, `docs/STUFENPLAN_EDITOR_UND_XP_SCRIPTS.md`) |
+| XP-Defaultscripts (90 Dateien) direkt nutzbar | Manifest `game/engine/xp_manifest.rb` (S1): Reihenfolge, Stufen, Engine-Konflikte; 51 Klassenrümpfe laden isoliert, 38 brauchen RGSS-Grafik, 089 Main gesperrt; 000–004 durch Engine-Wrapper ersetzt, API-Vertrag in `tools/xp_contract_test.rb` (S2); Etappe 28: F11 zeigt alle 90 Defaults, Start lädt sie im Namensraum `XP`, Fehler im Backtrace-Fenster. **Der Spielablauf läuft jetzt aus den XP-Dateien**: `XP::Scene_Map` ist die Default-Karte, `XP::Scene_Battle` besitzt den Kampf-Lebenszyklus (`XPBattleBridge`), UI-Deferral für Menü/Titel/Text. Projekt-Overrides gewinnen (Defaults vor `Scripts.run_startup`) | ✅ Kern läuft (B-XP, S7/S8-Verzahnung). **Alle 90 Defaults stehen in der Projekt-`scripts.json`** (Vorlage + Demo, 92 Einträge); `XPScriptsImport.merge` ergänzt inkrementell und lässt vorhandene/überschriebene Defaults bytegleich. `XPBoot` besitzt das Laden, `Scripts.run_startup` evaluiert keine Defaults mehr (der zweite Durchlauf überschrieb die Brücken). Laden/Namenseingabe laufen über `Game_Temp` → `Scene_Map#call_shop/call_name` → `XP::Scene_Shop/Scene_Name` (`XPDialogBridge`). Offen: Windows-Sichtprüfung |
 
 ---
 
@@ -290,8 +318,31 @@ meldet jede vergessene Stelle.
 
 - 3D-Gelände mit Höhen, Malwerkzeug für Boden und Berge
 - Third-Person-Physik (Schwerkraft, Sprung, Hindernisse)
-- Splat-Texturen aus der Materialbasis (PNG/BMP-Import, Drag & Drop)
+- Splat-Texturen aus der Materialbasis (PNG/BMP-Import, Drag & Drop), jetzt
+  mit weichen Boden-Übergängen statt harter Kanten (B7)
+- Grafik-Asset-Browser mit Bildvorschau, Ordnerstruktur und Drag&Drop-Import
+  über 11 Sammlungen (B7); überschreibt nie eine vorhandene Datei
 - Wetter-Partikel in 3D, Prozedur-Sounds ohne Dateien
 - Block-Zonen als 3D-Wände (Kachel-Logik nicht nötig)
 - Hot-reloadbare echte Ruby-Skripte (F5), eigene Projektverwaltung
 - Zufallskämpfe pro Karte mit XP-Würfel, gezielte Kampf-Items mit KO-Reanimierung
+- Sichtbarer Undo-Verlauf mit benannten Schritten und Sprung über mehrere
+  Schritte (B9). XP hatte Undo nur je Editor-Bereich und ohne Verlaufsliste.
+- Kürzel-Übersicht mit Suche in F1 (B9), gruppiert nach Kontext — XP zeigte
+  Kürzel nur verstreut in Menüs und der Hilfe.
+- Undo/Redo auch in der Datenbank und im Script-Editor (B9). XPs Datenbank
+  kannte kein Rückgängig; ein versehentlich gelöschter Eintrag war weg.
+- Frei einstellbare Marker-Farben mit Live-Vorschau (B9) — XP hatte feste
+  Editorfarben.
+- Geführter Erststart mit Häkchen aus dem echten Projektstand (B9); XP
+  startete ohne Anleitung.
+- Kontextsensitives F1 (B9): F1 erklärt das Fenster, das vorne ist — 25
+  Abschnitte, einer je Dialog. XPs Hilfe war ein eigenes Programm ohne Bezug
+  zum geöffneten Editorfenster.
+- Tooltips an den Controls von Palette, Inspektor und 24 Dialogen (B9). XP
+  beschriftete die Werkzeugleiste, ließ Felder wie „Terrain-Tag" oder
+  „Anzahl ändern" aber unkommentiert.
+- Playtest-Optionen wie XPs Testlauf, aber mit 3D-Startpunkt (B8): Startkarte,
+  Startposition X/Z und Blickrichtung in Grad, mit/ohne Titelbild, Debug-Modus
+  und Kampf-Test mit gewählter Truppe. XP kannte nur „Testlauf" (mit Titel) und
+  „Kampf-Test" (Truppenauswahl); die freie Startposition im 3D-Raum ist neu.

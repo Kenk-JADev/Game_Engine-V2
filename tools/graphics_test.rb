@@ -131,15 +131,21 @@ check('$game_temp: XP-Standardwerte (000 - Game_Temp.rb)') do
     $game_temp.num_input_digits_max.zero? && $game_temp.in_battle == false &&
     $game_temp.gameover == false && $game_temp.to_title == false
 end
-check('$data_actors aus database.json (Hash mit String-IDs)') do
-  $data_actors.key?('arik') && $data_actors['arik']['name'] == 'Arik' &&
-    $data_actors.size == 2
+check('$data_actors: XP-Array (RPG::Actor, Index 0 = nil)') do
+  $data_actors.is_a?(Array) && $data_actors[0].nil? &&
+    $data_actors[1].is_a?(RPG::Actor) && $data_actors[1].name == 'Arik' &&
+    $data_actors.size == 3
 end
-check('$data_items aus database.json') { $data_items.key?('heiltrank') }
-check('$data_weapons/$data_armors leer (Datenbank kennt sie noch nicht)') do
-  $data_weapons == {} && $data_armors == {}
+check('$data_items: XP-Array (RPG::Item)') do
+  $data_items[1].is_a?(RPG::Item) && $data_items[1].name == 'Heiltrank'
 end
-check('$data_system = system.json') { $data_system.is_a?(Hash) && !$data_system.empty? }
+check('$data_weapons/$data_armors aus der Datenbank (XP-Array)') do
+  $data_weapons[1].is_a?(RPG::Weapon) && $data_weapons[1].name == 'Rune Blade' &&
+    $data_armors[1].is_a?(RPG::Armor) && $data_armors[1].name == 'Warded Cloak'
+end
+check('$data_system: RPG::System mit Startparty') do
+  $data_system.is_a?(RPG::System) && $data_system.party_members == [1, 2]
+end
 check('$scene startet leer') { $scene.nil? }
 
 puts '== $game_player.passable? (Etappe 19h: echt) =='
@@ -171,69 +177,91 @@ check('passable aus -> immer true (XP-Debug-Verhalten)') do
 end
 $game_temp.passable = true
 
-puts '== Bitmap =='
-bmp = Bitmap.new(100, 40, 0xFF0000)
-check('Größe/Farbe') { bmp.width == 100 && bmp.height == 40 && bmp.color == 0xFF0000 }
-check('fill_rect mit neuer Farbe') do
-  bmp.fill_rect(0, 0, 10, 10, 0x00FF00)
-  bmp.color == 0x00FF00
+puts '== Bitmap (echte RGBA-Pixelfläche, A3) =='
+bmp = Bitmap.new(100, 40)
+check('Größe, anfangs transparent') do
+  bmp.width == 100 && bmp.height == 40 && bmp.get_pixel(0, 0).alpha.zero?
 end
-check('fill_rect mit Rect-Hash') do
-  r = bmp.fill_rect({ 'x' => 2, 'y' => 3, 'w' => 5, 'h' => 6 }, 0x0000FF)
-  r == [2.0, 3.0, 5.0, 6.0, 0x0000FF]
+check('fill_rect(x,y,w,h,Color) setzt Pixel') do
+  bmp.fill_rect(0, 0, 10, 10, Color.new(255, 0, 0, 255))
+  bmp.get_pixel(2, 2).red == 255 && bmp.get_pixel(2, 2).alpha == 255 &&
+    bmp.get_pixel(20, 20).alpha.zero?
 end
-check('draw_text merkt die Zeile') do
-  bmp.draw_text(0, 0, 100, 20, 'Hallo Welt')
-  bmp.text == 'Hallo Welt'
+check('fill_rect(Rect, Integer-Farbe)') do
+  bmp.fill_rect(Rect.new(2, 3, 5, 6), 0x0000FF)
+  bmp.get_pixel(3, 4).blue == 255
+end
+check('set_pixel/get_pixel') do
+  bmp.set_pixel(50, 20, Color.new(0, 255, 0, 255))
+  bmp.get_pixel(50, 20).green == 255
+end
+check('draw_text rastert Pixel + text_size') do
+  t = Bitmap.new(120, 30)
+  t.draw_text(0, 0, 120, 30, 'Hallo')
+  ts = t.text_size('Hallo')
+  ts.width.positive? && ts.height == 22 &&
+    t.pixels.bytes.each_slice(4).any? { |_, _, _, a| a.positive? }
+end
+check('draw_text(Rect, Text, Align) Form') do
+  bmp.draw_text(Rect.new(0, 0, 100, 20), 'Welt', 1)
+  true
+end
+check('blt kopiert einen Ausschnitt') do
+  src = Bitmap.new(8, 8)
+  src.fill_rect(0, 0, 8, 8, Color.new(9, 9, 9, 255))
+  dst = Bitmap.new(16, 16)
+  dst.blt(2, 2, src, Rect.new(0, 0, 8, 8))
+  dst.get_pixel(3, 3).red == 9 && dst.get_pixel(0, 0).alpha.zero?
+end
+check('stretch_blt skaliert') do
+  src = Bitmap.new(4, 4)
+  src.fill_rect(0, 0, 4, 4, Color.new(7, 7, 7, 255))
+  dst = Bitmap.new(16, 16)
+  dst.stretch_blt(Rect.new(0, 0, 8, 8), src, Rect.new(0, 0, 4, 4))
+  dst.get_pixel(6, 6).red == 7
 end
 bmp.clear
-check('clear löscht den Text') { bmp.text.nil? }
+check('clear macht alles transparent') { bmp.get_pixel(2, 2).alpha.zero? }
 bmp.dispose
 check('dispose') { bmp.disposed? }
 
-puts '== Sprite und Zeichensortierung =='
-GFX = Rune::Gfx::CALLS
+puts '== Sprite und Zeichensortierung (A3) =='
 RGSSGfx.reset!
 s1 = Sprite.new
-s1.bitmap = Bitmap.new(10, 10, 0xFFFFFF)
+s1.bitmap = Bitmap.new(10, 10)
+s1.bitmap.fill_rect(0, 0, 10, 10, Color.new(255, 255, 255, 255))
 s1.x = 5
 s1.y = 6
 s1.z = 200
 check('registriert') { RGSSGfx.objects.size == 1 }
+check('bitmap= setzt src_rect auf volle Größe') { s1.src_rect.to_a == [0, 0, 10, 10] }
 check('z_effective ohne Viewport') { s1.z_effective == 200.0 }
-GFX.clear
-Graphics.draw
-check('zeichnet Rechteck an x/y mit Bitmap-Farbe') do
-  GFX.any? { |c| c[0] == :rect && c[1] == 5.0 && c[2] == 6.0 && c[5] == 0xFFFFFF }
-end
+check('width/height aus src_rect') { s1.width == 10.0 && s1.height == 10.0 }
+s1.zoom_x = 2.0
+check('zoom_x verdoppelt die Breite') { s1.width == 20.0 }
+s1.zoom_x = 1.0
 s1.visible = false
-GFX.clear
-Graphics.draw
-check('visible=false -> nichts gezeichnet') { GFX.empty? }
+check('visible=false -> nicht sichtbar') { !s1.visible_effective? }
 s1.visible = true
 s1.opacity = 0
-GFX.clear
-Graphics.draw
-check('opacity=0 -> nichts gezeichnet') { GFX.empty? }
+check('opacity=0 -> opacity_effective 0') { s1.opacity_effective.zero? }
 s1.opacity = 255
 
 s2 = Sprite.new
-s2.bitmap = Bitmap.new(4, 4, 0xFF0000)
+s2.bitmap = Bitmap.new(4, 4)
 s2.z = 100
 check('sorted: kleineres z zuerst') do
   liste = RGSSGfx.sorted
   liste.first.equal?(s2) && liste.last.equal?(s1)
 end
 
-vp = Viewport.new
+vp = Viewport.new(0, 0, 640, 480)
 vp.z = 500
 s3 = Sprite.new(vp)
-s3.bitmap = Bitmap.new(4, 4, 0x00FF00)
+s3.bitmap = Bitmap.new(4, 4)
 s3.z = 0
 check('Viewport-z addiert sich (z_effective 500)') { s3.z_effective == 500.0 }
-check('sorted: Viewport-Sprite liegt über s1 (z 200)') do
-  RGSSGfx.sorted.last.equal?(s3)
-end
+check('sorted: Viewport-Sprite liegt über s1 (z 200)') { RGSSGfx.sorted.last.equal?(s3) }
 vp.visible = false
 check('Viewport unsichtbar -> Kind unsichtbar') { !s3.visible_effective? }
 vp.visible = true
@@ -241,75 +269,44 @@ vp.opacity = 128
 check('Viewport-opacity halbiert die Kind-Deckkraft') do
   (s3.opacity_effective - 128 / 255.0).abs < 0.001
 end
-
+check('Sprite#flash + update laufen') { s1.flash(Color.new(255, 255, 255, 255), 8); s1.update; true }
 s1.dispose
-check('dispose entfernt aus der Liste') do
-  s1.disposed? && !RGSSGfx.objects.include?(s1)
-end
+check('dispose entfernt aus der Liste') { s1.disposed? && !RGSSGfx.objects.include?(s1) }
 
-puts '== Window =='
+puts '== Window (contents/windowskin/openness/cursor, A3) =='
 RGSSGfx.reset!
-Rune::Input.pressed = []
-Rune::Input.down = []
 fenster = Window.new(40, 40, 420, 200)
-fenster.title = 'Wähle'
-fenster.lines = %w[Eins Zwei Drei]
-fenster.index = 0
-fenster.active = true
-check('Standard: kein Befehl') { fenster.update.nil? }
-Rune::Input.down = [:down]
-check('dir4=2: Cursor runter') do
-  fenster.update
-  fenster.index == 1
+fenster.contents = Bitmap.new(388, 168)
+fenster.windowskin = RPG::Cache.windowskin('001-Blue01')
+check('Standard: offen, active, Cursor leer') do
+  fenster.open? && !fenster.close? && fenster.active && fenster.cursor_rect.width.zero?
 end
-Rune::Input.down = [:up]
-check('dir4=8: Cursor hoch') do
-  fenster.update
-  fenster.index.zero?
+check('contents/windowskin gesetzt') do
+  fenster.contents.is_a?(Bitmap) && fenster.windowskin.is_a?(Bitmap)
 end
-Rune::Input.down = [:up]
-check('Cursor wrappt nach oben') do
-  fenster.update
-  fenster.index == 2
-end
-Rune::Input.down = []
-Rune::Input.pressed = [:enter]
-check('C (Enter) -> :ok') { fenster.update == :ok }
-Rune::Input.pressed = [:escape]
-check('B (Esc) -> :cancel') { fenster.update == :cancel }
-Rune::Input.pressed = []
-fenster.active = false
-Rune::Input.down = [:down]
-check('inaktiv: update bewegt nichts') do
-  fenster.update
-  fenster.index == 2
-end
-Rune::Input.down = []
-UI::CALLS.clear
-fenster.active = true
-fenster.index = 0
-fenster.help = '↑↓ + E'
-Graphics.draw
-check('Window zeichnet Panel, Titel und Zeilen über UI') do
-  UI::CALLS.any? { |c| c[0] == :panel } &&
-    UI::CALLS.any? { |c| c[0] == :text && c[3] == 'Wähle' } &&
-    UI::CALLS.any? { |c| c[0] == :text && c[3].to_s.include?('Eins') }
-end
+fenster.openness = 0
+check('openness 0 -> close?') { fenster.close? && !fenster.open? }
+fenster.openness = 128
+check('teilweise offen: weder open? noch close?') { !fenster.open? && !fenster.close? }
+fenster.openness = 255
+fenster.cursor_rect.set(0, 0, 100, 32)
+check('cursor_rect setzbar') { fenster.cursor_rect.to_a == [0, 0, 100, 32] }
+check('update läuft (Cursor-Blink)') { fenster.update.nil? }
+fenster.pause = true
+check('pause gesetzt') { fenster.pause }
 fenster.visible = false
-UI::CALLS.clear
-Graphics.draw
-check('visible=false -> Fenster zeichnet nicht') { UI::CALLS.empty? }
+check('visible=false -> nicht sichtbar') { !fenster.visible_effective? }
 fenster.visible = true
+fenster.dispose
+check('dispose') { fenster.disposed? }
 
-puts '== Window_Selectable (030 - Window_Selectable.rb) =='
+puts '== Window_Selectable (Index/Cursor/Scrollen, A3) =='
 hilfe = Window.new(40, 300, 420, 60)
 auswahl = Window_Selectable.new(40, 40, 420, 200)
-auswahl.lines = %w[Angriff Magie Flucht]
+auswahl.item_max = 3
 auswahl.help_window = hilfe
 auswahl.index = 0
-check('index= setzt Cursor + Hilfefenster') do
-  auswahl.index.zero? && hilfe.help == 'Angriff'
-end
+check('index= setzt Cursor') { auswahl.index.zero? && auswahl.cursor_rect.width.positive? }
 auswahl.cursor_down
 check('cursor_down') { auswahl.index == 1 }
 auswahl.cursor_down
@@ -318,10 +315,16 @@ check('cursor_down wrappt auf 0') { auswahl.index.zero? }
 auswahl.cursor_up
 check('cursor_up wrappt auf row_max-1') { auswahl.index == 2 }
 check('row_max/page_row_max') { auswahl.row_max == 3 && auswahl.page_row_max >= 1 }
-auswahl.index = 99
-check('index= clamped auf row_max-1') { auswahl.index == 2 }
+check('help_window gesetzt') { auswahl.help_window.equal?(hilfe) }
+scroll = Window_Selectable.new(0, 0, 200, 128)
+scroll.item_max = 20
+scroll.index = 10
+check('Scrollen: top_row folgt dem Cursor') do
+  scroll.top_row.positive? && scroll.oy == scroll.top_row * 32
+end
 auswahl.dispose
 hilfe.dispose
+scroll.dispose
 
 puts '== $scene und Graphics.scene_update =='
 class TestSzene

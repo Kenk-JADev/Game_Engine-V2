@@ -115,6 +115,16 @@ check('touch erhält Projektstart und unbekannte Daten') {
     updated['start'] == fixture['start'] && updated['zukunft'] == fixture['zukunft'] &&
     updated['last_played'].is_a?(String)
 }
+# A9: touch schreibt atomar (Temp-Datei + Austausch). Nur prüfen, wenn flock
+# hier funktioniert (WASI kennt kein flock -> touch überspringt dort sowieso).
+if Project.touch(name)
+  check('A9: touch lässt keine Temp-Datei zurück') {
+    Dir[File.join(Project.data_path(name), '*.tmp')].empty?
+  }
+  check('A9: touch hinterlässt vollständig lesbares JSON') {
+    JSON.parse(File.read(system_path, encoding: 'UTF-8')).is_a?(Hash)
+  }
+end
 ['{', '{"start":{"x":1,"x":2}}', '[1,2]'].each do |invalid|
   File.binwrite(system_path, invalid)
   check('touch lässt beschädigte, mehrdeutige oder falsche Systemdaten unangetastet') {

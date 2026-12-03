@@ -27,6 +27,7 @@
 #include <windowsx.h>
 #include <wincodec.h>
 #include <shellapi.h>
+#include <richedit.h>   // B6: Syntaxfarben im Script-Editor (RichEdit)
 
 #include <algorithm>
 #include <cctype>
@@ -36,6 +37,7 @@
 #include <cstdlib>   // Etappe 19k.2: std::atof (Block-Zonen-Feld)
 #include <cstring>
 #include <cwchar>
+#include <functional>
 #include <memory>
 #include <new>
 #include <stdexcept>
@@ -48,28 +50,53 @@
 #include "core/sound.h"
 #include "core/win_path.h"
 #include "core/win_project_cli.h"
+#include "editor/asset_catalog.h"
 #include "editor/atomic_file_win.h"
 #include "editor/json.h"
 #include "editor/database_form.h"
+#include "editor/database_catalog.h"
+#include "editor/database_layout.h"
+#include "editor/event_command_catalog.h"
+#include "editor/event_command_layout.h"
+#include "editor/event_numbered_registry.h"
+#include "editor/event_command_settings.h"
 #include "editor/document_store_win.h"
 #include "editor/encounter_check.h"
+#include "editor/issue_rules.h"      // B8: sichtbare MapCheck-Regeln (F10)
 #include "editor/encounter_form.h"
 #include "editor/event_form.h"
+#include "editor/event_clipboard.h"   // B4: Rechtsklick-Kopieren/Einfügen
+#include "editor/event_templates.h"   // XP: neue Events aus gebrauchsfertigen Vorlagen
+#include "editor/event_page_preview.h" // B4: Seitenvorschau (Trigger + Bedingungen)
+#include "editor/event_command_list.h" // B4: Befehlsliste filtern/Mehrfachauswahl/Umsortieren
+#include "editor/event_command_list_editor.h" // B4: grafische Listen-Editoren (Zeilenmodell)
 #include "editor/event_view_win.h"
+#include "editor/tileset_layout.h"   // B5: Inhaltsfläche des Tileset-Dialogs (F7)
+#include "editor/script_layout.h"    // B5: Reflow-Layout des Script-Editors (F11)
+#include "editor/script_syntax.h"    // B6: RGSS-Tokenizer und Palette
+#include "editor/script_search.h"    // B6: Suche über alle Scripts
+#include "editor/script_error.h"     // B6: Fehlerzeile aus Prüfung und Backtrace
+#include "editor/script_list_ops.h"  // B6: Scriptliste kopieren/einfügen/umhängen
+#include "editor/map_dialog_layout.h" // B5: Inhaltsflächen F2 / Neue Karte
 #include "editor/event_rules.h"
 #include "editor/listbox_win.h"
 #include "editor/map_tree.h"
+#include "editor/map_tree_document.h"
 #include "editor/map_tree_icons.h"
+#include "editor/map_tree_rows.h"
 #include "editor/main_layout.h"
+#include "editor/editor_settings.h"   // B1/B9: gemerkte Aufteilung/Fensterplatz
 #include "editor/inspector_context.h"
 #include "editor/xp_default_scripts.h"
 #include "editor/editor_modes.h"
+#include "editor/editor_camera.h"
 #include "editor/icon_alpha.h"
 #include "editor/brush_tools.h"
 #include "editor/main_panel_win.h"
 #include "editor/main_tree_win.h"
 #include "editor/map_document.h"
 #include "editor/map_interaction.h"
+#include "editor/map_area_clipboard.h"
 #include "editor/event_npc_list.h"
 #include "editor/object_list_view.h"
 #include "editor/prefab_custom.h"
@@ -80,11 +107,25 @@
 #include "editor/number_format.h"
 #include "editor/object_props_form.h"
 #include "editor/placement_form.h"
+#include "editor/playtest_guard.h"
+#include "editor/colors_layout.h"
+#include "editor/dialog_layout.h"
+#include "editor/document_snapshot.h"
+#include "editor/first_run_layout.h"
+#include "editor/help_context.h"
+#include "editor/help_layout.h"
+#include "editor/help_text.h"
+#include "editor/playtest_layout.h"
+#include "editor/playtest_options.h"
+#include "editor/shortcut_catalog.h"
+#include "editor/tooltip_catalog.h"
+#include "editor/undo_history.h"
 #include "editor/playtest_win.h"
 #include "editor/project_scan_win.h"
 #include "editor/terrain_preview.h"
 #include "editor/texture_path.h"
 #include "editor/texture_preview.h"
+#include "editor/tileset_grid.h"
 #include "editor/tile_form.h"
 #include "gfx/camera.h"      // nur fuer Kamera-Konstanten, falls noetig
 #include "gfx/renderer.h"
@@ -123,6 +164,24 @@ enum {
     ID_MENU_SCALE_NEAR    = 124, // Etappe 30: Menü „Maßstab“ wie XP 1/1..1/4
     ID_MENU_SCALE_MID     = 125,
     ID_MENU_SCALE_FAR     = 126,
+    ID_MENU_INSPECTOR     = 127, // B1: rechte Spalte ein-/ausblenden
+    ID_MENU_SIDE_WIDER    = 128, // B1: Seitenleisten breiter/schmaler (gemerkt)
+    ID_MENU_SIDE_NARROWER = 129,
+    ID_MENU_EDIT_UNDO     = 130, // B2: Menü „Bearbeiten"
+    ID_MENU_EDIT_REDO     = 131,
+    ID_MENU_EDIT_CUT      = 132,
+    ID_MENU_EDIT_COPY     = 133,
+    ID_MENU_EDIT_PASTE    = 134,
+    ID_MENU_EDIT_DELETE   = 135,
+    ID_MENU_LOG       = 136,   // B8: Log-Ansicht (letzte Logzeilen, Schwere-Filter)
+    ID_MENU_PLAYTEST_OPTIONS = 137, // B8: Playtest-Optionen (Umschalt+F4)
+    ID_MENU_SHORTCUTS = 138,   // B9: Kürzel-Übersicht (Umschalt+F1)
+    ID_MENU_UNDO_HISTORY = 139,// B9: sichtbarer Undo-Verlauf (Strg+Umschalt+H)
+    ID_MENU_COLORS = 140,      // B9: Farben der 3D-Marker
+    ID_MENU_FIRST_RUN = 141,   // B9: geführter Erststart
+    ID_MENU_HELP_CONTEXT = 142,// B9: Hilfe zu den Dialogen (F1 im Dialog)
+    ID_MENU_TOP_DOWN = 143,    // XP-Draufsicht auf dem 3D-Gelände (Strg+0)
+    ID_MENU_FOCUS_SELECTION = 144, // Auswahl zentrieren (F)
     ID_MENU_MAP_BASE  = 200,   // dynamische Karten-Einträge danach
 
     IDC_PREFAB_LIST   = 3001,
@@ -157,6 +216,10 @@ enum {
     IDC_MAPTREE       = 3027,
     IDC_LBL_MAPS      = 3028,
     IDC_BTN_HEIGHT    = 3029,
+    IDC_BTN_SHAPE_PEN     = 3043, // B2: Zeichenwerkzeuge wie XP
+    IDC_BTN_SHAPE_RECT    = 3044,
+    IDC_BTN_SHAPE_ELLIPSE = 3045,
+    IDC_BTN_SHAPE_FILL    = 3046, // XP: Füllwerkzeug (hier: ganze Bodenschicht)
     IDC_GRP_TOOL      = 3030,
     IDC_GRP_PREFAB    = 3031,
     IDC_GRP_ACT       = 3032,
@@ -175,6 +238,12 @@ enum {
     ID_CTX_DUP        = 3122,
     ID_CTX_DEL        = 3123,
     ID_CTX_PLAYER_START = 3124,
+    ID_CTX_EDIT       = 3125,   // B4: Event-Kontextmenü
+    ID_CTX_COPY       = 3126,
+    ID_CTX_PASTE      = 3127,
+    ID_CTX_NEW        = 3128,
+    ID_CTX_DROP_TERRAIN = 3129, // Y-Versatz entfernen, Terrainhöhe bleibt dynamisch
+    ID_CTX_TEMPLATE_BASE = 3140, // vier Event-Vorlagen: Text, Truhe, Tür, Schalter
     // Kontextmenü des Kartenbaums (postet als WM_COMMAND an main_proc)
     IDM_TREE_PROPS    = 3110,
     IDM_TREE_NEW      = 3111,
@@ -183,6 +252,14 @@ enum {
     // Z8: Kartenbaum-Hierarchie wie XP (Einrücken/Ausrücken)
     IDM_TREE_INDENT   = 3114,
     IDM_TREE_OUTDENT  = 3115,
+    IDM_TREE_SETSTART = 3116,   // B3: Karte als Projekt-Startkarte festlegen
+    IDM_TREE_NEWCHILD = 3117,   // B3: Neue Karte als Unterkarte der markierten Karte
+    IDM_TREE_COPY     = 3118,   // B3: Karte kopieren
+    IDM_TREE_PASTE    = 3119,   // B3: kopierte Karte einfügen
+    IDM_TREE_GROUP_NEW = 3120,  // B3: Gruppe (Ordner) anlegen
+    IDM_TREE_GROUP_DISSOLVE = 3121,   // B3: Gruppe auflösen, Karten behalten
+    IDM_TREE_SELECT_ALL = 3122, // B3: alle Zeilen auswählen
+    IDM_TREE_ICON_BASE = 3130,  // B3: Karten-Icon wählen (5 Einträge danach)
 };
 
 // ------------------------------------------------------------ Prefabs
@@ -324,6 +401,10 @@ struct Editor {
     MainWindowLayout main_layout;
     unsigned main_dpi = 96;
     int wanted_map_height = MAIN_DEFAULT_MAP_HEIGHT;
+    // B1/B9: Benutzereinstellungen (editor_settings.json in der Engine-Wurzel).
+    rune::editor::EditorSettings settings;
+    int scale_index = 1;             // Maßstab-Menü: 0 nah, 1 mittel, 2 weit
+    bool tool_ready = false;         // erst nach set_mode: Werkzeug/Ebene merken
     bool splitter_drag = false;
     int splitter_grab = 0;
     bool map_props_compact = false;
@@ -335,6 +416,8 @@ struct Editor {
     HFONT main_font = nullptr;     // eigene DPI-skalierte Hauptfenster-Schrift
     HMENU menu = nullptr;
     HMENU menu_map = nullptr;      // Karten-Untermenü (dynamisch)
+    HMENU menu_draw = nullptr;     // B2: Zeichnen-Menü (Stift/Rechteck/Ellipse)
+    HMENU menu_edit = nullptr;     // B2: Bearbeiten-Menü (Undo/Cut/Copy/Paste)
     HWND   props_dlg = nullptr;    // offener Dialog (moduslos)
     int    dlg_mode = 0;           // 1 = Eigenschaften, 2 = Neue Karte
 
@@ -353,6 +436,12 @@ struct Editor {
     std::vector<std::string> map_files;   // Dateinamen in maps/
     std::vector<std::string> map_names;   // Anzeigenamen
     std::vector<int> map_depth;           // Z8: Einrücktiefe im Kartenbaum
+    // B3: Kartenbaum-Dokument (Zeilen mit Gruppen, Mehrfachauswahl, Icons).
+    // map_files/map_names/map_depth bleiben die Karten-Sicht darauf; das
+    // Dokument hält zusätzlich die Ordnerzeilen und die Auswahl.
+    rune::editor::MapTreeDocument map_doc;
+    std::string map_new_parent;           // B3: Eltern-Datei für "Neue Unterkarte" (leer = oberste Ebene)
+    std::string map_clipboard;            // B3: kopierte Karten-Datei für Einfügen (leer = nichts kopiert)
     int cur_map = -1;
     std::uint64_t map_epoch = 0, project_epoch = 0; // auch A → B → A erkennen
     rune::editor::EditorLayer layer = rune::editor::EditorLayer::Objects; // Etappe 30
@@ -390,9 +479,14 @@ struct Editor {
     std::vector<int> obj_order;    // Etappe 19c: Listenzeile -> Index in objects
     HMENU ctx_obj = nullptr;       // Objektliste
     HMENU ctx_view = nullptr;      // Kartenfläche: Spielerstart und Objektaktionen
+    HMENU ctx_event = nullptr;     // B4: Kartenfläche: Event-/NPC-Aktionen
+    rune::editor::EventClipboard event_clipboard;   // B4: kopiertes Event
+    JsonValue command_clipboard;   // B4: kopierter Befehl (leeres Objekt = nichts)
     MapMarkerSelection marker_selection;
     bool project_start_visible = false;
     double project_start_x = 0, project_start_z = 0;
+    rune::editor::BrushShape brush_shape = rune::editor::BrushShape::Pen; // B2
+    float stroke_anchor_x = 0.0f, stroke_anchor_z = 0.0f;  // Ziehecke der Form
     float paint_size = 8.0f;       // Brush-Grösse in Metern (Kantenlänge)
     std::string paint_tex = "weg"; // Textur des Pinsels
     bool dragging = false;         // gerade Objekt per Maus verschieben
@@ -403,6 +497,12 @@ struct Editor {
     float drag_y = 0.0f;           // Höhenebene des gezogenen Objekts
     float drag_anchor_x = 0.0f, drag_anchor_z = 0.0f, drag_grid = 1.0f;
     JsonValue drag_original;       // Werte vor dem ersten Drag-Schritt
+    // XP-Auswahlwerkzeug: Bereich aufziehen und getroffene Elemente merken.
+    bool area_selecting = false;
+    float area_anchor_x = 0.0f, area_anchor_z = 0.0f;
+    float area_current_x = 0.0f, area_current_z = 0.0f;
+    MapAreaSelection area_selection;
+    MapAreaClipboard area_clipboard;
     // Etappe 34: Pinselstrich (Boden/Höhe bei gedrückter Maus).
     bool stroke_active = false, stroke_changed = false, stroke_regen_pending = false;
     bool stroke_height = false, stroke_shift = false;
@@ -416,15 +516,21 @@ struct Editor {
     double marker_start_x = 0.0, marker_start_z = 0.0;
     float marker_anchor_x = 0.0f, marker_anchor_z = 0.0f;
     // Z8: Schnappschüsse der GANZEN Karte (vor Aktion), nicht nur objects.
-    std::vector<std::string> undo_stack;
-    std::vector<std::string> redo_stack;
+    // B9: mit Klartext-Namen je Schritt (sichtbarer Verlauf, undo_history.h).
+    UndoHistory undo;
     float grid = 1.0f;
+    bool  grid_off = false;         // G schaltet auf „aus": 0 = kein Rasterfang
     bool dirty = false;
 
     // Freie Kamera
     math::Vec3 cam_pos{ 0.0f, 12.0f, 26.0f };
     float cam_yaw = 0.0f;
     float cam_pitch = -0.55f;
+    bool  cam_top_down = false;
+    float cam_ortho_height = EDITOR_ORTHO_DEFAULT_HEIGHT;
+    math::Vec3 perspective_cam_pos{};
+    float perspective_cam_yaw = 0.0f;
+    float perspective_cam_pitch = -0.55f;
     bool  look_drag = false;
     bool  look_moved = false;
     POINT right_down{};
@@ -449,6 +555,15 @@ static unsigned ui_dpi() {
     return main_layout_dpi(g.main_dpi ? g.main_dpi : GetDpiForWindow(g.main));
 }
 static int ui_px(int value) { return main_layout_scale(value, ui_dpi()); }
+
+// 0 heißt hier ausdrücklich „kein Rasterfang", nicht „ungültig". Pfeiltasten
+// brauchen trotzdem eine winzige, endliche Schrittweite.
+static float active_grid() { return g.grid_off ? 0.0f : g.grid; }
+static float active_nudge_grid() { return g.grid_off ? 0.01f : g.grid; }
+static bool selection_mode() {
+    return !g.place_mode && !g.move_mode && !g.paint_mode && !g.height_mode;
+}
+
 static HFONT ui_dialog_font() {
     static HFONT font = nullptr;
     static unsigned font_dpi = 0;
@@ -462,6 +577,10 @@ static HFONT ui_dialog_font() {
     }
     return font ? font : g.font;
 }
+
+// Win32-Dünnschicht für die B8/B9-Dialoge (Außenmaße, DPI-Wechsel, Fonts).
+// Die portablen Maße stehen in dialog_layout.h (oben auf Dateiebene).
+#include "editor/dialog_win.h"
 
 // Benachrichtigungen von ListView/TreeView zunächst beenden; Rückfragen und
 // komplette Listen-Neubauten dürfen nicht innerhalb ihrer Callbacks laufen.
@@ -564,18 +683,183 @@ int data_prompt(HWND owner, const wchar_t* text, const wchar_t* title, UINT flag
     return result;
 }
 
+// B5: kleiner modaler Zahlen-Dialog (z. B. „Change Maximum"). Baut eine
+// DLGTEMPLATE im Speicher (Label + Edit + OK/Abbrechen); DialogBoxIndirectParam
+// übernimmt Modalität, Fokus und Nachrichtenschleife. ES_NUMBER lässt nur
+// Ziffern zu, der Wert wird als ganze Zahl zurückgegeben.
+struct IntPromptState { int value = 0; bool ok = false; };
+
+static INT_PTR CALLBACK int_prompt_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
+    IntPromptState* st = reinterpret_cast<IntPromptState*>(GetWindowLongPtrW(h, GWLP_USERDATA));
+    if (msg == WM_INITDIALOG) {
+        st = reinterpret_cast<IntPromptState*>(lp);
+        SetWindowLongPtrW(h, GWLP_USERDATA, lp);
+        wchar_t buf[24];
+        std::swprintf(buf, 24, L"%d", st->value);
+        SetDlgItemTextW(h, 1001, buf);
+        SendDlgItemMessageW(h, 1001, EM_SETSEL, 0, -1);
+        SetFocus(GetDlgItem(h, 1001));
+        return FALSE;   // Fokus selbst gesetzt
+    }
+    if (!st) return FALSE;
+    if (msg == WM_COMMAND) {
+        const int id = LOWORD(wp);
+        if (id == IDOK) {
+            wchar_t buf[24] = {};
+            GetDlgItemTextW(h, 1001, buf, 24);
+            st->value = static_cast<int>(std::wcstol(buf, nullptr, 10));
+            st->ok = true;
+            EndDialog(h, IDOK);
+            return TRUE;
+        }
+        if (id == IDCANCEL) { st->ok = false; EndDialog(h, IDCANCEL); return TRUE; }
+    }
+    if (msg == WM_CLOSE) { st->ok = false; EndDialog(h, IDCANCEL); return TRUE; }
+    return FALSE;
+}
+
+bool editor_prompt_int(HWND owner, const wchar_t* title, const wchar_t* label, int initial, int& out) {
+    std::vector<BYTE> t;
+    auto put16 = [&](WORD w) { t.insert(t.end(), reinterpret_cast<BYTE*>(&w), reinterpret_cast<BYTE*>(&w) + 2); };
+    auto put32 = [&](DWORD d) { while (t.size() % 4) t.push_back(0); t.insert(t.end(), reinterpret_cast<BYTE*>(&d), reinterpret_cast<BYTE*>(&d) + 4); };
+    auto putsz = [&](const wchar_t* s) { do { put16(static_cast<WORD>(*s)); } while (*s++); };
+    auto item = [&](DWORD style, int x, int y, int cx, int cy, WORD id, WORD cls, const wchar_t* text) {
+        while (t.size() % 4) t.push_back(0);   // DLGITEMTEMPLATE ist DWORD-ausgerichtet
+        put32(style); put32(0);
+        put16(static_cast<WORD>(x)); put16(static_cast<WORD>(y));
+        put16(static_cast<WORD>(cx)); put16(static_cast<WORD>(cy));
+        put16(id);
+        put16(0xFFFF); put16(cls);              // vordefinierte Klasse (Atom)
+        if (text) putsz(text); else put16(0x0000);
+        put16(0);                               // keine Erzeugungsdaten
+    };
+    put32(DS_SETFONT | DS_MODALFRAME | DS_CENTER | WS_POPUP | WS_CAPTION | WS_SYSMENU);
+    put32(0);                                   // dwExtendedStyle
+    put16(4);                                   // vier Steuerelemente
+    put16(0); put16(0); put16(220); put16(74);  // x, y, cx, cy in Dialog-Einheiten
+    put16(0); put16(0);                         // kein Menü, Standardklasse
+    putsz(title);
+    put16(8); putsz(L"MS Shell Dlg");           // DS_SETFONT: Punktgröße + Schrift
+    item(SS_LEFT | WS_GROUP, 8, 8, 204, 18, 1002, 0x0082, label);
+    item(ES_NUMBER | ES_AUTOHSCROLL | WS_BORDER | WS_TABSTOP, 8, 30, 204, 14, 1001, 0x0081, nullptr);
+    item(BS_DEFPUSHBUTTON | WS_TABSTOP, 100, 52, 50, 14, IDOK, 0x0080, L"OK");
+    item(BS_PUSHBUTTON | WS_TABSTOP, 158, 52, 54, 14, IDCANCEL, 0x0080, L"Abbrechen");
+
+    IntPromptState st{ initial, false };
+    const INT_PTR res = DialogBoxIndirectParamW(GetModuleHandleW(nullptr),
+        reinterpret_cast<const DLGTEMPLATE*>(t.data()), owner, int_prompt_proc,
+        reinterpret_cast<LPARAM>(&st));
+    if (res == IDOK && st.ok) { out = st.value; return true; }
+    return false;
+}
+
+// B6: kleiner modaler Text-Dialog für mehrzeilige Eingabe — gedacht zum
+// Einfügen der Meldung aus „Rune3D - Script-Fehler“ (Strg+G im Script-Editor).
+// Gleicher Aufbau wie editor_prompt_int, nur mit ES_MULTILINE und mehr Höhe.
+struct TextPromptState { std::wstring value; bool ok = false; };
+
+static INT_PTR CALLBACK text_prompt_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
+    TextPromptState* st = reinterpret_cast<TextPromptState*>(GetWindowLongPtrW(h, GWLP_USERDATA));
+    if (msg == WM_INITDIALOG) {
+        st = reinterpret_cast<TextPromptState*>(lp);
+        SetWindowLongPtrW(h, GWLP_USERDATA, lp);
+        SetDlgItemTextW(h, 1001, st->value.c_str());
+        SendDlgItemMessageW(h, 1001, EM_SETLIMITTEXT, 65536, 0);
+        SendDlgItemMessageW(h, 1001, EM_SETSEL, 0, -1);
+        SetFocus(GetDlgItem(h, 1001));
+        return FALSE;
+    }
+    if (!st) return FALSE;
+    if (msg == WM_COMMAND) {
+        const int id = LOWORD(wp);
+        if (id == IDOK) {
+            const int length = static_cast<int>(SendDlgItemMessageW(h, 1001, WM_GETTEXTLENGTH, 0, 0));
+            if (length < 0) { st->ok = false; EndDialog(h, IDCANCEL); return TRUE; }
+            std::wstring text(static_cast<size_t>(length) + 1, L'\0');
+            const int copied = GetDlgItemTextW(h, 1001, text.data(), length + 1);
+            text.resize(static_cast<size_t>(std::max(0, copied)));
+            st->value = std::move(text);
+            st->ok = true;
+            EndDialog(h, IDOK);
+            return TRUE;
+        }
+        if (id == IDCANCEL) { st->ok = false; EndDialog(h, IDCANCEL); return TRUE; }
+    }
+    if (msg == WM_CLOSE) { st->ok = false; EndDialog(h, IDCANCEL); return TRUE; }
+    return FALSE;
+}
+
+bool editor_prompt_text(HWND owner, const wchar_t* title, const wchar_t* label,
+                        const std::wstring& initial, std::wstring& out) {
+    std::vector<BYTE> t;
+    auto put16 = [&](WORD w) { t.insert(t.end(), reinterpret_cast<BYTE*>(&w), reinterpret_cast<BYTE*>(&w) + 2); };
+    auto put32 = [&](DWORD d) { while (t.size() % 4) t.push_back(0); t.insert(t.end(), reinterpret_cast<BYTE*>(&d), reinterpret_cast<BYTE*>(&d) + 4); };
+    auto putsz = [&](const wchar_t* s) { do { put16(static_cast<WORD>(*s)); } while (*s++); };
+    auto item = [&](DWORD style, int x, int y, int cx, int cy, WORD id, WORD cls, const wchar_t* text) {
+        while (t.size() % 4) t.push_back(0);
+        put32(style); put32(0);
+        put16(static_cast<WORD>(x)); put16(static_cast<WORD>(y));
+        put16(static_cast<WORD>(cx)); put16(static_cast<WORD>(cy));
+        put16(id);
+        put16(0xFFFF); put16(cls);
+        if (text) putsz(text); else put16(0x0000);
+        put16(0);
+    };
+    put32(DS_SETFONT | DS_MODALFRAME | DS_CENTER | WS_POPUP | WS_CAPTION | WS_SYSMENU);
+    put32(0);
+    put16(4);
+    put16(0); put16(0); put16(280); put16(122);
+    put16(0); put16(0);
+    putsz(title);
+    put16(8); putsz(L"MS Shell Dlg");
+    item(SS_LEFT | WS_GROUP, 8, 8, 264, 18, 1002, 0x0082, label);
+    // Bewusst ohne ES_WANTRETURN: Enter soll „OK“ auslösen. Eingefügter
+    // mehrzeiliger Text behält seine Zeilenumbrüche trotzdem.
+    item(ES_MULTILINE | ES_AUTOVSCROLL | WS_VSCROLL | WS_BORDER | WS_TABSTOP,
+         8, 30, 264, 62, 1001, 0x0081, nullptr);
+    item(BS_DEFPUSHBUTTON | WS_TABSTOP, 160, 100, 50, 14, IDOK, 0x0080, L"OK");
+    item(BS_PUSHBUTTON | WS_TABSTOP, 218, 100, 54, 14, IDCANCEL, 0x0080, L"Abbrechen");
+
+    TextPromptState st{ initial, false };
+    const INT_PTR res = DialogBoxIndirectParamW(GetModuleHandleW(nullptr),
+        reinterpret_cast<const DLGTEMPLATE*>(t.data()), owner, text_prompt_proc,
+        reinterpret_cast<LPARAM>(&st));
+    if (res == IDOK && st.ok) { out = st.value; return true; }
+    return false;
+}
+
 // Vorwärtsdeklarationen (Definitionen weiter unten)
 void apply_map_atmosphere_editor();
 void rebuild_map_menu();
 void open_map_props();
-void open_map_new();
+void open_map_new(const std::string& parent_file = "");   // B3: leer = oberste Ebene, sonst Unterkarte
 void delete_current_map();
+void delete_map_selection();                  // B3: mehrere Zeilen löschen
+void maptree_select_all();                    // B3: alle Zeilen auswählen
+void maptree_new_group(int nach_zeile);       // B3: Gruppe (Ordner) anlegen
 bool apply_props_from_dlg();
 bool apply_new_from_dlg();
 void push_undo();
+void push_undo(const std::string& label);
 void push_undo_text(std::string text);
+void push_undo_text(const std::string& label, std::string text);
+void undo_history_refresh();          // B9: Verlaufs-Fenster nachziehen
+void open_undo_history_dialog();      // B9
+void open_help_dialog(int page);      // B9: 0 = Bedienung, 1 = Tastenkürzel, 2 = Dialoge
+void open_help_context(int index);    // B9: Hilfe zum Fenster, das vorne ist
+int  help_context_for_window(HWND window);   // B9: -1 = allgemeiner Text
+bool help_context_handle_f1(const MSG& msg); // B9: F1 in modalen Schleifen
+void open_colors_dialog();            // B9: Farben der 3D-Marker
+void open_first_run_dialog();         // B9: geführter Erststart
+void first_run_auto_open();           // B9: beim Start, wenn noch etwas offen ist
+void first_run_refresh();             // B9: Häkchen nachziehen
 void undo_action();
 void redo_action();
+void edit_cut_marker();    // B2: Bearbeiten-Menü (Definition bei den Marker-Aktionen)
+void edit_copy_marker();
+void edit_paste_marker();
+void edit_delete_marker();
+void edit_menu_update();
 void restore_map_snapshot(const std::string& text);
 void update_title();
 void update_error_indicator();
@@ -584,6 +868,8 @@ void sync_marker_list();
 void sync_property_fields();
 void toolbar_sync_layer();
 void toolbar_sync_tool();
+int active_editor_tool();   // B9: Werkzeugnummer für die Einstellungen
+void toolbar_sync_shape();  // B2: Zeichenform (Stift/Rechteck/Ellipse)
 void map_tree_set_dpi(unsigned dpi);
 void object_list_set_dpi(unsigned dpi);
 void marker_list_set_dpi(unsigned dpi);
@@ -601,11 +887,20 @@ void status_mode(const wchar_t* text);
 
 // Etappe 18k: Kartenbaum (XP-Kartenliste). Item-LPARAM = Karten-Index.
 void maptree_fill();
+void maptree_sync_from_doc();                 // B3: Karten-Sicht aus dem Dokument
+void maptree_apply_selection();               // B3: Mehrfachauswahl zeichnen
+int maptree_row_at(HTREEITEM item);           // B3: Zeilenindex eines Knotens
 void maptree_select_current();
 void maptree_select_index(int index);
 bool maptree_indent(int delta);
+bool maptree_move_rows(int ziel, bool als_kind);        // B3: Drag&Drop-Umhängen (Zeilen)
+bool maptree_move_card(int card, int ziel_card, bool als_kind);   // B3: eine Karte umhängen
+void maptree_drag_drop(int von);                        // B3: modale Zieh-Schleife
+void maptree_set_start(int index);                      // B3: Karte als Startkarte
+void maptree_paste();                                   // B3: kopierte Karte als Geschwister einfügen
 bool map_tree_save();
 int maptree_selected();
+int maptree_selected_row();                   // B3: gewaehlte Zeile (auch Gruppen)
 void maptree_update_buttons();
 
 // Etappe 18c: Tileset-Editor.
@@ -617,7 +912,7 @@ bool splat_edit(float cx, float cz, float sw, float sh,
                const std::string& tex, bool erase, bool snap);   // Etappe 18e
 // Etappe 18l: Berge/Senken malen (Höhen-Pinsel im Karten-JSON).
 float height_step();
-int  height_edit(float cx, float cz, bool sink);
+int  height_edit(float cx, float cz, bool sink, bool snap);
 
 // Etappe 17d: Event-Editor (eigenes modusloses Fenster).
 void open_event_editor();
@@ -625,6 +920,8 @@ void open_event_at(int index);
 void close_event_editor();
 bool event_editor_open();
 void ev_new_event();   // Etappe 33: Doppelklick auf freien Boden im Modus Events
+// B4: Rechtsklick-Kontextmenü für Event-/NPC-Marker (Definition bei den Event-Funktionen).
+void show_marker_context(HWND h, POINT screen, const MapMarker* marker, bool ground, const math::Vec3& hit);
 bool event_editor_focused();
 bool event_editor_pending();
 bool resolve_event_edits();
@@ -649,6 +946,8 @@ bool material_editor_focused();
 
 // Etappe 17g: Datenbank-Dialog (Helden/Items/Gold).
 void open_database_dialog();
+void open_event_command_picker();   // Etappe 44: XP-Befehlsauswahl (drei Tabs)
+void open_event_command_settings(int type, const EventCommandForm& initial, bool is_update);  // Etappe 45
 bool database_editor_open();
 bool database_editor_focused();
 bool database_request_close();
@@ -657,6 +956,10 @@ bool database_request_close();
 void open_soundtest_dialog();
 bool soundtest_focused();
 void start_playtest();
+void open_playtest_options();   // B8: Optionen-Dialog (Umschalt+F4)
+// Etappe 49: Playtest-Wächter - Editor gesperrt, solange Rune3D.exe läuft.
+bool playtest_running();
+void playtest_stop();
 
 // Etappe 17h: Werkzeugleiste mit prozeduralen Icons (kein Ressourcen-File).
 void create_toolbar(HWND parent);
@@ -691,6 +994,10 @@ std::string control_text(HWND control) {
     text.resize(static_cast<size_t>(std::max(0, copied)));
     return wide_to_utf8(text);
 }
+
+// B9: Tooltips. Liegt früh, weil die Fenster weiter unten sie beim Aufbau
+// an ihre Controls hängen (tooltip_catalog.h steht auf Dateiebene).
+#include "editor/tooltip_win.h"
 
 // Für Objekt-Eingaben zusätzlich ungültige UTF-16-Surrogate ablehnen statt
 // sie beim Konvertieren unbemerkt durch ein Ersatzzeichen zu verändern.
@@ -781,6 +1088,100 @@ bool write_file(const std::string& path, const std::string& data) {
     std::wstring wide;
     if (!file_path_to_wide(path, wide)) return false;
     return editor_write_file_atomic(wide, data);
+}
+
+// ------------------------------------------------- B1/B9: Benutzereinstellungen
+// Die Aufteilung ist eine Benutzer-, keine Projekteigenschaft: die Datei liegt
+// in der Engine-Wurzel neben dem Editor. Lesen ist tolerant (kaputte Datei =
+// Standard), Schreiben atomar - ein Absturz hinterlässt keine halbe Datei.
+std::string settings_path() {
+    return g.root + "\\" + rune::editor::editor_settings_filename();
+}
+
+void settings_load() {
+    std::string text;
+    if (read_file(settings_path(), text)) {
+        g.settings = rune::editor::editor_settings_parse(text);
+    } else {
+        g.settings = rune::editor::editor_settings_defaults();
+    }
+    g.wanted_map_height = g.settings.map_height;
+    g.scale_index = g.settings.scale;
+    g.brush_shape = static_cast<BrushShape>(g.settings.shape);
+    g.grid = static_cast<float>(g.settings.grid_step);
+    core::log_info("Einstellungen: " + settings_path() +
+                   (g.settings.window_placed ? " (Fensterplatz gemerkt)" : " (Standard)"));
+}
+
+// Fensterplatz und Aufteilung aus dem laufenden Fenster holen. GetWindowPlacement
+// liefert auch bei maximiertem Fenster die normale Größe - sonst würde nach
+// einem Neustart nur noch der Vollbildplatz gespeichert.
+void settings_capture() {
+    g.settings.map_height = g.wanted_map_height;
+    // Vor dem ersten set_mode steht noch kein Werkzeug fest (der Projektwechsel
+    // beim Start speichert schon). Sonst würde der gemerkte Modus verloren.
+    if (g.tool_ready) {
+        g.settings.layer = static_cast<int>(g.layer);
+        g.settings.tool = active_editor_tool();
+    }
+    g.settings.scale = g.scale_index;
+    g.settings.shape = static_cast<int>(g.brush_shape);
+    g.settings.grid_step = static_cast<double>(g.grid);
+    // Ein Fenster, das nie gezeigt wurde (Startfehler), darf den gemerkten
+    // Platz nicht mit der Windows-Standardposition überschreiben.
+    if (!g.main || !IsWindowVisible(g.main)) return;
+    WINDOWPLACEMENT wp{};
+    wp.length = sizeof(wp);
+    if (!GetWindowPlacement(g.main, &wp)) return;
+    const RECT& r = wp.rcNormalPosition;
+    g.settings.maximized = (wp.showCmd == SW_SHOWMAXIMIZED);
+    g.settings.window_x = static_cast<int>(r.left);
+    g.settings.window_y = static_cast<int>(r.top);
+    g.settings.window_w = static_cast<int>(r.right - r.left);
+    g.settings.window_h = static_cast<int>(r.bottom - r.top);
+    g.settings.window_placed =
+        g.settings.window_w >= rune::editor::EDITOR_WINDOW_MIN_W &&
+        g.settings.window_h >= rune::editor::EDITOR_WINDOW_MIN_H;
+}
+
+void settings_save() {
+    settings_capture();
+    if (!write_file(settings_path(), rune::editor::editor_settings_serialize(g.settings)))
+        core::log_error("Einstellungen konnten nicht gespeichert werden: " + settings_path());
+}
+
+// Gespeicherten Fensterplatz anwenden, aber nur wenn er auf diesem Bildschirm
+// noch benutzbar ist (abgesteckter Zweitmonitor darf nicht zum unsichtbaren
+// Fenster führen).
+void settings_apply_window() {
+    if (!g.main) return;
+    const int screen_w = GetSystemMetrics(SM_CXVIRTUALSCREEN);
+    const int screen_h = GetSystemMetrics(SM_CYVIRTUALSCREEN);
+    if (!rune::editor::editor_settings_window_usable(g.settings, screen_w, screen_h)) return;
+    SetWindowPos(g.main, nullptr, g.settings.window_x, g.settings.window_y,
+                 g.settings.window_w, g.settings.window_h, SWP_NOZORDER | SWP_NOACTIVATE);
+    if (g.settings.maximized) ShowWindow(g.main, SW_SHOWMAXIMIZED);
+}
+
+// Häkchen im Ansicht-Menü folgt dem Zustand (auch nach "Aufteilung zurücksetzen").
+void settings_sync_inspector_menu() {
+    if (!g.menu) return;
+    CheckMenuItem(g.menu, ID_MENU_INSPECTOR,
+                  MF_BYCOMMAND | (g.settings.inspector_visible ? MF_CHECKED : MF_UNCHECKED));
+}
+
+void sync_top_down_menu() {
+    if (!g.menu) return;
+    CheckMenuItem(g.menu, ID_MENU_TOP_DOWN,
+                  MF_BYCOMMAND | (g.cam_top_down ? MF_CHECKED : MF_UNCHECKED));
+}
+
+// B9: Projekt in den Verlauf holen und sofort sichern - ein Absturz soll den
+// letzten Stand nicht verlieren.
+void settings_note_project(const std::string& name) {
+    if (name.empty()) return;
+    rune::editor::editor_settings_note_project(g.settings, "projekte\\" + name);
+    settings_save();
 }
 
 // Editor bevorzugt die Installation neben bzw. über seiner EXE.
@@ -1288,21 +1689,36 @@ const MaterialInfo* mat_find(const std::string& name) {
 //  Materialien) und zeigt sie im Probleme-Dialog (F10) an. Der Scan läuft
 //  automatisch nach jedem Kartenladen und per Knopf im Dialog.
 // ============================================================================
-enum { IDPB_LIST = 5301, IDPB_SCAN = 5302, IDPB_CLOSE = 5303, IDPB_L_COUNT = 5304 };
+enum { IDPB_LIST = 5301, IDPB_SCAN = 5302, IDPB_CLOSE = 5303, IDPB_L_COUNT = 5304,
+       IDPB_FILTER = 5305, IDPB_REGELN = 5306 };   // B8: „Regeln anzeigen"
 
+// B8: Ort eines Fundes, damit die F10-Liste per Doppelklick zum Auslöser
+// springt. -1 = nicht verortet. `event`/`object` sind Indizes in den Karten-
+// Arrays, `page`/`command` 0-basiert (command = Oberbefehl der Seite).
+struct IssueLocation {
+    int event = -1;
+    int page = -1;
+    int command = -1;
+    int object = -1;
+};
 struct EditorIssue {
     int severity;          // 1 = Warnung, 2 = Fehler
     std::string area;
     std::string text;
+    IssueLocation loc;     // B8: Sprungziel (leer = nur Karten-Ebene)
 };
 static std::vector<EditorIssue> g_issues;
+// Der Scan setzt diesen Kontext beim Wandern durch Objekte/Events/Seiten/
+// Befehle; issue_report kopiert ihn in jeden Fund. Außerhalb der Schleifen
+// ist er leer, damit Karten-Ebene-Funde (Terrain, Begegnungen) kein Ziel haben.
+static IssueLocation g_issue_ctx;
 
 static void issue_clear() {
     g_issues.clear();
 }
 
 static void issue_report(int severity, const std::string& area, const std::string& text) {
-    g_issues.push_back({ severity, area, text });
+    g_issues.push_back({ severity, area, text, g_issue_ctx });
     core::log_warn("[Backlog] " + area + ": " + text);
 }
 
@@ -1332,7 +1748,9 @@ const char* const ISSUE_CMD_TYPES[] = {
     "show_picture", "move_picture", "rotate_picture", "tint_picture", "erase_picture",
     "play_bgm", "fadeout_bgm", "play_bgs", "fadeout_bgs",
     "save_bgm", "resume_bgm", "memorize_audio", "restore_audio",
-    "state", "actor_param", "actor_name", "actor_skill"
+    "state", "actor_param", "actor_name", "actor_skill",
+    "conditional_branch", "change_weapons", "change_armors", "change_windowskin", "change_battle_bgm", "change_battle_end_me", "scroll_map", "change_map_settings", "change_fog_color_tone", "change_fog_opacity", "show_animation", "change_transparent_flag", "wait_for_move_completion", "prepare_transition", "stop_se", "change_equipment", "change_actor_class", "change_actor_graphic", "change_enemy_hp", "change_enemy_sp", "change_enemy_state", "enemy_recover_all", "enemy_appearance", "enemy_transform", "show_battle_animation", "deal_damage", "force_action", "abort_battle", "game_over", "return_to_title_screen",
+    "set_event_location"
 };
 const int ISSUE_CMD_TYPE_COUNT =
     static_cast<int>(sizeof(ISSUE_CMD_TYPES) / sizeof(ISSUE_CMD_TYPES[0]));
@@ -1340,7 +1758,11 @@ const int ISSUE_CMD_TYPE_COUNT =
 // Befehlsliste rekursiv prüfen (inkl. Dann-/Sonst-/Choices-Zweige).
 static void issues_scan_commands(const JsonValue& list, const std::string& where) {
     if (!list.is_arr()) return;
+    // B8: Nur die oberste Ebene setzt das Sprungziel (Oberbefehl); verschachtelte
+    // Zweige behalten ihn, damit der Doppelklick den betreffenden Oberbefehl wählt.
+    const bool top = g_issue_ctx.command < 0;
     for (int i = 0; i < static_cast<int>(list.arr.size()); ++i) {
+        if (top) g_issue_ctx.command = i;
         const JsonValue& c = list.arr[i];
         const std::string w = where + " Befehl #" + std::to_string(i + 1);
         if (!c.is_obj()) { issue_report(2, w, "Befehl ist kein Objekt"); continue; }
@@ -1437,6 +1859,7 @@ static void issues_scan_commands(const JsonValue& list, const std::string& where
                 issue_report(2, w, "'name' fehlt oder ist leer");
         }
     }
+    if (top) g_issue_ctx.command = -1;
 }
 
 // Etappe 19k.3: Liegt (x, z) in einer Block-Zone der aktuellen Karte?
@@ -1464,6 +1887,7 @@ static bool blocked_zone_at(float x, float z) {
 // Die geladene Karte komplett prüfen und den Backlog neu füllen.
 void issues_scan_map() {
     issue_clear();
+    g_issue_ctx = {};
     if (g.cur_map < 0 || !g.map_root.is_obj()) return;
     const std::string mapname =
         (g.cur_map >= 0 && g.cur_map < static_cast<int>(g.map_files.size()))
@@ -1472,6 +1896,7 @@ void issues_scan_map() {
     // Objekte: Prefab-Typ + Material-Override
     if (JsonValue* objs = g.map_root.find("objects"); objs && objs->is_arr()) {
         for (int i = 0; i < static_cast<int>(objs->arr.size()); ++i) {
+            g_issue_ctx = {}; g_issue_ctx.object = i;   // B8: Sprungziel Objekt
             const JsonValue& o = objs->arr[i];
             const std::string w = mapname + " Objekt #" + std::to_string(i + 1);
             if (!o.is_obj()) { issue_report(2, w, "ist kein Objekt"); continue; }
@@ -1496,6 +1921,7 @@ void issues_scan_map() {
             }
         }
     }
+    g_issue_ctx = {};
 
     // Etappe 19k.2: Block-Zonen (Passierbarkeit) - wie MapCheck.pruefe_blocked.
     if (JsonValue* bl = g.map_root.find("blocked"); bl) {
@@ -1559,10 +1985,12 @@ void issues_scan_map() {
                 const JsonValue& e = ev2->arr[i];
                 if (!e.is_obj() || !punkt(e, px, pz)) continue;
                 if (blocked_zone_at(px, pz)) {
+                    g_issue_ctx = {}; g_issue_ctx.event = i;   // B8: Sprungziel Event
                     issue_report(1, mapname + " Event #" + std::to_string(i + 1),
                                  "steht in einer Block-Zone (nicht erreichbar)");
                 }
             }
+            g_issue_ctx = {};
         }
         if (JsonValue* np = g.map_root.find("npcs"); np && np->is_arr()) {
             for (int i = 0; i < static_cast<int>(np->arr.size()); ++i) {
@@ -1592,6 +2020,7 @@ void issues_scan_map() {
     JsonValue* evs = g.map_root.find("events");
     if (evs && evs->is_arr()) {
         for (int i = 0; i < static_cast<int>(evs->arr.size()); ++i) {
+            g_issue_ctx = {}; g_issue_ctx.event = i;   // B8: Sprungziel Event
             const JsonValue& e = evs->arr[i];
             std::string w = mapname + " Event #" + std::to_string(i + 1);
             const JsonValue* ename = e.find("name");
@@ -1606,6 +2035,7 @@ void issues_scan_map() {
             const JsonValue* pages = e.find("pages");
             if (pages && pages->is_arr()) {
                 for (int pi = 0; pi < static_cast<int>(pages->arr.size()); ++pi) {
+                    g_issue_ctx.page = pi; g_issue_ctx.command = -1;   // B8: Seite
                     const JsonValue& pg = pages->arr[pi];
                     const std::string pw = w + " Seite " + std::to_string(pi + 1);
                     if (!pg.is_obj()) { issue_report(2, pw, "ist kein Objekt"); continue; }
@@ -1636,6 +2066,7 @@ void issues_scan_map() {
             }
         }
     }
+    g_issue_ctx = {};
 }
 
 // ---- Probleme-Dialog (moduslos, F10) --------------------------------------
@@ -1643,22 +2074,45 @@ struct ProblemsDlgState {
     HWND win = nullptr;
     HWND list = nullptr;
     HWND lbl = nullptr;
+    HWND filter = nullptr;
+    // B8: Severity-Filter der Live-Problemliste. 0 = alle, 1 = nur Fehler,
+    // 2 = nur Warnungen. Die Auswahl bleibt über einen Neu-Scan erhalten.
+    int severity_filter = 0;
+    // B8: sichtbare Zeile -> Index in g_issues (der Filter blendet Zeilen aus).
+    std::vector<int> shown;
 };
 static ProblemsDlgState g_pb;
+
+// B8: Doppelklick springt zum Auslöser (Event/Befehl/Objekt). Die Definition
+// steht hinter open_event_at, weil sie g_ev/select_object braucht.
+static void pb_jump_to(const EditorIssue& is);
+
+// Passt ein Eintrag zum gewählten Severity-Filter? (B8)
+static bool pb_matches(const EditorIssue& is) {
+    if (g_pb.severity_filter == 1) return is.severity >= 2;   // nur Fehler
+    if (g_pb.severity_filter == 2) return is.severity < 2;    // nur Warnungen
+    return true;                                              // alle
+}
 
 static void pb_refresh() {
     if (!g_pb.list) return;
     SendMessageW(g_pb.list, LB_RESETCONTENT, 0, 0);
-    for (const EditorIssue& is : g_issues) {
+    g_pb.shown.clear();
+    for (int i = 0; i < static_cast<int>(g_issues.size()); ++i) {
+        const EditorIssue& is = g_issues[static_cast<size_t>(i)];
+        if (!pb_matches(is)) continue;
         const std::string line = (is.severity >= 2 ? "[Fehler] " : "[Warnung] ") +
                                  is.area + ": " + is.text;
         const std::wstring w = utf8_to_wide(line);
         SendMessageW(g_pb.list, LB_ADDSTRING, 0,
                      reinterpret_cast<LPARAM>(w.c_str()));
+        g_pb.shown.push_back(i);
     }
     if (g_pb.lbl) {
-        const std::wstring c = std::to_wstring(g_issues.size()) +
-                               L" Problem(e) — 'Neu scannen' prüft die aktuelle Karte";
+        std::wstring c = std::to_wstring(g_pb.shown.size());
+        if (g_pb.shown.size() != g_issues.size())
+            c += L" von " + std::to_wstring(g_issues.size());
+        c += L" Problem(e) — Doppelklick springt zum Auslöser, 'Neu scannen' prüft die Karte";
         SetWindowTextW(g_pb.lbl, c.c_str());
     }
     if (g_pb.win) {
@@ -1683,13 +2137,36 @@ LRESULT CALLBACK problems_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
             const int id = LOWORD(wp);
             if (id == IDPB_SCAN)  { issues_scan_map(); pb_refresh(); return 0; }
             if (id == IDPB_CLOSE) { DestroyWindow(h); return 0; }
+            // B8: sichtbare MapCheck-Regeln + Hinweise zum Beheben der Funde.
+            if (id == IDPB_REGELN) {
+                MessageBoxW(h, utf8_to_wide(issue_rules_text()).c_str(),
+                            L"MapCheck-Regeln & Hinweise", MB_OK | MB_ICONINFORMATION);
+                return 0;
+            }
+            if (id == IDPB_FILTER && HIWORD(wp) == CBN_SELCHANGE) {
+                const LRESULT sel = SendMessageW(g_pb.filter, CB_GETCURSEL, 0, 0);
+                g_pb.severity_filter = sel == CB_ERR ? 0 : static_cast<int>(sel);
+                pb_refresh();
+                return 0;
+            }
+            // B8: Doppelklick auf einen Fund springt zum Event/Befehl/Objekt.
+            if (id == IDPB_LIST && HIWORD(wp) == LBN_DBLCLK) {
+                const LRESULT row = SendMessageW(g_pb.list, LB_GETCURSEL, 0, 0);
+                if (row != LB_ERR && row >= 0 &&
+                    static_cast<size_t>(row) < g_pb.shown.size()) {
+                    const int idx = g_pb.shown[static_cast<size_t>(row)];
+                    if (idx >= 0 && static_cast<size_t>(idx) < g_issues.size())
+                        pb_jump_to(g_issues[static_cast<size_t>(idx)]);
+                }
+                return 0;
+            }
             return 0;
         }
         case WM_CLOSE:
             DestroyWindow(h);
             return 0;
         case WM_DESTROY:
-            if (g_pb.win == h) g_pb.win = nullptr;
+            if (g_pb.win == h) { g_pb.win = nullptr; g_pb.filter = nullptr; }
             return 0;
     }
     return DefWindowProcW(h, msg, wp, lp);
@@ -1720,15 +2197,132 @@ void open_problems_dialog() {
                                WS_POPUP | WS_CAPTION | WS_SYSMENU,
                                mr.left + ui_px(200), mr.top + ui_px(140), ui_px(780), ui_px(430),
                                g.main, nullptr, GetModuleHandleW(nullptr), nullptr);
-    g_pb.lbl = pb_control(L"Static", L"", 0, 12, 8, 740, 20, IDPB_L_COUNT);
+    g_pb.lbl = pb_control(L"Static", L"", 0, 12, 8, 520, 20, IDPB_L_COUNT);
+    // B8: Severity-Filter rechts oben (alle / nur Fehler / nur Warnungen).
+    g_pb.filter = pb_control(L"ComboBox", nullptr,
+                             CBS_DROPDOWNLIST | WS_VSCROLL, 556, 6, 200, 200, IDPB_FILTER);
+    SendMessageW(g_pb.filter, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"Alle Probleme"));
+    SendMessageW(g_pb.filter, CB_ADDSTRING, 1, reinterpret_cast<LPARAM>(L"Nur Fehler"));
+    SendMessageW(g_pb.filter, CB_ADDSTRING, 2, reinterpret_cast<LPARAM>(L"Nur Warnungen"));
+    SendMessageW(g_pb.filter, CB_SETCURSEL, static_cast<WPARAM>(g_pb.severity_filter), 0);
     g_pb.list = pb_control(L"ListBox", nullptr,
                            WS_VSCROLL | WS_BORDER | LBS_NOTIFY | LBS_HASSTRINGS,
                            12, 32, 744, 320, IDPB_LIST);
     pb_control(L"Button", L"Neu scannen", BS_PUSHBUTTON, 12, 360, 140, 28, IDPB_SCAN);
+    pb_control(L"Button", L"Regeln && Hinweise", BS_PUSHBUTTON, 160, 360, 180, 28, IDPB_REGELN);
     pb_control(L"Button", L"Schließen", BS_PUSHBUTTON, 616, 360, 140, 28, IDPB_CLOSE);
     pb_refresh();
+    tooltip_attach(g_pb.win);   // B9
     ShowWindow(g_pb.win, SW_SHOW);
     SetForegroundWindow(g_pb.win);
+}
+
+// ---- Log-Ansicht (moduslos, Ansicht-Menü) — B8 ----------------------------
+// Zeigt die letzten Logzeilen (core::log_recent) mit Schwere-Filter. Der
+// Ringpuffer liegt in core/log_buffer.h und wird kopflos getestet
+// (tools/log_buffer_test.cpp); hier nur die Win32-Hülle.
+enum { IDLOG_LIST = 5311, IDLOG_REFRESH = 5312, IDLOG_CLOSE = 5313,
+       IDLOG_L_COUNT = 5314, IDLOG_FILTER = 5315 };
+struct LogDlgState {
+    HWND win = nullptr;
+    HWND list = nullptr;
+    HWND lbl = nullptr;
+    HWND filter = nullptr;
+    int level_filter = 0;   // 0 = alle, 1 = Warnungen+Fehler, 2 = nur Fehler
+};
+static LogDlgState g_log;
+
+static void log_refresh() {
+    if (!g_log.list) return;
+    SendMessageW(g_log.list, LB_RESETCONTENT, 0, 0);
+    const std::vector<std::string> zeilen = core::log_recent(g_log.level_filter);
+    for (const std::string& z : zeilen) {
+        const std::wstring w = utf8_to_wide(z);
+        SendMessageW(g_log.list, LB_ADDSTRING, 0, reinterpret_cast<LPARAM>(w.c_str()));
+    }
+    // Neueste Zeile sichtbar halten.
+    if (!zeilen.empty())
+        SendMessageW(g_log.list, LB_SETTOPINDEX,
+                     static_cast<WPARAM>(zeilen.size() - 1), 0);
+    if (g_log.lbl) {
+        std::wstring c = std::to_wstring(zeilen.size()) +
+                         L" von " + std::to_wstring(core::log_buffer_size()) +
+                         L" Logzeile(n) — 'Aktualisieren' liest den Puffer neu";
+        SetWindowTextW(g_log.lbl, c.c_str());
+    }
+}
+
+static HWND log_control(const wchar_t* cls, const wchar_t* text, DWORD style,
+                        int x, int y, int w, int h, int id) {
+    HWND c = CreateWindowExW(0, cls, text, WS_CHILD | WS_VISIBLE | style,
+                             ui_px(x), ui_px(y), ui_px(w), ui_px(h), g_log.win,
+                             reinterpret_cast<HMENU>(static_cast<INT_PTR>(id)),
+                             GetModuleHandleW(nullptr), nullptr);
+    SendMessageW(c, WM_SETFONT, reinterpret_cast<WPARAM>(ui_dialog_font()), TRUE);
+    return c;
+}
+
+LRESULT CALLBACK log_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
+    switch (msg) {
+        case WM_COMMAND: {
+            const int id = LOWORD(wp);
+            if (id == IDLOG_REFRESH) { log_refresh(); return 0; }
+            if (id == IDLOG_CLOSE)   { DestroyWindow(h); return 0; }
+            if (id == IDLOG_FILTER && HIWORD(wp) == CBN_SELCHANGE) {
+                const LRESULT sel = SendMessageW(g_log.filter, CB_GETCURSEL, 0, 0);
+                g_log.level_filter = sel == CB_ERR ? 0 : static_cast<int>(sel);
+                log_refresh();
+                return 0;
+            }
+            return 0;
+        }
+        case WM_CLOSE:
+            DestroyWindow(h);
+            return 0;
+        case WM_DESTROY:
+            if (g_log.win == h) { g_log.win = nullptr; g_log.filter = nullptr; }
+            return 0;
+    }
+    return DefWindowProcW(h, msg, wp, lp);
+}
+
+void open_log_dialog() {
+    if (g_log.win) {
+        log_refresh();
+        SetForegroundWindow(g_log.win);
+        return;
+    }
+    WNDCLASSW wc{};
+    wc.lpfnWndProc = log_proc;
+    wc.hInstance = GetModuleHandleW(nullptr);
+    wc.lpszClassName = L"RuneEditorLogDlg";
+    wc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
+    wc.hbrBackground = GetSysColorBrush(COLOR_BTNFACE);
+    RegisterClassW(&wc);
+
+    RECT mr;
+    GetWindowRect(g.main, &mr);
+    g_log.win = CreateWindowExW(WS_EX_DLGMODALFRAME, L"RuneEditorLogDlg",
+                                L"Log",
+                                WS_POPUP | WS_CAPTION | WS_SYSMENU,
+                                mr.left + ui_px(220), mr.top + ui_px(160), ui_px(780), ui_px(430),
+                                g.main, nullptr, GetModuleHandleW(nullptr), nullptr);
+    g_log.lbl = log_control(L"Static", L"", 0, 12, 8, 520, 20, IDLOG_L_COUNT);
+    g_log.filter = log_control(L"ComboBox", nullptr,
+                               CBS_DROPDOWNLIST | WS_VSCROLL, 556, 6, 200, 200, IDLOG_FILTER);
+    SendMessageW(g_log.filter, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"Alle Zeilen"));
+    SendMessageW(g_log.filter, CB_ADDSTRING, 1, reinterpret_cast<LPARAM>(L"Warnungen + Fehler"));
+    SendMessageW(g_log.filter, CB_ADDSTRING, 2, reinterpret_cast<LPARAM>(L"Nur Fehler"));
+    SendMessageW(g_log.filter, CB_SETCURSEL, static_cast<WPARAM>(g_log.level_filter), 0);
+    g_log.list = log_control(L"ListBox", nullptr,
+                             WS_VSCROLL | WS_BORDER | LBS_NOTIFY | LBS_HASSTRINGS,
+                             12, 32, 744, 320, IDLOG_LIST);
+    log_control(L"Button", L"Aktualisieren", BS_PUSHBUTTON, 12, 360, 140, 28, IDLOG_REFRESH);
+    log_control(L"Button", L"Schließen", BS_PUSHBUTTON, 616, 360, 140, 28, IDLOG_CLOSE);
+    log_refresh();
+    tooltip_attach(g_log.win);   // B9
+    ShowWindow(g_log.win, SW_SHOW);
+    SetForegroundWindow(g_log.win);
 }
 
 bool load_map(int index, bool departure_checked = false) {
@@ -1778,14 +2372,17 @@ bool load_map(int index, bool departure_checked = false) {
     g.cur_map = index;
     g.sel_obj = -1;
     g.marker_selection = {};
+    g.area_selecting = false;
+    g.area_selection = {};
     refresh_project_start_marker();
     g.dirty = false;
     g.map_disk_present = true;
     g.map_disk_text = std::move(snapshot.bytes);
     // Schnappschüsse gehören zur vorherigen Karte und dürfen deren Objekte
     // niemals in die neu geladene Karte zurückschreiben.
-    g.undo_stack.clear();
-    g.redo_stack.clear();
+    undo_history_clear(g.undo);
+    undo_history_refresh();   // B9: offenes Verlaufs-Fenster zeigt keine alte Karte
+    first_run_refresh();      // B9: Event-Schritt hängt an der aktuellen Karte
 
     // Terrain neu erzeugen (rechteckige Karten: width/height, alt: size).
     // Etappe 18d: regen_terrain behandelt Ein-Textur- und Splat-Boden.
@@ -1796,6 +2393,8 @@ bool load_map(int index, bool departure_checked = false) {
     g.cam_pos = math::Vec3{ 0.0f, span * 0.10f + 8.0f, span * 0.18f };
     g.cam_yaw = math::PI;
     g.cam_pitch = -0.5f;
+    g.cam_top_down = false;
+    sync_top_down_menu();
 
     std::string name = "Karte";
     if (const JsonValue* n = g.map_root.find("name")) name = n->str;
@@ -1932,6 +2531,15 @@ enum {
     IDTS_SPADD  = 4317,   // "Fläche hinzufügen"
     IDTS_SPDEL  = 4318,   // "Fläche entfernen"
     IDTS_SPLIST = 4319,   // Liste der Flächen
+    // B7: XP-Tileset-Raster (8 Spalten) mit Grafikvorschau und Terrain-Feldern.
+    IDTS_GRID       = 4320,  // Raster-Vorschau (owner-drawn, eigene Fensterklasse)
+    IDTS_GRID_PICK  = 4321,  // Tileset-Bild aus pictures/tilesets wählen
+    IDTS_GRID_SIZE  = 4322,  // Kachelgröße in Pixeln (32/48/64)
+    IDTS_GRID_TAG   = 4323,  // Terrain-Tag der gewählten Kachel (0..7)
+    IDTS_GRID_SET   = 4324,  // Tag auf die gewählte Kachel setzen
+    IDTS_GRID_INFO  = 4325,  // Kachel / Zeile / Spalte / Tilemap-ID
+    IDTS_GRID_SAVE  = 4326,  // Tileset-Angaben ins Projekt speichern
+    IDTS_BLEND      = 4327,  // Übergangsbreite in Metern (weiche Boden-Kanten)
 };
 
 struct TileDlgState {
@@ -1944,8 +2552,23 @@ struct TileDlgState {
     std::string project, map_file, texture_before, tile_before;
     std::uint64_t map_epoch = 0, project_epoch = 0;
     bool texture_indices_safe = true, splat_indices_safe = true;
+    // B5: Scroll-/Resize-Ausschnitt wie bei F6/F9 (event_view_win.h).
+    EventViewState view;
+    // B7: XP-Tileset-Raster. Das Bild kommt aus pictures/tilesets, die
+    // Terrain-Tags je Kachel liegen im Projekt (system.json "tileset").
+    HWND grid = nullptr, grid_info = nullptr, grid_tag = nullptr, grid_size = nullptr;
+    std::string grid_image;            // Asset-Schlüssel, z. B. pictures/tilesets/welt.png
+    std::vector<uint8_t> grid_px;      // BGRA, oben links (für StretchDIBits)
+    int grid_w = 0, grid_h = 0;
+    int grid_tile_size = 32;           // Kachelgröße in Pixeln
+    int grid_tile = -1;                // gewählte Kachel im Raster
+    TilesetTerrain grid_tags;          // Terrain-Tag je Kachel
+    std::string blend_before;          // Übergangsbreite beim Öffnen
 };
 static TileDlgState g_ts;
+
+// B7: Grafik-Browser (Definition in graphic_browser_win.h, weiter unten).
+static bool gb_browse_graphic(HWND owner, const char* collection, std::string& out_key);
 
 // Text eines Kind-Controls (Edit) im Tileset-Fenster als UTF-8.
 std::string ts_text(int id) {
@@ -2026,6 +2649,275 @@ std::vector<uint8_t> make_pattern_tile(const std::string& base_hex,
         }
     }
     return px;
+}
+
+// ----------------------------------------------------------------------------
+//  B7: XP-Tileset-Raster im Tileset-Editor.
+//
+//  Ein Tileset-Bild aus pictures/tilesets wird im 8-Spalten-Raster gezeigt
+//  (XP-Regel), eine Kachel ist per Klick wählbar und trägt einen Terrain-Tag
+//  (0..7). Die Rechnung dazu steht portabel in editor/tileset_grid.h.
+//  Gespeichert wird im Projekt (system.json "tileset"), nicht in der Karte:
+//  wie in XP gehört das Tileset zum System, die Karte verweist nur darauf.
+// ----------------------------------------------------------------------------
+
+// Tileset-Bild laden und in BGRA für die DIB-Ausgabe wandeln.
+void ts_grid_load(const std::string& key) {
+    g_ts.grid_image = key;
+    g_ts.grid_px.clear();
+    g_ts.grid_w = g_ts.grid_h = 0;
+    g_ts.grid_tile = -1;
+    if (key.empty()) return;
+    std::string rel = key;
+    std::replace(rel.begin(), rel.end(), '/', '\\');
+    int w = 0, h = 0;
+    std::vector<uint8_t> rgba;
+    if (!decode_image_wic(g.project_dir + "\\" + rel, w, h, rgba)) {
+        core::log_warn("Tileset-Bild nicht lesbar: " + key);
+        return;
+    }
+    if (w <= 0 || h <= 0 || rgba.size() < static_cast<std::size_t>(w) * static_cast<std::size_t>(h) * 4)
+        return;
+    std::vector<uint8_t> bgra(rgba.size());
+    texture_rgba_to_bgra(rgba.data(), bgra.data(),
+                         static_cast<std::size_t>(w) * static_cast<std::size_t>(h));
+    g_ts.grid_px = std::move(bgra);
+    g_ts.grid_w = w;
+    g_ts.grid_h = h;
+    if (!tileset_image_valid(w, h, g_ts.grid_tile_size))
+        core::log_warn("Tileset-Bild passt nicht ins 8-Spalten-Raster (" + std::to_string(w) +
+                       "x" + std::to_string(h) + " bei " + std::to_string(g_ts.grid_tile_size) + " px)");
+}
+
+// Infozeile unter dem Raster: Kachel, Zeile/Spalte, Tilemap-ID, Terrain-Tag.
+void ts_grid_info() {
+    if (!g_ts.grid_info) return;
+    std::wstring text;
+    if (g_ts.grid_px.empty()) {
+        text = L"Kein Tileset-Bild gewählt";
+    } else if (!tileset_image_valid(g_ts.grid_w, g_ts.grid_h, g_ts.grid_tile_size)) {
+        text = L"Bild passt nicht ins 8-Spalten-Raster (" + std::to_wstring(g_ts.grid_w) +
+               L"x" + std::to_wstring(g_ts.grid_h) + L" px)";
+    } else if (g_ts.grid_tile < 0) {
+        text = std::to_wstring(tileset_tile_count(g_ts.grid_h, g_ts.grid_tile_size)) +
+               L" Kacheln - eine Kachel anklicken";
+    } else {
+        const int zeile = g_ts.grid_tile / TILESET_COLUMNS + 1;
+        const int spalte = g_ts.grid_tile % TILESET_COLUMNS + 1;
+        text = L"Kachel " + std::to_wstring(g_ts.grid_tile) + L" (Zeile " + std::to_wstring(zeile) +
+               L", Spalte " + std::to_wstring(spalte) + L") - Tilemap-ID " +
+               std::to_wstring(tileset_tilemap_id(g_ts.grid_tile)) + L" - Terrain " +
+               std::to_wstring(g_ts.grid_tags.at(g_ts.grid_tile));
+    }
+    SetWindowTextW(g_ts.grid_info, text.c_str());
+}
+
+// Raster zeichnen: Bild in 8 Spalten, Gitterlinien, Auswahlrahmen und
+// Terrain-Tags als kleine Ziffer in der Ecke jeder Kachel.
+void draw_tileset_grid(HWND hwnd) {
+    PAINTSTRUCT ps{};
+    HDC dc = BeginPaint(hwnd, &ps);
+    RECT rc{};
+    GetClientRect(hwnd, &rc);
+    const int W = static_cast<int>(rc.right - rc.left), H = static_cast<int>(rc.bottom - rc.top);
+    HBRUSH grund = CreateSolidBrush(RGB(32, 35, 42));
+    FillRect(dc, &rc, grund);
+    DeleteObject(grund);
+    SetBkMode(dc, TRANSPARENT);
+    if (W <= 0 || H <= 0) { EndPaint(hwnd, &ps); return; }
+    if (g_ts.grid_px.empty() || g_ts.grid_w <= 0 || g_ts.grid_h <= 0) {
+        SetTextColor(dc, RGB(140, 146, 158));
+        RECT text = rc;
+        DrawTextW(dc, L"Tileset-Bild wählen...", -1, &text,
+                  DT_CENTER | DT_VCENTER | DT_WORDBREAK);
+        EndPaint(hwnd, &ps);
+        return;
+    }
+
+    // Bildausschnitt: so viel wie ins Fenster passt, ganzzahlig skaliert.
+    const int scale = tileset_preview_scale(g_ts.grid_w, g_ts.grid_h, W - 2, H - 2);
+    const int bild_w = g_ts.grid_w * scale, bild_h = g_ts.grid_h * scale;
+    const int ox = 1, oy = 1;   // oben links: die erste Kachel soll sichtbar sein
+    BITMAPINFO bi{};
+    bi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+    bi.bmiHeader.biWidth = g_ts.grid_w;
+    bi.bmiHeader.biHeight = -g_ts.grid_h;   // top-down
+    bi.bmiHeader.biPlanes = 1;
+    bi.bmiHeader.biBitCount = 32;
+    bi.bmiHeader.biCompression = BI_RGB;
+    SetStretchBltMode(dc, COLORONCOLOR);
+    StretchDIBits(dc, ox, oy, std::min(bild_w, W - ox), std::min(bild_h, H - oy),
+                  0, 0, g_ts.grid_w, g_ts.grid_h, g_ts.grid_px.data(), &bi,
+                  DIB_RGB_COLORS, SRCCOPY);
+
+    const int kachel = g_ts.grid_tile_size * scale;
+    if (kachel > 0 && tileset_image_valid(g_ts.grid_w, g_ts.grid_h, g_ts.grid_tile_size)) {
+        // Gitterlinien im 8-Spalten-Raster.
+        HPEN pen = CreatePen(PS_SOLID, 1, RGB(70, 76, 90));
+        HGDIOBJ alt_pen = SelectObject(dc, pen);
+        const int spalten = TILESET_COLUMNS;
+        const int zeilen = tileset_rows_for_height(g_ts.grid_h, g_ts.grid_tile_size);
+        for (int s = 0; s <= spalten; ++s) {
+            const int x = ox + s * kachel;
+            if (x >= W) break;
+            MoveToEx(dc, x, oy, nullptr);
+            LineTo(dc, x, std::min(oy + zeilen * kachel, H));
+        }
+        for (int z = 0; z <= zeilen; ++z) {
+            const int y = oy + z * kachel;
+            if (y >= H) break;
+            MoveToEx(dc, ox, y, nullptr);
+            LineTo(dc, std::min(ox + spalten * kachel, W), y);
+        }
+        SelectObject(dc, alt_pen);
+        DeleteObject(pen);
+
+        // Terrain-Tags: nur echte Angaben (nicht 0) als Ziffer unten rechts.
+        SetTextColor(dc, RGB(255, 226, 120));
+        HFONT klein = CreateFontW(-ui_px(10), 0, 0, 0, FW_BOLD, FALSE, FALSE, FALSE,
+                                  DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
+                                  CLEARTYPE_QUALITY, DEFAULT_PITCH, L"Segoe UI");
+        HGDIOBJ alt_font = SelectObject(dc, klein);
+        for (int z = 0; z < zeilen; ++z) {
+            for (int s = 0; s < spalten; ++s) {
+                const int index = z * TILESET_COLUMNS + s;
+                const int tag = g_ts.grid_tags.at(index);
+                if (tag == 0) continue;
+                RECT feld{ ox + s * kachel, oy + z * kachel,
+                           ox + (s + 1) * kachel - 1, oy + (z + 1) * kachel - 1 };
+                if (feld.left >= W || feld.top >= H) continue;
+                const std::wstring ziffer = std::to_wstring(tag);
+                DrawTextW(dc, ziffer.c_str(), -1, &feld, DT_RIGHT | DT_BOTTOM | DT_SINGLELINE);
+            }
+        }
+        SelectObject(dc, alt_font);
+        DeleteObject(klein);
+
+        // Auswahlrahmen um die gewählte Kachel.
+        const TilesetRect treffer = tileset_tile_rect(g_ts.grid_tile, g_ts.grid_tile_size, g_ts.grid_h);
+        if (treffer.valid) {
+            HPEN rahmen = CreatePen(PS_SOLID, 2, RGB(120, 200, 255));
+            HGDIOBJ alt_rahmen = SelectObject(dc, rahmen);
+            HGDIOBJ alt_brush = SelectObject(dc, GetStockObject(NULL_BRUSH));
+            Rectangle(dc, ox + treffer.x * scale, oy + treffer.y * scale,
+                      ox + (treffer.x + treffer.w) * scale + 1,
+                      oy + (treffer.y + treffer.h) * scale + 1);
+            SelectObject(dc, alt_brush);
+            SelectObject(dc, alt_rahmen);
+            DeleteObject(rahmen);
+        }
+    }
+    EndPaint(hwnd, &ps);
+}
+
+// Klick im Raster -> Kachel wählen und den Tag-Editor mitführen.
+void ts_grid_click(int px, int py) {
+    if (g_ts.grid_px.empty() || !g_ts.grid_w || !g_ts.grid_h) return;
+    RECT rc{};
+    GetClientRect(g_ts.grid, &rc);
+    const int W = static_cast<int>(rc.right - rc.left), H = static_cast<int>(rc.bottom - rc.top);
+    const int scale = tileset_preview_scale(g_ts.grid_w, g_ts.grid_h, W - 2, H - 2);
+    TilesetRect ansicht;
+    ansicht.valid = true;
+    ansicht.x = 1;
+    ansicht.y = 1;
+    ansicht.w = g_ts.grid_w * scale;
+    ansicht.h = g_ts.grid_h * scale;
+    const int treffer = tileset_preview_hit(px, py, ansicht, scale, g_ts.grid_tile_size, g_ts.grid_h);
+    if (treffer < 0) return;
+    g_ts.grid_tile = treffer;
+    if (g_ts.grid_tag) SendMessageW(g_ts.grid_tag, CB_SETCURSEL, g_ts.grid_tags.at(treffer), 0);
+    ts_grid_info();
+    InvalidateRect(g_ts.grid, nullptr, FALSE);
+}
+
+// Terrain-Tag auf die gewählte Kachel setzen.
+void ts_grid_set_tag() {
+    if (g_ts.grid_tile < 0) { status_mode(L"Erst eine Kachel im Raster anklicken"); return; }
+    const int sel = g_ts.grid_tag
+        ? static_cast<int>(SendMessageW(g_ts.grid_tag, CB_GETCURSEL, 0, 0)) : 0;
+    if (!tileset_terrain_valid(sel)) return;
+    if (!g_ts.grid_tags.set(g_ts.grid_tile, sel)) return;
+    ts_grid_info();
+    InvalidateRect(g_ts.grid, nullptr, FALSE);
+    status_mode(L"Terrain-Tag gesetzt - zum Behalten \"Tileset speichern\"");
+}
+
+// Tileset-Angaben aus system.json lesen (Bild, Kachelgröße, Terrain-Tags).
+void ts_grid_read() {
+    g_ts.grid_tags.tags.clear();
+    g_ts.grid_tile_size = 32;
+    std::string text;
+    if (g.project_name.empty() || !read_file(g.project_dir + "\\system.json", text)) return;
+    JsonValue system;
+    if (!project_start_parse(text, system)) return;
+    const JsonValue* ts = system.find("tileset");
+    if (!ts || !ts->is_obj()) return;
+    const JsonValue* bild = ts->find("image");
+    const JsonValue* px = ts->find("tile_size");
+    const JsonValue* tags = ts->find("terrain_tags");
+    if (px && px->is_num() && std::isfinite(px->number())) {
+        const int wert = static_cast<int>(px->number());
+        if (wert == 32 || wert == 48 || wert == 64) g_ts.grid_tile_size = wert;
+    }
+    if (tags && tags->is_arr()) {
+        for (const JsonValue& e : tags->arr) {
+            const int tag = e.is_num() && std::isfinite(e.number()) ? static_cast<int>(e.number()) : 0;
+            g_ts.grid_tags.tags.push_back(tileset_terrain_valid(tag) ? tag : 0);
+        }
+    }
+    if (bild && bild->is_str() && !bild->str.empty()) ts_grid_load(bild->str);
+}
+
+// Tileset-Angaben ins Projekt speichern. Wie der Kartenbaum über den
+// DocumentStore, damit ein fremder Schreibzugriff nicht still überschrieben wird.
+bool ts_grid_save() {
+    if (g.project_name.empty()) return false;
+    DocumentStore store;
+    DocumentSnapshot snapshot;
+    DocumentRecovery recovery;
+    assets::Result result = store.open(g.root, g.project_name, false, "system.json");
+    if (result == assets::Result::Ok) result = store.observe(snapshot);
+    if (result == assets::Result::Ok && !snapshot.present) result = assets::Result::Missing;
+    if (result != assets::Result::Ok) {
+        document_result_notice(g_ts.win, L"Tileset nicht gespeichert", result, recovery, g.project_dir);
+        return false;
+    }
+    JsonValue system;
+    if (!project_start_parse(snapshot.bytes, system)) {
+        data_prompt(g_ts.win, L"system.json ist nicht als gültiges Projektobjekt lesbar. "
+                             L"Das Tileset bleibt unverändert.",
+                    L"Tileset", MB_OK | MB_ICONERROR);
+        return false;
+    }
+    JsonValue tileset = JsonValue::make_obj();
+    tileset.set("image", JsonValue::make_str(g_ts.grid_image));
+    tileset.set("tile_size", JsonValue::make_num(g_ts.grid_tile_size, true));
+    tileset.set("columns", JsonValue::make_num(TILESET_COLUMNS, true));
+    JsonValue tags = JsonValue::make_arr();
+    const int anzahl = tileset_tile_count(g_ts.grid_h, g_ts.grid_tile_size);
+    for (int tag : g_ts.grid_tags.trimmed(anzahl)) tags.arr.push_back(JsonValue::make_num(tag, true));
+    tileset.set("terrain_tags", std::move(tags));
+    system.set("tileset", std::move(tileset));
+    result = store.save(snapshot, json_write(system), recovery);
+    if (result != assets::Result::Ok) {
+        document_result_notice(g_ts.win, L"Tileset nicht gespeichert", result, recovery, g.project_dir);
+        return false;
+    }
+    core::log_info("Tileset gespeichert: " + (g_ts.grid_image.empty() ? std::string("(kein Bild)")
+                                                                      : g_ts.grid_image));
+    status_mode(L"Tileset im Projekt gespeichert");
+    return true;
+}
+
+// Kachelgröße umstellen: dieselbe Grafik ergibt dann ein anderes Raster.
+void ts_grid_set_size(int px) {
+    if (px != 32 && px != 48 && px != 64) return;
+    if (px == g_ts.grid_tile_size) return;
+    g_ts.grid_tile_size = px;
+    g_ts.grid_tile = -1;
+    ts_grid_info();
+    if (g_ts.grid) InvalidateRect(g_ts.grid, nullptr, FALSE);
 }
 
 // Vorschau zeichnen: RGBA-Puffer -> 32bpp-DIB -> StretchBlt (quadratisch).
@@ -2147,9 +3039,22 @@ LRESULT CALLBACK tileset_dlg_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         }
         if (msg == WM_CLOSE) return 0;
     }
+    // B5: Scrollen, Mausrad, Rand-Resize und DPI-Wechsel wie bei F6/F9 — aber
+    // nur für das Dialogfenster. Das Vorschau-Kind nutzt dieselbe Fensterklasse
+    // (und damit diese Proc) und darf den Ausschnitt nicht mitsteuern.
+    if (h == g_ts.win && event_view_message(g_ts.view, h, msg, wp, lp)) return 0;
     switch (msg) {
         case WM_PAINT:
             if (h == g_ts.preview) { draw_tileset_preview(h); return 0; }
+            if (h == g_ts.grid) { draw_tileset_grid(h); return 0; }   // B7
+            break;
+        case WM_LBUTTONDOWN:
+            // B7: Kachel im XP-Raster wählen. Nur das Raster-Kind, nicht der Dialog.
+            if (h == g_ts.grid) {
+                ts_grid_click(static_cast<int>(static_cast<short>(LOWORD(lp))),
+                              static_cast<int>(static_cast<short>(HIWORD(lp))));
+                return 0;
+            }
             break;
         case WM_COMMAND: {
             const int id = LOWORD(wp);
@@ -2183,6 +3088,27 @@ LRESULT CALLBACK tileset_dlg_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
                 }
                 return 0;
             }
+            // B7: Tileset-Bild aus pictures/tilesets wählen (Grafik-Browser mit
+            // Vorschau, Ordnern und Drag&Drop-Import).
+            if (id == IDTS_GRID_PICK) {
+                std::string key;
+                if (gb_browse_graphic(g_ts.win, "tilesets", key)) {
+                    ts_grid_load(key);
+                    ts_grid_info();
+                    if (g_ts.grid) InvalidateRect(g_ts.grid, nullptr, FALSE);
+                    status_mode(g_ts.grid_px.empty()
+                        ? L"Tileset-Bild nicht lesbar"
+                        : L"Tileset-Bild geladen - zum Behalten \"Tileset speichern\"");
+                }
+                return 0;
+            }
+            if (id == IDTS_GRID_SIZE && code == CBN_SELCHANGE) {
+                const int sel = static_cast<int>(SendMessageW(g_ts.grid_size, CB_GETCURSEL, 0, 0));
+                ts_grid_set_size(sel == 1 ? 48 : (sel == 2 ? 64 : 32));
+                return 0;
+            }
+            if (id == IDTS_GRID_SET) { ts_grid_set_tag(); return 0; }
+            if (id == IDTS_GRID_SAVE) { ts_grid_save(); return 0; }
             if (id == IDTS_APPLY) {
                 if (g.cur_map >= 0) {
                     if (!ts_same_map()) return 0;
@@ -2190,7 +3116,8 @@ LRESULT CALLBACK tileset_dlg_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
                     TileFormEdit edit;
                     try {
                         edit = tile_form_prepare(g.map_root.find("terrain"), g_ts.texture_before,
-                                                 g_ts.sel, g_ts.tile_before, tile_text);
+                                                 g_ts.sel, g_ts.tile_before, tile_text,
+                                                 g_ts.blend_before, ts_text(IDTS_BLEND));
                     } catch (const std::bad_alloc&) {
                         MessageBoxW(g_ts.win, L"Nicht genügend Speicher; die Kartendaten wurden nicht geändert.",
                                     L"Terrain", MB_OK | MB_ICONERROR);
@@ -2213,10 +3140,11 @@ LRESULT CALLBACK tileset_dlg_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
                     const std::string vorher = json_write(g.map_root);
                     JsonValue* ter = writable_terrain();
                     if (!ter) return 0;
-                    push_undo_text(vorher);   // Z8: Bodenwechsel rückgängig
+                    push_undo_text("Boden gemalt", vorher);   // Z8: Bodenwechsel rückgängig
                     *ter = std::move(edit.value);
                     g_ts.texture_before = g_ts.sel;
                     g_ts.tile_before = tile_text;
+                    g_ts.blend_before = ts_text(IDTS_BLEND);
                     regen_terrain();          // entscheidet Ein-Textur- oder Splat-Pfad
                     g.dirty = true;
                     update_title();
@@ -2268,7 +3196,7 @@ LRESULT CALLBACK tileset_dlg_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
                     return 0;
                 }
                 if (!arr) arr = &ter->set("splats", JsonValue::make_arr());
-                push_undo_text(vorher);   // Z8: neue Fläche rückgängig
+                push_undo_text("Bodenfläche gemalt", vorher);   // Z8: neue Fläche rückgängig
                 JsonValue e = JsonValue::make_obj();
                 e.set("tex", JsonValue::make_str(g_ts.sel));
                 e.set("x", JsonValue::make_num(xd));
@@ -2420,8 +3348,17 @@ LRESULT CALLBACK tileset_dlg_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
                 g_ts.list = nullptr;
                 g_ts.preview = nullptr;
                 g_ts.splist = nullptr;
+                g_ts.view.ready = false;
+                g_ts.view.controls.clear();
             }
             return 0;
+        case WM_NCDESTROY:
+            // Erst jetzt nutzt kein Kind die eigene Schrift mehr (wie F6/F9).
+            // Nur das Dialogfenster gibt sie frei: das Vorschau-Kind teilt sich
+            // die Klasse und wird VOR dem Elternfenster zerstört. Die ID ist
+            // dabei stabil, g_ts.preview ist es nach WM_DESTROY nicht mehr.
+            if (GetDlgCtrlID(h) != IDTS_PREVIEW) event_view_dispose(g_ts.view);
+            break;
     }
     return DefWindowProcW(h, msg, wp, lp);
 }
@@ -2437,14 +3374,34 @@ void open_tileset_dialog() {
     wc.hbrBackground = GetSysColorBrush(COLOR_BTNFACE);
     RegisterClassW(&wc);
 
-    const int W = ui_px(674), H = ui_px(470);
+    // B5: Rand-Resize und Fenster-Scrollleisten wie bei F6/F9. Die Leisten kosten
+    // Platz, den AdjustWindowRectEx nicht mitrechnet — sonst fehlen rechts unten
+    // genau die Knöpfe, die man erreichen will.
     RECT mr;
     GetWindowRect(g.main, &mr);
+    EventLayoutRect owner{ mr.left, mr.top, mr.right, mr.bottom };
+    EventLayoutRect work = owner;
+    HMONITOR monitor = MonitorFromWindow(g.main, MONITOR_DEFAULTTONEAREST);
+    MONITORINFO mi{ sizeof(mi), {}, {}, 0 };
+    if (monitor && GetMonitorInfoW(monitor, &mi))
+        work = { mi.rcWork.left, mi.rcWork.top, mi.rcWork.right, mi.rcWork.bottom };
+    const DWORD ts_style = WS_POPUP | WS_CAPTION | WS_SYSMENU | WS_THICKFRAME |
+                           WS_MAXIMIZEBOX | WS_VSCROLL | WS_HSCROLL;
+    const unsigned dpi = ui_dpi();
+    const int scroll_w = GetSystemMetricsForDpi(SM_CXVSCROLL, dpi);
+    const int scroll_h = GetSystemMetricsForDpi(SM_CYHSCROLL, dpi);
+    const EventLayoutRect fit = event_layout_center(work, owner,
+        ui_px(TILESET_CLIENT_WIDTH) + scroll_w, ui_px(TILESET_CLIENT_HEIGHT) + scroll_h);
     g_ts.win = CreateWindowExW(WS_EX_DLGMODALFRAME, L"RuneEditorTileDlg",
                                L"Tileset-Editor",
-                               WS_POPUP | WS_CAPTION | WS_SYSMENU,
-                               mr.left + ui_px(180), mr.top + ui_px(90), W, H,
+                               ts_style,
+                               fit.left, fit.top, fit.right - fit.left, fit.bottom - fit.top,
                                g.main, nullptr, GetModuleHandleW(nullptr), nullptr);
+    if (!g_ts.win) return;
+    event_view_init(g_ts.view, dpi, ui_dialog_font());
+    g_ts.view.content_width = TILESET_CLIENT_WIDTH;
+    g_ts.view.content_height = TILESET_CLIENT_HEIGHT;
+    g_ts.view.ready = true;
     g_ts.project = g.project_dir;
     g_ts.project_epoch = g.project_epoch;
     g_ts.map_epoch = g.map_epoch;
@@ -2452,15 +3409,11 @@ void open_tileset_dialog() {
         ? g.map_files[static_cast<size_t>(g.cur_map)] : std::string();
     g_ts.sel.clear();
 
-    // Control-Helfer auf dem Tileset-Fenster (wie prj_control).
+    // B5: event_view_add legt das Kind an UND merkt seine 96-DPI-Position,
+    // damit Scrollen, Rand-Resize und DPI-Wechsel alle Kinder mitnehmen.
     auto ts = [&](const wchar_t* cls, const wchar_t* text, DWORD style,
                   int x, int y, int w, int h, int id) {
-        HWND c = CreateWindowExW(0, cls, text, WS_CHILD | WS_VISIBLE | style,
-                                 ui_px(x), ui_px(y), ui_px(w), ui_px(h), g_ts.win,
-                                 reinterpret_cast<HMENU>(static_cast<INT_PTR>(id)),
-                                 GetModuleHandleW(nullptr), nullptr);
-        SendMessageW(c, WM_SETFONT, reinterpret_cast<WPARAM>(ui_dialog_font()), TRUE);
-        return c;
+        return event_view_add(g_ts.view, g_ts.win, cls, text, style, x, y, w, h, id);
     };
 
     // Linke Spalte: Texturenliste.
@@ -2482,11 +3435,7 @@ void open_tileset_dialog() {
     // Rechte Spalte: Vorschau + Kachelgrösse + Eigene Kachel + Buttons.
     // Vorschau als eigenes Fenster der Tileset-Klasse (WM_PAINT landet so
     // in unserer Proc; ein Static-Kind würde selbst zeichnen).
-    g_ts.preview = CreateWindowExW(0, L"RuneEditorTileDlg", nullptr,
-                                   WS_CHILD | WS_VISIBLE,
-                                   ui_px(205), ui_px(36), ui_px(180), ui_px(180), g_ts.win,
-                                   reinterpret_cast<HMENU>(static_cast<INT_PTR>(IDTS_PREVIEW)),
-                                   GetModuleHandleW(nullptr), nullptr);
+    g_ts.preview = ts(L"RuneEditorTileDlg", nullptr, 0, 205, 36, 180, 180, IDTS_PREVIEW);
 
     ts(L"Static", L"Kachelgröße (m):", 0, 205, 232, 120, 20, 0);
     HWND tile_edit = ts(L"Edit", L"2.0", WS_BORDER | ES_LEFT, 330, 228, 44, 24, IDTS_TILE);
@@ -2532,6 +3481,45 @@ void open_tileset_dialog() {
     ts(L"Button", L"Hinzufügen", BS_PUSHBUTTON, 540, 366, 120, 26, IDTS_SPADD);
     ts(L"Button", L"Entfernen", BS_PUSHBUTTON, 540, 394, 120, 26, IDTS_SPDEL);
 
+    // B7: XP-Rasterspalte rechts - Grafikvorschau im 8-Spalten-Raster,
+    // Kachelgröße, Terrain-Tag je Kachel und weiche Boden-Übergänge.
+    ts_grid_read();
+    ts(L"Static", L"XP-Tileset (8 Spalten):", 0, 716, 12, 200, 20, 0);
+    ts(L"Button", L"Tileset-Bild wählen...", BS_PUSHBUTTON, 716, 34, 160, 24, IDTS_GRID_PICK);
+    g_ts.grid = ts(L"RuneEditorTileDlg", nullptr, 0, 716, 62, 272, 224, IDTS_GRID);
+    g_ts.grid_info = ts(L"Static", nullptr, 0, 716, 290, 272, 32, IDTS_GRID_INFO);
+    ts(L"Static", L"Kachel (px):", 0, 716, 326, 70, 20, 0);
+    g_ts.grid_size = ts(L"ComboBox", nullptr, CBS_DROPDOWNLIST | WS_VSCROLL,
+                        790, 322, 60, 120, IDTS_GRID_SIZE);
+    for (const wchar_t* px : { L"32", L"48", L"64" })
+        SendMessageW(g_ts.grid_size, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(px));
+    SendMessageW(g_ts.grid_size, CB_SETCURSEL,
+                 g_ts.grid_tile_size == 48 ? 1 : (g_ts.grid_tile_size == 64 ? 2 : 0), 0);
+    ts(L"Static", L"Terrain-Tag:", 0, 858, 326, 76, 20, 0);
+    g_ts.grid_tag = ts(L"ComboBox", nullptr, CBS_DROPDOWNLIST | WS_VSCROLL,
+                       936, 322, 52, 160, IDTS_GRID_TAG);
+    for (int tag = 0; tag < TILESET_TERRAIN_TAGS; ++tag) {
+        const std::wstring ziffer = std::to_wstring(tag);
+        SendMessageW(g_ts.grid_tag, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(ziffer.c_str()));
+    }
+    SendMessageW(g_ts.grid_tag, CB_SETCURSEL, 0, 0);
+    ts(L"Button", L"Tag setzen", BS_PUSHBUTTON, 716, 350, 100, 24, IDTS_GRID_SET);
+    ts(L"Button", L"Tileset speichern", BS_PUSHBUTTON, 824, 350, 164, 24, IDTS_GRID_SAVE);
+    ts(L"Static", L"Übergang (m):", 0, 716, 384, 84, 20, 0);
+    HWND blend_edit = ts(L"Edit", L"0.75", WS_BORDER | ES_LEFT, 802, 380, 50, 24, IDTS_BLEND);
+    {
+        const JsonValue* ter = g.map_root.find("terrain");
+        const JsonValue* alt_blend = ter && ter->is_obj() ? ter->find("blend") : nullptr;
+        const double wert = alt_blend && alt_blend->is_num() && std::isfinite(alt_blend->number())
+            ? alt_blend->number() : static_cast<double>(world::TERRAIN_BLEND_DEFAULT);
+        SetWindowTextW(blend_edit, utf8_to_wide(map_props_number_display(alt_blend, wert)).c_str());
+        g_ts.blend_before = ts_text(IDTS_BLEND);
+    }
+    ts(L"Static", L"0 = harte Kanten", 0, 858, 384, 130, 20, 0);
+    ts_grid_info();
+
+    event_view_update(g_ts.view, g_ts.win);   // B5: Scrollleisten stellen
+    tooltip_attach(g_ts.win);                 // B9: kurze Erklärungen am Control
     ShowWindow(g_ts.win, SW_SHOW);
     core::log_info("Tileset-Editor geöffnet (" +
                    std::to_string(g_ts.names.size()) + " Texturen)");
@@ -2786,8 +3774,8 @@ bool switch_project(const std::string& name, bool departure_checked) {
     g.sel_obj = -1;
     g.marker_selection = {};
     g.project_start_visible = false;
-    g.undo_stack.clear();
-    g.redo_stack.clear();
+    undo_history_clear(g.undo);
+    undo_history_refresh();   // B9: offenes Verlaufs-Fenster zeigt keine alte Karte
 
     // Objekt-/Eigenschaftsfelder, Dateischnappschuss und Terrain leeren.
     g.objects = nullptr;
@@ -2822,6 +3810,7 @@ bool switch_project(const std::string& name, bool departure_checked) {
 
     // Merker für den nächsten Start schreiben.
     write_file(g.root + "\\log\\last_project.txt", name);
+    settings_note_project(name);   // B9: Verlauf in editor_settings.json
     core::log_info("Projekt gewechselt: " + name + " (" +
                    std::to_string(g.map_files.size()) + " Karten)");
     return true;
@@ -2948,12 +3937,15 @@ void open_project_dialog() {
     wc.hbrBackground = GetSysColorBrush(COLOR_BTNFACE);
     RegisterClassW(&wc);
 
-    const int W = ui_px(360), H = ui_px(420);
+    const DWORD prj_style = WS_POPUP | WS_CAPTION | WS_SYSMENU;
+    int W = 0, H = 0;
+    dialog_client_to_outer(prj_style, WS_EX_DLGMODALFRAME, ui_dpi(),
+                           dialog_scale(360, ui_dpi()), dialog_scale(420, ui_dpi()),
+                           W, H);
     RECT mr;
     GetWindowRect(g.main, &mr);
     g_prj.win = CreateWindowExW(WS_EX_DLGMODALFRAME, L"RuneEditorProjectDlg",
-                                L"Projekt wechseln",
-                                WS_POPUP | WS_CAPTION | WS_SYSMENU,
+                                L"Projekt wechseln", prj_style,
                                 mr.left + ui_px(240), mr.top + ui_px(100), W, H,
                                 g.main, nullptr, GetModuleHandleW(nullptr), nullptr);
 
@@ -2974,9 +3966,11 @@ void open_project_dialog() {
     prj_control(L"Button", L"Anlegen", BS_PUSHBUTTON,     130, 300, 100, 30, IDPR_CREATE);
     prj_control(L"Button", L"Schließen", BS_PUSHBUTTON,  240, 300, 100, 30, IDPR_CLOSE);
 
-    prj_label(L"Hinweis: Der Editor startet mit dem zuletzt geöffneten Projekt.",
-              16, 344, 330);
+    prj_control(L"Static",
+                L"Hinweis: Der Editor startet mit dem zuletzt geöffneten Projekt.",
+                0, 16, 344, 330, 38, 0);
 
+    tooltip_attach(g_prj.win);   // B9
     ShowWindow(g_prj.win, SW_SHOW);
     SetFocus(g_prj.list);
 }
@@ -2986,11 +3980,11 @@ static std::string map_file_id(const std::string& file) {
     return file.size() > 5 ? file.substr(0, file.size() - 5) : file;
 }
 
-// Z8: Karten-Hierarchie speichern - "map_tree": { "<karten-id>": tiefe } in
-// system.json. Die Reihenfolge der Dateiliste bleibt unverändert (Indizes
-// bleiben stabil), nur die Einrücktiefe gehört zum Projekt. Geschrieben wird
-// über dieselbe Dateitransaktion wie der Spielerstart: beobachten, prüfen,
-// schreiben, Konflikt melden - fremde Felder bleiben erhalten.
+// Z8/B3: Karten-Hierarchie speichern - "map_tree": { "<karten-id>": tiefe } und
+// "map_order": [ "<karten-id>", ... ] in system.json. Die Tiefen UND die
+// Reihenfolge gehören zum Projekt (Drag&Drop-Umhängen bleibt so erhalten).
+// Geschrieben wird über dieselbe Dateitransaktion wie der Spielerstart:
+// beobachten, prüfen, schreiben, Konflikt melden - fremde Felder bleiben erhalten.
 bool map_tree_save() {
     if (g.project_name.empty()) return false;
     DocumentStore store;
@@ -3010,12 +4004,30 @@ bool map_tree_save() {
                     L"Kartenbaum", MB_OK | MB_ICONERROR);
         return false;
     }
+    // B3: Das Dokument liefert Reihenfolge und Tiefen INCLUDING Gruppen.
+    // Ohne Gruppen ist das bytegleich zum bisherigen Stand (nur Karten-IDs).
     JsonValue tree = JsonValue::make_obj();
-    for (size_t i = 0; i < g.map_files.size(); ++i) {
-        const int tiefe = i < g.map_depth.size() ? g.map_depth[i] : 0;
-        tree.set(map_file_id(g.map_files[i]), JsonValue::make_num(tiefe, true));
+    JsonValue order = JsonValue::make_arr();
+    for (const auto& paar : g.map_doc.depths()) {
+        tree.set(paar.first, JsonValue::make_num(paar.second, true));
+        order.arr.push_back(JsonValue::make_str(paar.first));
     }
+    JsonValue groups = JsonValue::make_arr();
+    for (const MapTreeGroup& gruppe : g.map_doc.groups) {
+        JsonValue e = JsonValue::make_obj();
+        e.set("id", JsonValue::make_str(gruppe.id));
+        e.set("name", JsonValue::make_str(gruppe.name));
+        groups.arr.push_back(std::move(e));
+    }
+    system.set("map_groups", std::move(groups));
+    JsonValue icons = JsonValue::make_obj();
+    for (const auto& paar : g.map_doc.live_icons())
+        icons.set(paar.first, JsonValue::make_num(paar.second, true));
+    system.set("map_icons", std::move(icons));
     system.set("map_tree", std::move(tree));
+    // B3: Reihenfolge mitspeichern, damit Drag&Drop-Umhängen einen Neustart
+    // übersteht (map_tree hält nur Tiefen; die Ordnung steht in map_order).
+    system.set("map_order", std::move(order));
     result = store.save(snapshot, json_write(system), recovery);
     if (result != assets::Result::Ok) {
         document_result_notice(g.main, L"Kartenbaum nicht gespeichert", result, recovery, g.project_dir);
@@ -3054,6 +4066,26 @@ void scan_maps() {
     if (read_file(g.project_dir + "\\system.json", system_text)) {
         try { system = json_parse(system_text); } catch (...) { system = JsonValue{}; }
     }
+    // B3: gespeicherte Reihenfolge (map_order) anwenden, damit Drag&Drop-Umhängen
+    // einen Neustart übersteht. Dateiliste und Namen wandern gemeinsam; neue
+    // Karten (nicht in map_order) bleiben in Dateilisten-Reihenfolge am Ende.
+    const JsonValue* order = system.find("map_order");
+    if (order && order->is_arr() && !order->arr.empty()) {
+        std::vector<std::string> ids, want;
+        ids.reserve(g.map_files.size());
+        for (const std::string& f : g.map_files) ids.push_back(map_file_id(f));
+        for (const JsonValue& e : order->arr) if (e.is_str()) want.push_back(e.str);
+        const std::vector<int> perm = map_tree_order_permutation(ids, want);
+        std::vector<std::string> neue_files, neue_names;
+        neue_files.reserve(g.map_files.size());
+        neue_names.reserve(g.map_names.size());
+        for (int idx : perm) {
+            neue_files.push_back(g.map_files[static_cast<size_t>(idx)]);
+            neue_names.push_back(g.map_names[static_cast<size_t>(idx)]);
+        }
+        g.map_files = std::move(neue_files);
+        g.map_names = std::move(neue_names);
+    }
     const JsonValue* tree = system.find("map_tree");
     if (tree && tree->is_obj()) {
         for (size_t i = 0; i < g.map_files.size(); ++i) {
@@ -3065,6 +4097,62 @@ void scan_maps() {
         }
     }
     map_tree_normalize(g.map_depth);   // keine Karte ohne Elternteil
+
+    // B3: Gruppen (Ordner), Reihenfolge mit Gruppen und Karten-Icons lesen.
+    // Das Dokument ist die Baum-Sicht; map_files/map_names/map_depth bleiben
+    // die Karten-Sicht darauf und werden aus ihm abgeglichen.
+    g.map_doc.files = g.map_files;
+    g.map_doc.names = g.map_names;
+    g.map_doc.groups.clear();
+    const JsonValue* groups = system.find("map_groups");
+    if (groups && groups->is_arr()) {
+        for (const JsonValue& e : groups->arr) {
+            if (!e.is_obj()) continue;
+            const JsonValue* id = e.find("id");
+            const JsonValue* name = e.find("name");
+            if (!id || !id->is_str() || id->str.empty()) continue;
+            bool doppelt = false;
+            for (const MapTreeGroup& vor : g.map_doc.groups)
+                if (vor.id == id->str) { doppelt = true; break; }
+            if (doppelt) continue;
+            g.map_doc.groups.push_back(MapTreeGroup{ id->str, name && name->is_str() ? name->str : id->str });
+        }
+    }
+    g.map_doc.icons.clear();
+    const JsonValue* icons = system.find("map_icons");
+    if (icons && icons->is_obj()) {
+        for (const auto& paar : icons->obj) {
+            if (!paar.second.is_num()) continue;
+            const double wert = paar.second.number();
+            if (!std::isfinite(wert)) continue;
+            const int icon = static_cast<int>(wert);
+            if (!map_tree_icon_valid(icon)) continue;
+            g.map_doc.icons.emplace_back(paar.first, icon);
+        }
+    }
+    // Reihenfolge: map_order mischt Karten-IDs und "gruppe:<id>".
+    std::vector<std::string> want;
+    if (order && order->is_arr())
+        for (const JsonValue& e : order->arr) if (e.is_str()) want.push_back(e.str);
+    std::vector<std::pair<std::string, int>> tiefen;
+    if (tree && tree->is_obj()) {
+        for (const auto& paar : tree->obj) {
+            if (!paar.second.is_num()) continue;
+            const double wert = paar.second.number();
+            if (!std::isfinite(wert)) continue;
+            tiefen.emplace_back(paar.first, static_cast<int>(wert));
+        }
+    }
+    // Ohne Gruppen bleibt der alte Weg maßgeblich: die Kartenreihenfolge wurde
+    // oben schon über map_tree_order_permutation angewandt.
+    if (g.map_doc.groups.empty()) {
+        for (size_t i = 0; i < g.map_files.size(); ++i)
+            tiefen.emplace_back(map_file_id(g.map_files[i]), g.map_depth[i]);
+        want.clear();
+        for (const std::string& f : g.map_files) want.push_back(map_file_id(f));
+    }
+    g.map_doc.rebuild(want, tiefen);
+    maptree_sync_from_doc();
 }
 
 // Karten-Untermenü neu aufbauen (nach Anlegen/Löschen/Laden).
@@ -3127,7 +4215,69 @@ int map_tree_start_index() {
     return -1;
 }
 
+// B3: Karten-Sicht (Dateiliste, Namen, Tiefen) aus dem Dokument abgleichen.
+// Die Zeilen sind der Baum mit Ordnern; die Kartenliste lässt die Ordner
+// heraus und bleibt in Baumreihenfolge. Die aktuelle Karte folgt ihrem
+// Dateinamen, weil sich ihr Index verschoben haben kann.
+void maptree_sync_from_doc() {
+    const std::string cur_file =
+        (g.cur_map >= 0 && static_cast<size_t>(g.cur_map) < g.map_files.size())
+            ? g.map_files[static_cast<size_t>(g.cur_map)] : std::string();
+    g.map_files = g.map_doc.files;
+    g.map_names = g.map_doc.names;
+    // Karten-Tiefen für die bestehenden Wege (Einrücken, Kontextmenü) aus den
+    // Zeilen ziehen: eine Karte erbt die Tiefe ihrer Zeile.
+    g.map_depth.assign(g.map_files.size(), 0);
+    for (size_t i = 0; i < g.map_doc.rows.size() && i < g.map_doc.depth.size(); ++i) {
+        const MapTreeRow& zeile = g.map_doc.rows[i];
+        if (zeile.group || zeile.ref < 0 || zeile.ref >= static_cast<int>(g.map_depth.size())) continue;
+        g.map_depth[static_cast<size_t>(zeile.ref)] = g.map_doc.depth[i];
+    }
+    if (!cur_file.empty()) {
+        const auto it = std::find(g.map_files.begin(), g.map_files.end(), cur_file);
+        g.cur_map = it != g.map_files.end() ? static_cast<int>(it - g.map_files.begin()) : -1;
+    }
+}
+
+// B3: Zeilenindex eines Baumknotens. Der lParam trägt den Zeilenindex; die
+// Wurzel und ungültige Knoten liefern -1.
+int maptree_row_at(HTREEITEM item) {
+    if (!g.map_tree || !item) return -1;
+    TVITEMW it{};
+    it.mask = TVIF_PARAM;
+    it.hItem = item;
+    if (!TreeView_GetItem(g.map_tree, &it)) return -1;
+    const int row = static_cast<int>(it.lParam);
+    return row >= 0 && row < static_cast<int>(g.map_doc.rows.size()) ? row : -1;
+}
+
+// B3: Mehrfachauswahl in den Baum malen. Der Win32-TreeView markiert von sich
+// aus nur eine Zeile; die übrigen bekommen TVIS_SELECTED von Hand.
+void maptree_apply_selection() {
+    if (!g.map_tree) return;
+    const HTREEITEM root = TreeView_GetRoot(g.map_tree);
+    if (!root) return;
+    std::vector<HTREEITEM> offen;
+    for (HTREEITEM it = TreeView_GetChild(g.map_tree, root); it;
+         it = TreeView_GetNextSibling(g.map_tree, it)) offen.push_back(it);
+    while (!offen.empty()) {
+        const HTREEITEM it = offen.back();
+        offen.pop_back();
+        const int row = maptree_row_at(it);
+        const bool gewaehlt = row >= 0 && g.map_doc.sel.has(row);
+        TVITEMW mark{};
+        mark.mask = TVIF_HANDLE | TVIF_STATE;
+        mark.hItem = it;
+        mark.stateMask = TVIS_SELECTED;
+        mark.state = gewaehlt ? TVIS_SELECTED : 0;
+        SendMessageW(g.map_tree, TVM_SETITEMW, 0, reinterpret_cast<LPARAM>(&mark));
+        for (HTREEITEM kind = TreeView_GetChild(g.map_tree, it); kind;
+             kind = TreeView_GetNextSibling(g.map_tree, kind)) offen.push_back(kind);
+    }
+}
+
 void maptree_fill() {
+    first_run_refresh();   // B9: Häkchen folgen dem echten Kartenstand
     if (!g.map_tree) return;
     SendMessageW(g.map_tree, TVM_DELETEITEM, 0,
                  reinterpret_cast<LPARAM>(TVI_ROOT));
@@ -3149,25 +4299,28 @@ void maptree_fill() {
     // deshalb existiert für jede Tiefe genau ein Elternteil.
     std::vector<HTREEITEM> eltern;
     eltern.push_back(root);
-    const int start = map_tree_start_index();
-    const int anzahl = static_cast<int>(g.map_names.size());
-    auto depth_at = [&](int i) {
-        return i >= 0 && i < static_cast<int>(g.map_depth.size()) ? g.map_depth[i] : 0;
-    };
+    const int start_card = map_tree_start_index();
+    const int start = g.map_doc.row_of_card(start_card);
+    // B3: Der Baum zeichnet die ZEILEN des Dokuments - Karten und Gruppen.
+    // Der lParam trägt den Zeilenindex (nicht mehr den Kartenindex), damit
+    // Ordner und Mehrfachauswahl dieselbe Adresse haben.
+    const int anzahl = static_cast<int>(g.map_doc.rows.size());
     for (int i = 0; i < anzahl; ++i) {
-        const int tiefe = depth_at(i);
+        const int tiefe = g.map_doc.row_depth(i);
         TVINSERTSTRUCTW mi{};
         mi.hParent = tiefe < static_cast<int>(eltern.size()) ? eltern[static_cast<size_t>(tiefe)] : root;
         mi.hInsertAfter = TVI_LAST;
-        // Etappe 37: Graphik wie im XP-Kartenbaum - Ordner für Karten mit
-        // Unterkarten, Blatt für einfache Karten, Flag für den Projektstart.
+        // Etappe 37/B3: Graphik wie im XP-Kartenbaum - Ordner für Gruppen und
+        // Karten mit Unterkarten, Blatt für einfache Karten, Stern für den
+        // Projektstart, dazu ein frei gewähltes Karten-Icon.
         mi.item.mask = TVIF_TEXT | TVIF_PARAM | TVIF_IMAGE | TVIF_SELECTEDIMAGE;
-        std::wstring label = utf8_to_wide(g.map_names[i]);
+        std::wstring label = utf8_to_wide(g.map_doc.row_name(i));
         mi.item.pszText = label.data();
         mi.item.lParam = i;
-        const bool hat_kinder = i + 1 < anzahl && depth_at(i + 1) > tiefe;
-        const bool ist_start = i == start;
-        const int icon = map_tree_icon(tiefe, hat_kinder, ist_start);
+        const bool ist_start = i == start && start >= 0;
+        // Aufgeklappte Ordner zeigen das offene Icon; der Zustand steht erst
+        // nach dem Einfügen fest, deshalb wird er unten nachgezogen.
+        const int icon = g.map_doc.row_icon(i, start, false);
         mi.item.iImage = icon;
         mi.item.iSelectedImage = icon;
         const HTREEITEM neu = TreeView_InsertItem(g.map_tree, &mi);
@@ -3191,6 +4344,7 @@ void maptree_fill() {
     SendMessageW(g.map_tree, TVM_EXPAND, TVE_EXPAND,
                  reinterpret_cast<LPARAM>(root));
     maptree_select_current();
+    maptree_apply_selection();   // B3: die übrigen gewählten Zeilen nachmalen
     maptree_update_buttons();
 }
 
@@ -3200,6 +4354,9 @@ void maptree_select_index(int index) {
     if (!g.map_tree) return;
     const HTREEITEM root = TreeView_GetRoot(g.map_tree);
     if (!root || index < 0) { TreeView_SelectItem(g.map_tree, nullptr); maptree_update_buttons(); return; }
+    // B3: Der lParam traegt Zeilenindizes; gesucht wird die Zeile der Karte.
+    const int gesucht = g.map_doc.row_of_card(index);
+    if (gesucht < 0) { TreeView_SelectItem(g.map_tree, nullptr); maptree_update_buttons(); return; }
     std::vector<HTREEITEM> offen;
     for (HTREEITEM it = TreeView_GetChild(g.map_tree, root); it;
          it = TreeView_GetNextSibling(g.map_tree, it)) offen.push_back(it);
@@ -3209,7 +4366,7 @@ void maptree_select_index(int index) {
         TVITEMEXW item{};
         item.mask = TVIF_PARAM;
         item.hItem = it;
-        if (TreeView_GetItem(g.map_tree, &item) && static_cast<int>(item.lParam) == index) {
+        if (TreeView_GetItem(g.map_tree, &item) && static_cast<int>(item.lParam) == gesucht) {
             TreeView_SelectItem(g.map_tree, it);
             maptree_update_buttons();
             return;
@@ -3232,32 +4389,332 @@ void maptree_select_current() {
 // mit, damit keine Karte ohne Elternteil entsteht; bei einem Schreibfehler
 // bleibt die alte Tiefe stehen.
 bool maptree_indent(int delta) {
-    const int index = maptree_selected();
-    if (delta == 0 || index < 0 || index >= static_cast<int>(g.map_depth.size())) return false;
-    const std::vector<int> vorher = g.map_depth;
-    const int tiefe = g.map_depth[static_cast<size_t>(index)];
-    if (delta > 0 && (index == 0 || tiefe >= MAP_TREE_MAX_DEPTH)) {
-        status_mode(L"Einrücken nicht möglich: keine Karte darüber oder maximale Tiefe erreicht");
+    // B3: Auf ZEILEN rechnen und die Mehrfachauswahl nutzen. Ohne Auswahl
+    // gilt die Zeile unter dem Cursor (auch eine Gruppe).
+    const int zeile = maptree_selected_row();
+    if (delta == 0 || zeile < 0) return false;
+    if (g.map_doc.sel.empty()) g.map_doc.sel.rows = { zeile };
+    const std::vector<int> vorher_tiefen = g.map_doc.depth;
+    const std::vector<std::string> vorher_files = g.map_files;
+    const std::vector<std::string> vorher_names = g.map_names;
+    const int anzahl = static_cast<int>(g.map_doc.selection_roots().size());
+    if (!g.map_doc.shift_selection(delta)) {
+        status_mode(delta > 0 ? L"Einrücken nicht möglich: keine Zeile darüber oder maximale Tiefe erreicht"
+                              : L"Die Zeile steht bereits auf Stufe 0");
         return false;
     }
-    if (delta < 0 && tiefe == 0) {
-        status_mode(L"Die Karte steht bereits auf Stufe 0");
-        return false;
-    }
-    if (!map_tree_shift(g.map_depth, index, delta)) return false;
+    maptree_sync_from_doc();
     if (!map_tree_save()) {
-        g.map_depth = vorher;
+        g.map_doc.depth = vorher_tiefen;
+        g.map_files = vorher_files;
+        g.map_names = vorher_names;
+        maptree_sync_from_doc();
         return false;
     }
     maptree_fill();
-    maptree_select_index(index);
-    status_mode(delta > 0 ? L"Karte eingerückt" : L"Karte ausgerückt");
+    status_mode(delta > 0 ? (anzahl > 1 ? L"Zeilen eingerückt" : L"Karte eingerückt")
+                          : (anzahl > 1 ? L"Zeilen ausgerückt" : L"Karte ausgerückt"));
     return true;
+}
+
+// B3: Teilbaum per Drag&Drop umhängen - jetzt auf ZEILEN und mit der
+// Mehrfachauswahl. `ziel` ist die Zielzeile in der Ausgangsliste, `als_kind`
+// wählt Kind (Drag&Drop) oder Geschwister hinter dem Ziel-Teilbaum (Einfügen).
+// Gleicher Speicher-/Rückroll-Weg wie maptree_indent.
+bool maptree_move_rows(int ziel, bool als_kind) {
+    if (g.map_doc.sel.empty()) {
+        const int zeile = maptree_selected_row();
+        if (zeile < 0) return false;
+        g.map_doc.sel.rows = { zeile };
+    }
+    const std::vector<int> vorher_tiefen = g.map_doc.depth;
+    const std::vector<MapTreeRow> vorher_rows = g.map_doc.rows;
+    const std::vector<std::string> vorher_files = g.map_files;
+    const std::vector<std::string> vorher_names = g.map_names;
+    const MapTreeSelection vorher_sel = g.map_doc.sel;
+    const int anzahl = static_cast<int>(g.map_doc.selection_roots().size());
+    if (!g.map_doc.move_selection(ziel, als_kind)) return false;
+    maptree_sync_from_doc();
+    if (!map_tree_save()) {
+        g.map_doc.depth = vorher_tiefen;
+        g.map_doc.rows = vorher_rows;
+        g.map_doc.sel = vorher_sel;
+        g.map_files = vorher_files;
+        g.map_names = vorher_names;
+        maptree_sync_from_doc();
+        return false;
+    }
+    maptree_fill();
+    status_mode(anzahl > 1 ? L"Zeilen umgehängt" : L"Karte umgehängt");
+    return true;
+}
+
+// Eine einzelne Karte umhängen (Neue Karte, Einfügen). Die Auswahl bleibt,
+// wie sie war; nur diese Karte wandert.
+bool maptree_move_card(int card, int ziel_card, bool als_kind) {
+    const int zeile = g.map_doc.row_of_card(card);
+    const int ziel = ziel_card < 0 ? -1 : g.map_doc.row_of_card(ziel_card);
+    if (zeile < 0 || (ziel_card >= 0 && ziel < 0)) return false;
+    const std::vector<int> vorher_tiefen = g.map_doc.depth;
+    const std::vector<MapTreeRow> vorher_rows = g.map_doc.rows;
+    const std::vector<std::string> vorher_files = g.map_files;
+    const std::vector<std::string> vorher_names = g.map_names;
+    if (!g.map_doc.move_card(card, ziel, als_kind)) return false;
+    maptree_sync_from_doc();
+    if (!map_tree_save()) {
+        g.map_doc.depth = vorher_tiefen;
+        g.map_doc.rows = vorher_rows;
+        g.map_files = vorher_files;
+        g.map_names = vorher_names;
+        maptree_sync_from_doc();
+        return false;
+    }
+    maptree_fill();
+    return true;
+}
+
+// B3: modale Zieh-Schleife für den Kartenbaum (Standard-TreeView-Drag&Drop).
+// Loslassen über einer Karte hängt den Teilbaum als ihr Kind ein (direkt hinter
+// ihr). Esc/Fangverlust bricht ab. Die Zielrechnung (Block entfernen, hinter
+// das Ziel einfügen, Tiefe = Ziel+1) ist portabel in map_tree_move geprüft.
+void maptree_drag_drop(int von) {
+    static bool s_dragging = false;
+    if (s_dragging || !g.map_tree || g.props_dlg || von < 0) return;
+    const int n = static_cast<int>(g.map_doc.rows.size());
+    if (von >= n) return;
+    // B3: Ist die gezogene Zeile Teil der Mehrfachauswahl, wandert die ganze
+    // Auswahl. Sonst gilt nur diese Zeile (wie bisher).
+    if (!g.map_doc.sel.has(von)) g.map_doc.sel.rows = { von };
+    const std::vector<int> gezogen = g.map_doc.selection_covered();
+    auto ist_gezogen = [&gezogen](int row) {
+        return std::find(gezogen.begin(), gezogen.end(), row) != gezogen.end();
+    };
+
+    s_dragging = true;
+    SetCapture(g.map_tree);
+    int drop = -1;
+    bool done = false, cancel = false;
+    MSG msg;
+    while (!done && GetMessageW(&msg, nullptr, 0, 0) > 0) {
+        if (msg.message == WM_MOUSEMOVE) {
+            POINT pt{ GET_X_LPARAM(msg.lParam), GET_Y_LPARAM(msg.lParam) };
+            MapWindowPoints(msg.hwnd, g.map_tree, &pt, 1);
+            TVHITTESTINFO hit{};
+            hit.pt = pt;
+            HTREEITEM h = TreeView_HitTest(g.map_tree, &hit);
+            int idx = -1;
+            if (h && (hit.flags & TVHT_ONITEM)) {
+                TVITEMW it{};
+                it.mask = TVIF_PARAM;
+                it.hItem = h;
+                if (TreeView_GetItem(g.map_tree, &it)) idx = static_cast<int>(it.lParam);
+            }
+            // Kein Ziel auf sich selbst, im eigenen Teilbaum oder auf der Wurzel.
+            if (idx < 0 || ist_gezogen(idx)) {
+                idx = -1;
+                h = nullptr;
+            }
+            drop = idx;
+            TreeView_SelectDropTarget(g.map_tree, h);
+            continue;
+        }
+        if (msg.message == WM_LBUTTONUP) { done = true; continue; }
+        if (msg.message == WM_KEYDOWN) {
+            if (msg.wParam == VK_ESCAPE) { cancel = true; done = true; }
+            continue;
+        }
+        if (msg.message == WM_CAPTURECHANGED) {
+            if (msg.hwnd == g.map_tree && msg.lParam != 0) { cancel = true; done = true; }
+            continue;
+        }
+        TranslateMessage(&msg);
+        DispatchMessageW(&msg);
+    }
+    TreeView_SelectDropTarget(g.map_tree, nullptr);
+    ReleaseCapture();
+    s_dragging = false;
+    if (cancel || !done || drop < 0) return;
+    if (!g.map_tree || !IsWindow(g.map_tree)) return;   // Fenster mitten im Zug geschlossen
+    if (g.props_dlg || drop >= static_cast<int>(g.map_doc.rows.size())) return;
+    if (g.map_doc.row_depth(drop) >= MAP_TREE_MAX_DEPTH) {
+        status_mode(L"Umhängen nicht möglich: maximale Tiefe erreicht");
+        return;
+    }
+    maptree_move_rows(drop, true);
+}
+
+// B3: Die markierte Karte zur Projekt-Startkarte machen. Übernimmt die
+// Startposition der Karte (map["start"], sonst Kartenmitte 0,0) und schreibt
+// system.json über dieselbe Transaktion wie der Spielerstart per Klick. Der
+// Baum markiert die Startkarte danach fett; der 3D-Marker wird aufgefrischt
+// (er erscheint nur, wenn die Startkarte die gerade geladene Karte ist).
+void maptree_set_start(int index) {
+    if (g.props_dlg || index < 0 || static_cast<size_t>(index) >= g.map_files.size()) return;
+    const std::string filename = g.map_files[static_cast<size_t>(index)];
+    std::string map_id;
+    if (!playtest_map_id(filename, map_id)) {
+        data_prompt(g.main, L"Die Karte hat keine gültige Karten-ID.", L"Startkarte", MB_OK | MB_ICONERROR);
+        return;
+    }
+    int matches = 0;
+    for (const auto& file : g.map_files) {
+        std::string id;
+        if (playtest_map_id(file, id) && id == map_id) ++matches;
+    }
+    if (matches != 1) {
+        data_prompt(g.main, L"Diese Karten-ID ist mehrdeutig. Bitte die doppelten Kartendateien prüfen.",
+                    L"Startkarte", MB_OK | MB_ICONERROR);
+        return;
+    }
+    // Startposition der Karte lesen (map["start"]); fehlt sie, Kartenmitte (0,0).
+    double x = 0.0, z = 0.0;
+    DocumentStore mstore;
+    DocumentSnapshot msnap;
+    if (mstore.open(g.root, g.project_name, true, filename) == assets::Result::Ok &&
+        mstore.observe(msnap) == assets::Result::Ok && msnap.present) {
+        JsonValue map;
+        if (project_start_parse(msnap.bytes, map)) {
+            const JsonValue* st = map.find("start");
+            if (st && st->is_obj()) {
+                const JsonValue* sx = st->find("x");
+                const JsonValue* sz = st->find("z");
+                if (sx && sx->is_num() && std::isfinite(sx->number())) x = sx->number();
+                if (sz && sz->is_num() && std::isfinite(sz->number())) z = sz->number();
+            }
+        }
+    }
+    DocumentStore store;
+    DocumentSnapshot snapshot;
+    DocumentRecovery recovery;
+    assets::Result result = store.open(g.root, g.project_name, false, "system.json");
+    if (result == assets::Result::Ok) result = store.observe(snapshot);
+    if (result == assets::Result::Ok && !snapshot.present) result = assets::Result::Missing;
+    if (result != assets::Result::Ok) {
+        document_result_notice(g.main, L"Startkarte nicht gespeichert", result, recovery, g.project_dir);
+        return;
+    }
+    JsonValue system;
+    if (!project_start_parse(snapshot.bytes, system)) {
+        data_prompt(g.main, L"system.json ist nicht als gültiges Projektobjekt lesbar. Die Datei bleibt unverändert.",
+                    L"Startkarte", MB_OK | MB_ICONERROR);
+        return;
+    }
+    const ProjectStartEdit edit = project_start_prepare(system, map_id, x, z);
+    if (!edit.ok) {
+        data_prompt(g.main, utf8_to_wide(edit.error).c_str(), L"Startkarte", MB_OK | MB_ICONERROR);
+        return;
+    }
+    if (edit.changed) result = store.save(snapshot, json_write(edit.value), recovery);
+    if (result != assets::Result::Ok) {
+        document_result_notice(g.main, L"Startkarte nicht gespeichert", result, recovery, g.project_dir);
+        return;
+    }
+    refresh_project_start_marker();
+    maptree_fill();
+    maptree_select_index(index);
+    status_mode((L"Startkarte festgelegt: " + utf8_to_wide(g.map_names[static_cast<size_t>(index)])).c_str());
+    core::log_info("Startkarte festgelegt: " + map_id);
+}
+
+// B3: Kopierte Karte als Geschwister hinter dem Teilbaum der Quelle einfügen.
+// Legt eine neue Kartendatei mit frischer ID an (Inhalt der Quelle, Name +
+// " (Kopie)"), lädt sie und hängt sie auf gleicher Tiefe hinter die Quelle.
+// maptree_move speichert Tiefen + Reihenfolge; die neue Karte bleibt aktuell.
+void maptree_paste() {
+    if (g.props_dlg || g.map_clipboard.empty()) return;
+    const std::string source = g.map_clipboard;
+    const auto sit = std::find(g.map_files.begin(), g.map_files.end(), source);
+    if (sit == g.map_files.end()) {
+        g.map_clipboard.clear();
+        status_mode(L"Einfügen nicht möglich: die kopierte Karte existiert nicht mehr");
+        return;
+    }
+    // Aktuelle Karte zuerst sichern (wie beim Anlegen); danach die Quelle lesen,
+    // damit ungespeicherte Änderungen der Quelle in der Kopie landen.
+    if (g.cur_map >= 0 && !prepare_map_departure()) return;
+    const std::string previous = g.cur_map >= 0 && g.cur_map < static_cast<int>(g.map_files.size())
+                                     ? g.map_files[static_cast<size_t>(g.cur_map)] : std::string();
+    DocumentStore rstore;
+    DocumentSnapshot rsnap;
+    if (rstore.open(g.root, g.project_name, true, source) != assets::Result::Ok ||
+        rstore.observe(rsnap) != assets::Result::Ok || !rsnap.present) {
+        status_mode(L"Einfügen nicht möglich: die kopierte Karte ist nicht lesbar");
+        return;
+    }
+    JsonValue map;
+    if (!project_start_parse(rsnap.bytes, map) || !map.is_obj()) {
+        data_prompt(g.main, L"Die kopierte Karte ist kein gültiges Kartenobjekt.",
+                    L"Karte einfügen", MB_OK | MB_ICONERROR);
+        return;
+    }
+    // Nächste freie ID: welt01, welt02, ... (wie "Neue Karte").
+    int n = 1;
+    std::string id;
+    char buf[32];
+    do {
+        std::snprintf(buf, sizeof(buf), "welt%02d", n++);
+        id = buf;
+    } while (std::find(g.map_files.begin(), g.map_files.end(), id + ".json") != g.map_files.end() ||
+             file_path_exists(g.project_dir + "\\maps\\" + id + ".json"));
+    const JsonValue* name = map.find("name");
+    const std::string base = name && name->is_str() ? name->str : map_file_id(source);
+    map.set("name", JsonValue::make_str(base + " (Kopie)"));
+    if (!editor_json_utf8(map) || !editor_json_serializable(map)) {
+        data_prompt(g.main, L"Die Kopie enthält ungültiges Unicode oder eine nicht darstellbare Zahl.",
+                    L"Karte einfügen", MB_OK | MB_ICONERROR);
+        return;
+    }
+    const std::string directory = g.project_dir + "\\maps";
+    DocumentStore store;
+    DocumentSnapshot missing;   // Keine bestehende Karte darf ersetzt werden.
+    DocumentRecovery recovery;
+    assets::Result result = store.open(g.root, g.project_name, true, id + ".json");
+    if (result == assets::Result::Ok) result = store.save(missing, json_write(map), recovery);
+    if (result != assets::Result::Ok) {
+        document_result_notice(g.main, L"Karte nicht eingefügt", result, recovery, directory);
+        return;
+    }
+    core::log_info("Karte eingefügt (Kopie von " + source + "): " + id);
+    scan_maps();
+    const auto old = std::find(g.map_files.begin(), g.map_files.end(), previous);
+    g.cur_map = old == g.map_files.end() ? -1 : static_cast<int>(old - g.map_files.begin());
+    rebuild_map_menu();
+    const auto created = std::find(g.map_files.begin(), g.map_files.end(), id + ".json");
+    if (created == g.map_files.end() ||
+        !load_map(static_cast<int>(created - g.map_files.begin()), true)) {
+        MessageBoxW(g.main, L"Die Kopie wurde angelegt, konnte aber nicht geladen werden.",
+                    L"Karte einfügen", MB_OK | MB_ICONERROR);
+        maptree_select_current();
+        return;
+    }
+    // Als Geschwister hinter den Teilbaum der Quelle hängen (gleiche Tiefe).
+    // Die neue Karte liegt am Ende (c >= Ende des Quellen-Teilbaums); Einfügeindex
+    // in der Restliste ist genau das Teilbaum-Ende.
+    const auto src2 = std::find(g.map_files.begin(), g.map_files.end(), source);
+    const auto neu2 = std::find(g.map_files.begin(), g.map_files.end(), id + ".json");
+    if (src2 != g.map_files.end() && neu2 != g.map_files.end()) {
+        const int s = static_cast<int>(src2 - g.map_files.begin());
+        const int c = static_cast<int>(neu2 - g.map_files.begin());
+        // Geschwister hinter den GANZEN Quellen-Teilbaum, gleiche Tiefe.
+        maptree_move_card(c, s, false);
+    }
+    sync_object_list();
+    sync_property_fields();
+    update_title();
+    status_mode(L"Karte eingefügt");
 }
 
 // Karten-Index des markierten Baum-Eintrags (-1 = Wurzel/nichts markiert).
 int maptree_selected() {
-    return main_tree_selected_index(g.map_tree);
+    // B3: Der Baum adressiert Zeilen; die Editorwege brauchen Kartenindizes.
+    // Eine gewaehlte Gruppe liefert -1 (sie ist keine Karte).
+    const int row = maptree_row_at(main_tree_selection(g.map_tree));
+    return row >= 0 ? g.map_doc.card_of_row(row) : -1;
+}
+
+// B3: Die gewaehlte ZEILE (auch Gruppen), -1 ohne Auswahl.
+int maptree_selected_row() {
+    return maptree_row_at(main_tree_selection(g.map_tree));
 }
 
 // Aktionen warten, bis ein bereits angeforderter Kartenwechsel einschließlich
@@ -3330,7 +4787,7 @@ bool maptree_apply_rename(int index, const std::string& new_name) {
         PostMessageW(g.main, WM_TREE_RENAME_WARNING, 2, 0);
         return false;
     }
-    push_undo();   // Z8: Umbenennen rückgängig (Name steht in der Karte)
+    push_undo("Karte umbenannt");   // Z8: Umbenennen rückgängig (Name steht in der Karte)
     g.map_root.set("name", JsonValue::make_str(new_name));
     // Ein fehlendes name kann die Wurzel-Paarliste umallozieren.
     g.objects = g.map_root.find("objects");
@@ -3390,6 +4847,9 @@ bool object_viewable(int i) {
 // weiterhin über diese Funktion.
 void set_mode(int mode) {
     cancel_object_drag();
+    g.area_selecting = false;
+    g.area_selection = {};
+    g.tool_ready = true;   // B9: ab jetzt darf der Modus gespeichert werden
     g.place_mode  = (mode == 1);
     g.move_mode   = (mode == 3);
     g.paint_mode  = (mode == 4);
@@ -3409,6 +4869,7 @@ void set_mode(int mode) {
                            ID_MENU_LAYER_TERRAIN + static_cast<int>(g.layer), MF_BYCOMMAND);
     toolbar_sync_layer();
     toolbar_sync_tool();
+    toolbar_sync_shape();   // B2: Form bleibt sichtbar, auch beim Werkzeugwechsel
 }
 
 // Etappe 19c: Anzeigename/Material eines Objekts fuer Liste und Introspektion.
@@ -3728,6 +5189,18 @@ void status_mode(const wchar_t* text) {
     g.status_mode = text;
 }
 
+void focus_camera_point(float x, float z, float y) {
+    if (g.cam_top_down) {
+        g.cam_pos = math::Vec3{x, y + 200.0f, z};
+        g.cam_yaw = 0.0f;
+        g.cam_pitch = -math::PI * 0.5f;
+    } else {
+        g.cam_pos = math::Vec3{x, y + 12.0f, z + 18.0f};
+        g.cam_yaw = math::PI;
+        g.cam_pitch = -0.45f;
+    }
+}
+
 // Etappe 38: Klick in der Event-/NPC-Liste = Auswahl + Kamera an die Stelle.
 // Der Doppelklick öffnet anschließend genau den Editor, der zur Art passt.
 void focus_marker(EventNpcKind kind, std::size_t index) {
@@ -3739,9 +5212,7 @@ void focus_marker(EventNpcKind kind, std::size_t index) {
     g.marker_selection = map_marker_select(g.map_root, marker_kind, index, g.map_epoch);
     const float x = static_cast<float>(marker.x);
     const float z = static_cast<float>(marker.z);
-    g.cam_pos = math::Vec3{x, base_y_at(x, z) + static_cast<float>(marker.y) + 12.0f, z + 18.0f};
-    g.cam_yaw = math::PI;
-    g.cam_pitch = -0.45f;
+    focus_camera_point(x, z, base_y_at(x, z) + static_cast<float>(marker.y));
     sync_object_list();
     const JsonValue* item = map_marker_item(g.map_root, marker_kind, index);
     const std::string fallback = marker.sign ? "Schild" : (kind == EventNpcKind::Npc ? "NPC" : "Event");
@@ -3766,25 +5237,32 @@ void open_marker_editor(EventNpcKind kind, std::size_t index) {
 //  den Schnappschuss nur bei Erfolg ablegen (push_undo_text) - ein
 //  fehlgeschlagener Klick soll kein leeres Undo hinterlassen.
 // ------------------------------------------------------------
-constexpr size_t UNDO_LIMIT = 50;
-
-void push_undo_text(std::string text) {
+// B9: Der Verlauf heißt jetzt undo_history.h (benannte Schritte, Limit 50,
+// gleicher Stand erzeugt keinen Schritt). Die Namen erscheinen im Fenster
+// "Verlauf" und in der Statuszeile, damit klar ist, WAS Strg+Z zurücknimmt.
+void push_undo_text(const std::string& label, std::string text) {
     if (!g.map_root.is_obj()) return;
-    g.undo_stack.push_back(std::move(text));
-    if (g.undo_stack.size() > UNDO_LIMIT) g.undo_stack.erase(g.undo_stack.begin());
-    g.redo_stack.clear();
+    if (!undo_history_push(g.undo, label, std::move(text))) return;
+    undo_history_refresh();
 }
 
-void push_undo() {
+void push_undo_text(std::string text) { push_undo_text(std::string(), std::move(text)); }
+
+void push_undo(const std::string& label) {
     if (!g.map_root.is_obj()) return;
-    push_undo_text(json_write(g.map_root));
+    push_undo_text(label, json_write(g.map_root));
 }
+
+void push_undo() { push_undo(std::string()); }
 
 // Nach einem Schnappschuss-Wechsel kann sich ALLES geändert haben: Zeiger neu
 // holen, Terrain neu bauen, offene Fenster neu befüllen. F6 behält seinen
 // Selektor, weil ev_refresh() Pfade und Formulare aus dem neuen Baum ableitet.
 void restore_map_snapshot(const std::string& text) {
     cancel_object_drag();
+    g.area_selecting = false;
+    g.area_selection = {};
+    if (GetCapture() == g.view) ReleaseCapture();
     JsonValue v;
     try {
         v = json_parse(text);
@@ -3836,13 +5314,13 @@ void undo_action() {
         status_mode(L"Rückgängig: im Event-Editor zuerst Übernehmen oder Verwerfen");
         return;
     }
-    if (g.undo_stack.empty()) { status_mode(L"Nichts rückgängig"); return; }
+    if (g.undo.undo.empty()) { status_mode(L"Nichts rückgängig"); return; }
     if (!g.map_root.is_obj()) return;
-    g.redo_stack.push_back(json_write(g.map_root));
-    const std::string text = g.undo_stack.back();
-    g.undo_stack.pop_back();
+    std::string text, label;
+    if (!undo_history_undo(g.undo, json_write(g.map_root), text, label)) return;
     restore_map_snapshot(text);
-    status_mode(L"Rückgängig (Strg+Z)");
+    undo_history_refresh();
+    status_mode((L"Rückgängig: " + utf8_to_wide(label)).c_str());
 }
 
 void redo_action() {
@@ -3853,24 +5331,26 @@ void redo_action() {
         status_mode(L"Wiederholen: im Event-Editor zuerst Übernehmen oder Verwerfen");
         return;
     }
-    if (g.redo_stack.empty()) { status_mode(L"Nichts wiederholen"); return; }
+    if (g.undo.redo.empty()) { status_mode(L"Nichts wiederholen"); return; }
     if (!g.map_root.is_obj()) return;
-    g.undo_stack.push_back(json_write(g.map_root));
-    if (g.undo_stack.size() > UNDO_LIMIT) g.undo_stack.erase(g.undo_stack.begin());
-    const std::string text = g.redo_stack.back();
-    g.redo_stack.pop_back();
+    std::string text, label;
+    if (!undo_history_redo(g.undo, json_write(g.map_root), text, label)) return;
     restore_map_snapshot(text);
-    status_mode(L"Wiederholt (Strg+Y)");
+    undo_history_refresh();
+    status_mode((L"Wiederholt: " + utf8_to_wide(label)).c_str());
 }
 
 void place_object(float x, float z) {
     if (!g.objects || !g.objects->is_arr() || g.cur_map < 0 ||
         g.sel_prefab < 0 || g.sel_prefab >= static_cast<int>(g.prefabs.size())) return;
     cancel_object_drag();
-    push_undo();
-    // Raster-Rasten (Shift-lose Standardbedienung, wie im alten Editor)
-    x = std::round(x / g.grid) * g.grid;
-    z = std::round(z / g.grid) * g.grid;
+    push_undo("Objekt gesetzt");
+    // Raster-Rasten (wie im alten Editor); G kann es ganz ausschalten.
+    const float grid = active_grid();
+    if (grid > 0.0f) {
+        x = std::round(x / grid) * grid;
+        z = std::round(z / grid) * grid;
+    }
 
     JsonValue obj = JsonValue::make_obj();
     obj.set("type", JsonValue::make_str(g.prefabs[g.sel_prefab].id));
@@ -3892,7 +5372,7 @@ void delete_selected() {
     if (g.sel_obj < 0 || !g.objects || static_cast<size_t>(g.sel_obj) >= g.objects->arr.size()) return;
     if (!resolve_object_edits()) return;
     cancel_object_drag();
-    push_undo();
+    push_undo("Objekt gelöscht");
     g.objects->arr.erase(g.objects->arr.begin() + g.sel_obj);
     g.dirty = true;
     core::log_info("Objekt gelöscht");
@@ -3919,7 +5399,7 @@ void rotate_selected(float delta_rad) {
         return;
     }
     cancel_object_drag();
-    push_undo();
+    push_undo("Objekt gedreht");
     g.objects->arr[static_cast<size_t>(g.sel_obj)].set("rot", JsonValue::make_num(rot, false));
     g.dirty = true;
     sync_object_list();
@@ -3931,22 +5411,197 @@ void duplicate_selected() {
     if (g.sel_obj < 0 || !g.objects || static_cast<size_t>(g.sel_obj) >= g.objects->arr.size()) return;
     if (!resolve_object_edits()) return;
     const JsonValue& original = g.objects->arr[static_cast<size_t>(g.sel_obj)];
-    if (!object_props_field_unique(original, "x") || !object_props_field_unique(original, "z")) {
-        MessageBoxW(g.main, L"Mehrfach vorhandene X-/Z-Schlüssel verhindern eindeutiges Duplizieren.",
+    const float snap = active_grid();
+    const double offset = std::isfinite(snap) && snap > 0.0f ? snap : 0.01;
+    ObjectDragEdit edit = object_duplicate_prepare(original, offset);
+    if (!edit.ok || !edit.changed) {
+        MessageBoxW(g.main, L"Position oder Y-/Drehungswert ist ungültig, mehrdeutig oder zu groß. "
+                            L"Bitte zuerst im Formular prüfen.",
                     L"Objekt duplizieren", MB_OK | MB_ICONWARNING);
         return;
     }
     cancel_object_drag();
-    push_undo();
-    JsonValue copy = original;
-    JsonValue* x = copy.find("x");
-    JsonValue* z = copy.find("z");
-    if (x) x->increment();
-    if (z) z->increment();
-    g.objects->arr.push_back(std::move(copy));
+    push_undo("Objekt dupliziert");
+    g.objects->arr.push_back(std::move(edit.value));
     g.dirty = true;
     core::log_info("Objekt dupliziert");
     select_object(static_cast<int>(g.objects->arr.size()) - 1);
+}
+
+void drop_selected_to_terrain() {
+    if (g.sel_obj < 0 || !g.objects || static_cast<size_t>(g.sel_obj) >= g.objects->arr.size()) return;
+    if (!resolve_object_edits()) return;
+    ObjectDragEdit edit = object_drop_to_terrain_prepare(g.objects->arr[static_cast<size_t>(g.sel_obj)]);
+    if (!edit.ok) {
+        MessageBoxW(g.main, L"Das Objekt enthält ungültige oder mehrdeutige Positionswerte.",
+                    L"Auf Gelände absetzen", MB_OK | MB_ICONWARNING);
+        return;
+    }
+    if (!edit.changed) { status_mode(L"Objekt liegt bereits auf dem Gelände"); return; }
+    cancel_object_drag();
+    push_undo("Objekt auf Gelände abgesetzt");
+    g.objects->arr[static_cast<size_t>(g.sel_obj)] = std::move(edit.value);
+    g.dirty = true;
+    sync_object_list();
+    sync_property_fields();
+    update_title();
+    status_mode(L"Auf Gelände abgesetzt (Y-Versatz entfernt)");
+}
+
+void finish_area_selection() {
+    if (!g.area_selecting) return;
+    g.area_selecting = false;
+    if (GetCapture() == g.view) ReleaseCapture();
+    const MapAreaRect rect = map_area_rect(g.area_anchor_x, g.area_anchor_z,
+                                           g.area_current_x, g.area_current_z);
+    g.area_selection = map_area_select(g.map_root, rect);
+    wchar_t buf[128];
+    std::swprintf(buf, 128, L"Bereich: %d Objekte, %d Events/NPCs (Entf löscht, Strg+D dupliziert Objekte)",
+                  static_cast<int>(g.area_selection.objects.size()),
+                  static_cast<int>(g.area_selection.markers.size()));
+    status_mode(buf);
+}
+
+void duplicate_area_selection() {
+    if (g.area_selection.empty()) return;
+    if (g.area_selection.objects.empty()) {
+        status_mode(L"Im Bereich sind keine Objekte zum Duplizieren");
+        return;
+    }
+    if (!resolve_object_edits() || !g.objects || !g.objects->is_arr()) return;
+    const float snap = active_grid();
+    const double offset = snap > 0.0f ? snap : 0.01;
+    std::vector<JsonValue> copies;
+    for (int index : g.area_selection.objects) {
+        if (index < 0 || static_cast<std::size_t>(index) >= g.objects->arr.size()) {
+            status_mode(L"Bereichsauswahl ist veraltet — bitte erneut aufziehen");
+            return;
+        }
+        ObjectDragEdit edit = object_duplicate_prepare(g.objects->arr[static_cast<std::size_t>(index)], offset);
+        if (!edit.ok || !edit.changed) {
+            status_mode(L"Duplizieren abgebrochen: ein Objekt im Bereich ist ungültig");
+            return;
+        }
+        copies.push_back(std::move(edit.value));
+    }
+    cancel_object_drag();
+    push_undo("Bereich dupliziert");
+    for (JsonValue& copy : copies) g.objects->arr.push_back(std::move(copy));
+    g.dirty = true;
+    g.area_selection = {};
+    g.sel_obj = -1;
+    sync_object_list();
+    sync_property_fields();
+    update_title();
+    wchar_t buf[64];
+    std::swprintf(buf, 64, L"%d Objekte dupliziert (ein Strg+Z)", static_cast<int>(copies.size()));
+    status_mode(buf);
+}
+
+void delete_area_selection() {
+    if (g.area_selection.empty()) return;
+    if (!resolve_object_edits()) return;
+    if (!g.area_selection.markers.empty() && !resolve_event_editor()) return;
+
+    bool any_valid = false;
+    if (g.objects && g.objects->is_arr()) {
+        for (int index : g.area_selection.objects)
+            if (index >= 0 && static_cast<std::size_t>(index) < g.objects->arr.size()) any_valid = true;
+    }
+    for (const MapAreaMarkerRef& marker : g.area_selection.markers)
+        if (map_marker_item(g.map_root, marker.kind, marker.index)) any_valid = true;
+    if (!any_valid) { status_mode(L"Bereichsauswahl ist veraltet — bitte erneut aufziehen"); return; }
+
+    cancel_object_drag();
+    if (event_editor_open()) close_event_editor(); // keine Auswahl auf gelöschte Events
+    const std::string before = json_write(g.map_root);
+    int removed = 0;
+    if (g.objects && g.objects->is_arr()) {
+        std::vector<int> indices = g.area_selection.objects;
+        std::sort(indices.begin(), indices.end(), std::greater<int>());
+        for (int index : indices) {
+            if (index >= 0 && static_cast<std::size_t>(index) < g.objects->arr.size()) {
+                g.objects->arr.erase(g.objects->arr.begin() + index);
+                ++removed;
+            }
+        }
+    }
+    std::vector<MapAreaMarkerRef> markers = g.area_selection.markers;
+    std::sort(markers.begin(), markers.end(),
+              [](const MapAreaMarkerRef& a, const MapAreaMarkerRef& b) { return a.index > b.index; });
+    for (const MapAreaMarkerRef& marker : markers)
+        if (map_marker_remove(g.map_root, marker.kind, marker.index)) ++removed;
+    if (removed == 0) return;
+    push_undo_text("Bereich gelöscht", before);
+    g.objects = g.map_root.find("objects");
+    g.area_selection = {};
+    g.sel_obj = -1;
+    g.marker_selection = {};
+    g.dirty = true;
+    sync_object_list();
+    sync_property_fields();
+    update_title();
+    wchar_t buf[80];
+    std::swprintf(buf, 80, L"Bereich gelöscht: %d Elemente (ein Strg+Z)", removed);
+    status_mode(buf);
+}
+
+void copy_area_selection() {
+    if (g.area_selection.empty()) { status_mode(L"Keine Bereichsauswahl zum Kopieren"); return; }
+    if (!map_area_copy(g.area_clipboard, g.map_root, g.area_selection)) {
+        status_mode(L"Der Bereich enthält keine kopierbaren Objekte oder Events");
+        return;
+    }
+    g.event_clipboard.clear(); // die zuletzt kopierte Auswahl hat Vorrang
+    wchar_t buf[96];
+    std::swprintf(buf, 96, L"Bereich kopiert: %d Elemente (Strg+V einfügen)", g.area_clipboard.count());
+    status_mode(buf);
+}
+
+void cut_area_selection() {
+    if (g.area_selection.empty()) { status_mode(L"Keine Bereichsauswahl zum Ausschneiden"); return; }
+    // NPCs gehören bewusst nicht zur Bereichsablage. Sie beim Ausschneiden
+    // trotzdem zu löschen würde sie ohne Kopie aus der Karte entfernen.
+    for (const MapAreaMarkerRef& marker : g.area_selection.markers) {
+        if (marker.kind == MapMarkerKind::Npc) {
+            status_mode(L"Ausschneiden abgebrochen: Der Bereich enthält NPCs (bitte einzeln verschieben)");
+            return;
+        }
+    }
+    if (!map_area_copy(g.area_clipboard, g.map_root, g.area_selection)) {
+        status_mode(L"Der Bereich enthält keine kopierbaren Objekte oder Events");
+        return;
+    }
+    g.event_clipboard.clear();
+    delete_area_selection();
+}
+
+void paste_area_selection() {
+    if (!g.area_clipboard.has_value()) { status_mode(L"Keine Bereichskopie in der Ablage"); return; }
+    if (!resolve_object_edits() || !resolve_event_editor()) return;
+    const float snap = active_grid();
+    const double raw_x = g.hover_valid ? g.hover_pos.x : g.cam_pos.x;
+    const double raw_z = g.hover_valid ? g.hover_pos.z : g.cam_pos.z;
+    const double tx = snap > 0.0f ? std::round(raw_x / snap) * snap : raw_x;
+    const double tz = snap > 0.0f ? std::round(raw_z / snap) * snap : raw_z;
+    cancel_object_drag();
+    const std::string before = json_write(g.map_root);
+    const MapAreaPasteResult result = map_area_paste(g.map_root, g.area_clipboard, tx, tz);
+    if (!result.ok) { status_mode(L"Einfügen abgebrochen — Karte und Verlauf blieben unverändert"); return; }
+    push_undo_text("Bereich eingefügt", before);
+    g.objects = g.map_root.find("objects"); // map_area_paste ersetzt den JSON-Baum
+    g.dirty = true;
+    g.area_selection = {};
+    g.sel_obj = -1;
+    g.marker_selection = {};
+    sync_object_list();
+    sync_property_fields();
+    if (event_editor_open()) ev_refresh();
+    update_title();
+    wchar_t buf[96];
+    std::swprintf(buf, 96, L"Bereich eingefügt: %d Objekte, %d Events (ein Strg+Z)",
+                  result.objects, result.events);
+    status_mode(buf);
 }
 
 bool apply_property_fields(bool refresh_list) {
@@ -3976,7 +5631,7 @@ bool apply_property_fields(bool refresh_list) {
             L"Objekteigenschaften", MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2) != IDYES) return false;
     if (edit.changed) {
         cancel_object_drag();
-        push_undo();
+        push_undo("Objekt-Eigenschaften geändert");
         g.objects->arr[static_cast<size_t>(g.sel_obj)] = std::move(edit.value);
         g.dirty = true;
         if (refresh_list) sync_object_list();
@@ -3990,19 +5645,16 @@ bool apply_property_fields(bool refresh_list) {
 //  Picking: Strahl aus Kamera + Pixel, Terrain- und Objekt-Treffer
 // ------------------------------------------------------------
 math::Vec3 cam_forward() {
-    return math::Vec3{ std::sin(g.cam_yaw) * std::cos(g.cam_pitch),
-                       std::sin(g.cam_pitch),
-                       std::cos(g.cam_yaw) * std::cos(g.cam_pitch) };
+    return editor_camera_forward(g.cam_top_down, g.cam_yaw, g.cam_pitch);
 }
 
-math::Vec3 ray_dir(float ndc_x, float ndc_y, float aspect) {
-    const math::Vec3 fwd = cam_forward();
-    const math::Vec3 right = math::normalize(math::cross(math::Vec3{ 0, 1, 0 }, fwd));
-    const math::Vec3 up = math::cross(fwd, right);
-    const float th = std::tan(3.14159265f / 6.0f);   // fov 60 Grad
-    return math::normalize(
-        math::add(math::add(fwd, math::scale(right, ndc_x * th * aspect)),
-                  math::scale(up, ndc_y * th)));
+math::Vec3 cam_up() {
+    return editor_camera_up(g.cam_top_down);
+}
+
+EditorViewRay camera_ray(float ndc_x, float ndc_y, float aspect) {
+    return editor_view_ray(g.cam_top_down, g.cam_pos, g.cam_yaw, g.cam_pitch,
+                           g.cam_ortho_height, ndc_x, ndc_y, aspect);
 }
 
 // Ray-March übers Gelände (wie der alte Editor.terrain_hit).
@@ -4031,6 +5683,36 @@ bool terrain_hit(const math::Vec3& eye, const math::Vec3& dir, math::Vec3& out) 
     }
     (void)d_prev;
     return false;
+}
+
+void set_camera_top_down(bool enabled) {
+    if (g.cam_top_down == enabled) return;
+    cancel_object_drag();
+    if (enabled) {
+        g.perspective_cam_pos = g.cam_pos;
+        g.perspective_cam_yaw = g.cam_yaw;
+        g.perspective_cam_pitch = g.cam_pitch;
+        // Moeglichst denselben Kartenpunkt behalten: Bildschirmmitte der alten
+        // Perspektive auf das Gelände projizieren, nicht einfach die Kameraposition.
+        math::Vec3 center{g.cam_pos.x, 0.0f, g.cam_pos.z};
+        const EditorViewRay middle = editor_view_ray(false, g.cam_pos, g.cam_yaw, g.cam_pitch,
+                                                      g.cam_ortho_height, 0.0f, 0.0f, 1.0f);
+        math::Vec3 hit{};
+        if (terrain_hit(middle.origin, middle.direction, hit)) center = hit;
+        g.cam_top_down = true;
+        g.cam_ortho_height = editor_ortho_height(g.cam_ortho_height);
+        g.cam_pos = math::Vec3{center.x, center.y + 200.0f, center.z};
+        g.cam_yaw = 0.0f;
+        g.cam_pitch = -math::PI * 0.5f;
+        status_mode(L"Draufsicht: W/A/S/D oder rechte Maustaste = verschieben, Rad = Zoom, F = Auswahl");
+    } else {
+        g.cam_top_down = false;
+        g.cam_pos = g.perspective_cam_pos;
+        g.cam_yaw = g.perspective_cam_yaw;
+        g.cam_pitch = g.perspective_cam_pitch;
+        status_mode(L"Perspektive wiederhergestellt");
+    }
+    sync_top_down_menu();
 }
 
 // Ray-AABB im Objektraum (Slab-Methode); rot = Drehung um die Hochachse.
@@ -4110,28 +5792,29 @@ void refresh_project_start_marker() {
     g.project_start_visible = project_start_marker(system, map_id, g.project_start_x, g.project_start_z);
 }
 
-math::Vec3 view_ray(HWND view, int x, int y) {
+EditorViewRay view_ray(HWND view, int x, int y) {
     RECT rc{};
     GetClientRect(view, &rc);
     const float w = static_cast<float>(std::max(1, static_cast<int>(rc.right)));
     const float h = static_cast<float>(std::max(1, static_cast<int>(rc.bottom)));
-    return ray_dir(2.0f * static_cast<float>(x) / w - 1.0f,
-                   1.0f - 2.0f * static_cast<float>(y) / h, w / h);
+    return camera_ray(2.0f * static_cast<float>(x) / w - 1.0f,
+                      1.0f - 2.0f * static_cast<float>(y) / h, w / h);
 }
 
 // Dieselben Körpermaße wie beim Zeichnen: ein Klick wählt, erst ein echter
 // Windows-Doppelklick öffnet. Andere Events oder die nächste Karte zählen nicht.
-bool view_marker_hit(const math::Vec3& dir, MapMarker& best) {
+bool view_marker_hit(const EditorViewRay& ray, MapMarker& best) {
+    const math::Vec3& dir = ray.direction;
     float best_t = 1e9f;
     bool found = false;
     math::Vec3 ground{};
-    if (terrain_hit(g.cam_pos, dir, ground))
-        best_t = math::dot(math::sub(ground, g.cam_pos), dir) + 0.1f;
+    if (terrain_hit(ray.origin, dir, ground))
+        best_t = math::dot(math::sub(ground, ray.origin), dir) + 0.1f;
     // Verdeckte Marker nicht durch ein davorliegendes sichtbares Objekt
     // hindurch öffnen. Bei gleicher Position bleibt der Marker erreichbar,
     // wenn ein sichtbarer Teil seiner Geometrie vor dem Objekt liegt.
     float object_t = 0;
-    if (object_hit(g.cam_pos, dir, object_t) >= 0) best_t = std::min(best_t, object_t);
+    if (object_hit(ray.origin, dir, object_t) >= 0) best_t = std::min(best_t, object_t);
     // Etappe 33: Trefferrand je Modus (Events: großzügig wie XP-Ereignisebene).
     const float pad = editor_marker_pick_pad(g.layer);
     for (const MapMarker& marker : map_markers(g.map_root)) {
@@ -4141,7 +5824,7 @@ bool view_marker_hit(const math::Vec3& dir, MapMarker& best) {
         float t = 0;
         const auto test = [&](const math::Vec3& center, math::Vec3 half, float angle) {
             half.x += pad; half.y += pad; half.z += pad;
-            if (ray_box(g.cam_pos, dir, center, half, angle, t) && t < best_t) {
+            if (ray_box(ray.origin, dir, center, half, angle, t) && t < best_t) {
                 best_t = t; best = marker; found = true;
             }
         };
@@ -4179,7 +5862,8 @@ void set_project_start_at(const math::Vec3& hit) {
         return;
     }
     double x = 0, z = 0;
-    if (!map_start_point(hit.x, hit.z, g.grid, g.terrain->width(), g.terrain->height(), x, z)) {
+    const double start_grid = active_grid() > 0.0f ? active_grid() : 0.01;
+    if (!map_start_point(hit.x, hit.z, start_grid, g.terrain->width(), g.terrain->height(), x, z)) {
         data_prompt(g.main, L"Bitte eine Position innerhalb des sichtbaren Geländes wählen.",
                     L"Spielerstart", MB_OK | MB_ICONWARNING);
         return;
@@ -4229,12 +5913,21 @@ void show_view_context(HWND h, POINT screen) {
     RECT rc{}; GetClientRect(h, &rc);
     const bool in_view = client.x >= 0 && client.y >= 0 && client.x < rc.right && client.y < rc.bottom;
     math::Vec3 hit{};
-    const bool ground = in_view && terrain_hit(g.cam_pos, view_ray(h, client.x, client.y), hit) &&
+    const EditorViewRay ray = view_ray(h, client.x, client.y);
+    const bool ground = in_view && terrain_hit(ray.origin, ray.direction, hit) &&
         g.terrain && g.terrain->ready() && std::fabs(hit.x) <= g.terrain->width() * 0.5f &&
         std::fabs(hit.z) <= g.terrain->height() * 0.5f;
+    // B4: Ein Treffer auf einen Event-/NPC-Marker - oder die Ereignisebene auf
+    // freiem Boden - öffnet das Event-Kontextmenü statt des Objektmenüs.
+    MapMarker marker;
+    const bool marker_hit = in_view && view_marker_hit(ray, marker);
+    if (marker_hit || (g.layer == EditorLayer::Events && ground)) {
+        show_marker_context(h, screen, marker_hit ? &marker : nullptr, ground, hit);
+        return;
+    }
     EnableMenuItem(g.ctx_view, ID_CTX_PLAYER_START, MF_BYCOMMAND | (ground ? MF_ENABLED : MF_GRAYED));
     EnableMenuItem(g.ctx_view, ID_CTX_PLACE, MF_BYCOMMAND | (ground ? MF_ENABLED : MF_GRAYED));
-    for (const int id : {ID_CTX_FOCUS, ID_CTX_DUP, ID_CTX_DEL})
+    for (const int id : {ID_CTX_FOCUS, ID_CTX_DUP, ID_CTX_DROP_TERRAIN, ID_CTX_DEL})
         EnableMenuItem(g.ctx_view, id, MF_BYCOMMAND | (object_viewable(g.sel_obj) ? MF_ENABLED : MF_GRAYED));
     const std::uint64_t epoch = g.map_epoch, project = g.project_epoch;
     const UINT cmd = TrackPopupMenu(g.ctx_view, TPM_RIGHTBUTTON | TPM_RETURNCMD | TPM_NONOTIFY,
@@ -4675,6 +6368,69 @@ void tool_move(HDC dc) {
     DeleteObject(pen);
 }
 
+// B2: Zeichenwerkzeuge (XP: Stift/Rechteck/Ellipse).
+void shape_pen(HDC dc) {
+    HPEN pen = CreatePen(PS_SOLID, 1, RGB(40, 55, 70));
+    HGDIOBJ op = SelectObject(dc, pen);
+    HBRUSH body = CreateSolidBrush(RGB(225, 195, 90));
+    HGDIOBJ ob = SelectObject(dc, body);
+    POINT shaft[] = { {9, 2}, {14, 7}, {7, 13}, {3, 9} };
+    Polygon(dc, shaft, 4);
+    SelectObject(dc, ob);
+    DeleteObject(body);
+    HBRUSH tip = CreateSolidBrush(RGB(45, 60, 75));
+    ob = SelectObject(dc, tip);
+    POINT point[] = { {3, 9}, {7, 13}, {2, 14} };
+    Polygon(dc, point, 3);
+    SelectObject(dc, op);
+    SelectObject(dc, ob);
+    DeleteObject(tip);
+    DeleteObject(pen);
+}
+
+void shape_rect(HDC dc) {
+    HPEN pen = CreatePen(PS_SOLID, 2, RGB(35, 90, 140));
+    HGDIOBJ op = SelectObject(dc, pen);
+    HBRUSH fill = CreateSolidBrush(RGB(120, 190, 235));
+    HGDIOBJ ob = SelectObject(dc, fill);
+    Rectangle(dc, 2, 4, 14, 13);
+    SelectObject(dc, op);
+    SelectObject(dc, ob);
+    DeleteObject(fill);
+    DeleteObject(pen);
+}
+
+void shape_ellipse(HDC dc) {
+    HPEN pen = CreatePen(PS_SOLID, 2, RGB(120, 60, 140));
+    HGDIOBJ op = SelectObject(dc, pen);
+    HBRUSH fill = CreateSolidBrush(RGB(205, 150, 230));
+    HGDIOBJ ob = SelectObject(dc, fill);
+    Ellipse(dc, 1, 3, 15, 14);
+    SelectObject(dc, op);
+    SelectObject(dc, ob);
+    DeleteObject(fill);
+    DeleteObject(pen);
+}
+
+// XP-Füllwerkzeug: Eimer mit farbigem Tropfen, klein und klar auf 16x16.
+void shape_fill(HDC dc) {
+    HPEN pen = CreatePen(PS_SOLID, 1, RGB(45, 80, 110));
+    HGDIOBJ op = SelectObject(dc, pen);
+    HBRUSH body = CreateSolidBrush(RGB(230, 195, 90));
+    HGDIOBJ ob = SelectObject(dc, body);
+    POINT bucket[] = { {3, 3}, {8, 3}, {7, 10}, {4, 10} };
+    Polygon(dc, bucket, 4);
+    SelectObject(dc, ob);
+    DeleteObject(body);
+    HBRUSH drop = CreateSolidBrush(RGB(80, 170, 225));
+    ob = SelectObject(dc, drop);
+    Ellipse(dc, 10, 9, 14, 14);
+    SelectObject(dc, op);
+    SelectObject(dc, ob);
+    DeleteObject(drop);
+    DeleteObject(pen);
+}
+
 void tool_paint(HDC dc) {
     HPEN pen = CreatePen(PS_SOLID, 1, RGB(60, 45, 35));
     HGDIOBJ op = SelectObject(dc, pen);
@@ -4769,6 +6525,88 @@ void map_start(HDC dc) {
     DeleteObject(pen);
 }
 
+// B3: Ordner im Kartenbaum (geschlossen und offen) und frei wählbare
+// Karten-Icons. Alle bleiben im 16x16-Raster der Bildliste.
+void map_group(HDC dc) {
+    HPEN pen = CreatePen(PS_SOLID, 1, RGB(150, 115, 40));
+    HGDIOBJ op = SelectObject(dc, pen);
+    HBRUSH br = CreateSolidBrush(RGB(245, 210, 120));
+    HGDIOBJ ob = SelectObject(dc, br);
+    Rectangle(dc, 1, 4, 15, 14);      // Kasten
+    Rectangle(dc, 1, 2, 7, 5);        // Lasche
+    SelectObject(dc, op);
+    SelectObject(dc, ob);
+    DeleteObject(br);
+    DeleteObject(pen);
+}
+
+void map_group_open(HDC dc) {
+    map_group(dc);
+    HPEN pen = CreatePen(PS_SOLID, 1, RGB(150, 115, 40));
+    HGDIOBJ op = SelectObject(dc, pen);
+    HBRUSH br = CreateSolidBrush(RGB(255, 235, 170));
+    HGDIOBJ ob = SelectObject(dc, br);
+    POINT front[] = { {3, 14}, {6, 8}, {16, 8}, {13, 14} };
+    Polygon(dc, front, 4);            // aufgeklappte Vorderseite
+    SelectObject(dc, op);
+    SelectObject(dc, ob);
+    DeleteObject(br);
+    DeleteObject(pen);
+}
+
+void map_dungeon(HDC dc) {
+    HPEN pen = CreatePen(PS_SOLID, 1, RGB(70, 60, 80));
+    HGDIOBJ op = SelectObject(dc, pen);
+    HBRUSH br = CreateSolidBrush(RGB(120, 110, 135));
+    HGDIOBJ ob = SelectObject(dc, br);
+    Rectangle(dc, 2, 3, 14, 15);
+    HBRUSH dark = CreateSolidBrush(RGB(35, 30, 45));
+    HGDIOBJ od = SelectObject(dc, dark);
+    Ellipse(dc, 5, 7, 11, 15);        // Torbogen
+    SelectObject(dc, od);
+    SelectObject(dc, op);
+    SelectObject(dc, ob);
+    DeleteObject(dark);
+    DeleteObject(br);
+    DeleteObject(pen);
+}
+
+void map_town(HDC dc) {
+    HPEN pen = CreatePen(PS_SOLID, 1, RGB(120, 70, 45));
+    HGDIOBJ op = SelectObject(dc, pen);
+    HBRUSH wall = CreateSolidBrush(RGB(240, 225, 195));
+    HGDIOBJ ow = SelectObject(dc, wall);
+    Rectangle(dc, 3, 8, 13, 15);      // Haus
+    HBRUSH roof = CreateSolidBrush(RGB(190, 80, 60));
+    HGDIOBJ oroof = SelectObject(dc, roof);
+    POINT dach[] = { {2, 8}, {8, 2}, {14, 8} };
+    Polygon(dc, dach, 3);
+    SelectObject(dc, oroof);
+    SelectObject(dc, ow);
+    SelectObject(dc, op);
+    DeleteObject(roof);
+    DeleteObject(wall);
+    DeleteObject(pen);
+}
+
+void map_world(HDC dc) {
+    HPEN pen = CreatePen(PS_SOLID, 1, RGB(40, 80, 130));
+    HGDIOBJ op = SelectObject(dc, pen);
+    HBRUSH sea = CreateSolidBrush(RGB(120, 175, 225));
+    HGDIOBJ os = SelectObject(dc, sea);
+    Ellipse(dc, 1, 1, 15, 15);        // Globus
+    HBRUSH land = CreateSolidBrush(RGB(110, 175, 105));
+    HGDIOBJ ol = SelectObject(dc, land);
+    Ellipse(dc, 4, 4, 9, 9);
+    Ellipse(dc, 8, 8, 13, 12);
+    SelectObject(dc, ol);
+    SelectObject(dc, os);
+    SelectObject(dc, op);
+    DeleteObject(land);
+    DeleteObject(sea);
+    DeleteObject(pen);
+}
+
 // Objektliste: bekannter Typ, unbekannter Typ, Material-Override.
 void object_known(HDC dc) {
     HPEN pen = CreatePen(PS_SOLID, 1, RGB(35, 70, 110));
@@ -4832,7 +6670,8 @@ void map_tree_set_dpi(unsigned dpi) {
     HIMAGELIST images = ImageList_Create(size, size, ILC_COLOR32 | ILC_MASK, MapIconCount, 0);
     if (!images) return;
     void (*draws[MapIconCount])(HDC) = {
-        ico::map_root, ico::map_branch, ico::map_leaf, ico::map_start
+        ico::map_root, ico::map_branch, ico::map_leaf, ico::map_start,
+        ico::map_group, ico::map_group_open, ico::map_dungeon, ico::map_town, ico::map_world
     };
     bool complete = true;
     for (const auto draw : draws) {
@@ -4904,10 +6743,16 @@ static const ToolbarItem TOOLBAR_ITEMS[] = {
     // Etappe 37/38: die Werkzeuge selbst sind Icons in der Leiste. Sie rasten
     // ein wie XP-Zeichenwerkzeuge; Text-Radios in der Palette gibt es nicht mehr.
     {IDC_BTN_PLACE,  ico::tool_place,  L"Setzen: Prefab an Cursorstelle platzieren"},
-    {IDC_BTN_SELECT, ico::tool_select, L"Auswählen: aktive Ebene beibehalten"},
+    {IDC_BTN_SELECT, ico::tool_select, L"Auswählen: Bereich aufziehen (Objekte/Events), Leerfläche = Rechteck"},
     {IDC_BTN_MOVE,   ico::tool_move,   L"Verschieben: Objekt oder Marker ziehen"},
     {IDC_BTN_PAINT,  ico::tool_paint,  L"Boden malen (XP: Ebene 1)"},
     {IDC_BTN_HEIGHT, ico::tool_height, L"Höhe malen (XP: Ebene 1)"},
+    {0, nullptr, nullptr},
+    // B2: Zeichenform wie in XP - wirkt auf Boden- und Höhenpinsel.
+    {IDC_BTN_SHAPE_PEN,     ico::shape_pen,     L"Zeichnen: Stift (freier Strich)"},
+    {IDC_BTN_SHAPE_RECT,    ico::shape_rect,    L"Zeichnen: Rechteck aufziehen"},
+    {IDC_BTN_SHAPE_ELLIPSE, ico::shape_ellipse, L"Zeichnen: Ellipse aufziehen"},
+    {IDC_BTN_SHAPE_FILL,    ico::shape_fill,    L"Zeichnen: Bodenfläche füllen (Klick = ganze Karte)"},
     {0, nullptr, nullptr},
     {ID_MENU_MAPPROPS,  ico::props,     L"Karten-Eigenschaften (F2)"},
     {ID_MENU_PLACEMENT, ico::placement, L"NPCs, Schilder und Objekte (F5)"},
@@ -4953,6 +6798,20 @@ void toolbar_sync_tool() {
     for (int m = 1; m <= 5; ++m)
         SendMessageW(g_toolbar, TB_CHECKBUTTON, static_cast<WPARAM>(ids[m]),
                      MAKELPARAM(m == active ? TRUE : FALSE, 0));
+}
+
+// B2: Die Formgruppe rastet ein wie die Werkzeuge (nur eine Form aktiv).
+void toolbar_sync_shape() {
+    if (!g_toolbar) return;
+    const int ids[4] = {IDC_BTN_SHAPE_PEN, IDC_BTN_SHAPE_RECT, IDC_BTN_SHAPE_ELLIPSE,
+                        IDC_BTN_SHAPE_FILL};
+    const int aktiv = static_cast<int>(g.brush_shape);
+    for (int i = 0; i < 4; ++i)
+        SendMessageW(g_toolbar, TB_CHECKBUTTON, static_cast<WPARAM>(ids[i]),
+                     MAKELPARAM(i == aktiv ? TRUE : FALSE, 0));
+    if (g.menu_draw)
+        CheckMenuRadioItem(g.menu_draw, IDC_BTN_SHAPE_PEN, IDC_BTN_SHAPE_FILL,
+                           ids[aktiv], MF_BYCOMMAND);
 }
 
 void toolbar_set_dpi(unsigned dpi) {
@@ -5018,10 +6877,16 @@ void create_toolbar(HWND parent) {
             const bool tool = item.command == IDC_BTN_PLACE || item.command == IDC_BTN_SELECT ||
                               item.command == IDC_BTN_MOVE || item.command == IDC_BTN_PAINT ||
                               item.command == IDC_BTN_HEIGHT;
-            buttons[i].fsStyle = (layer || tool) ? BTNS_CHECKGROUP : BTNS_BUTTON;
+            // B2: Die Formgruppe rastet wie die Werkzeuge ein (eigene Gruppe,
+            // durch den Trenner von den Werkzeugen getrennt).
+            const bool shape = item.command >= IDC_BTN_SHAPE_PEN &&
+                               item.command <= IDC_BTN_SHAPE_FILL;
+            buttons[i].fsStyle = (layer || tool || shape) ? BTNS_CHECKGROUP : BTNS_BUTTON;
             if (layer && item.command == ID_MENU_LAYER_TERRAIN + static_cast<int>(g.layer))
                 buttons[i].fsState |= TBSTATE_CHECKED;
             if (tool && item.command == IDC_BTN_PLACE) buttons[i].fsState |= TBSTATE_CHECKED;
+            if (shape && item.command == IDC_BTN_SHAPE_PEN + static_cast<int>(g.brush_shape))
+                buttons[i].fsState |= TBSTATE_CHECKED;
         } else {
             buttons[i].iBitmap = main_layout_scale(8, g.main_dpi);
             buttons[i].fsStyle = BTNS_SEP;
@@ -5120,7 +6985,9 @@ void layout_children(bool resize_renderer = true) {
     const int toolbar_h = toolbar_height();
     const MainRect old_split = g.main_layout.splitter;
     const MainWindowLayout layout = main_window_layout(width, height, toolbar_h, status_h,
-                                                       g.wanted_map_height, g.main_dpi);
+                                                       g.wanted_map_height, g.main_dpi,
+                                                       g.settings.left_width, g.settings.right_width,
+                                                       g.settings.inspector_visible);
     g.main_layout = layout;
     auto move = [](HWND child, MainRect r) {
         if (child) SetWindowPos(child, nullptr, r.x, r.y, r.w, r.h,
@@ -5139,6 +7006,11 @@ void layout_children(bool resize_renderer = true) {
     }
     move(g.palette.window, layout.palette);
     move(g.inspector.window, layout.inspector);
+    // B1: ausgeblendeter Inspektor ist ganz weg, damit Tabulator und Maus
+    // nicht in einer unsichtbaren Spalte landen.
+    const bool inspector_shown = IsWindowVisible(g.inspector.window) != FALSE;
+    if (inspector_shown != g.settings.inspector_visible)
+        ShowWindow(g.inspector.window, g.settings.inspector_visible ? SW_SHOW : SW_HIDE);
     move(GetDlgItem(g.main, IDC_LBL_MAPS), layout.maps_label);
     move(GetDlgItem(g.main, IDC_MAP_NEW_BUTTON), layout.maps_new);
     const HWND map_props = GetDlgItem(g.main, IDC_MAP_PROPS_BUTTON);
@@ -5215,8 +7087,9 @@ void update_status() {
         // Etappe 19c: im Setzen-Modus zeigt das Feld, WO der Geist einrastet
         // und wie er gedreht ist - genau das setzt der Klick.
         if (g.place_mode) {
-            const float gx = std::round(g.hover_pos.x / g.grid) * g.grid;
-            const float gz = std::round(g.hover_pos.z / g.grid) * g.grid;
+            const float grid = active_grid();
+            const float gx = grid > 0.0f ? std::round(g.hover_pos.x / grid) * grid : g.hover_pos.x;
+            const float gz = grid > 0.0f ? std::round(g.hover_pos.z / grid) * grid : g.hover_pos.z;
             std::swprintf(buf, 128, L"Setzen @ %.1f / %.1f | Drehung %.0f° (R)",
                           gx, gz, g.place_rot * 180.0f / 3.14159265f);
         } else {
@@ -5226,7 +7099,8 @@ void update_status() {
         std::swprintf(buf, 128, L"Cursor: —");
     }
     status_text(2, buf);
-    std::swprintf(buf, 128, L"Raster %.2f m | %.0f FPS", g.grid, g.fps);
+    if (g.grid_off) std::swprintf(buf, 128, L"Raster aus | %.0f FPS", g.fps);
+    else std::swprintf(buf, 128, L"Raster %.2f m | %.0f FPS", g.grid, g.fps);
     status_text(3, buf);
     update_error_indicator();
 }
@@ -5241,9 +7115,10 @@ bool placement_dialog_open();
 
 // Ein Stempel des laufenden Strichs (bestehende, geprüfte Bearbeitungswege).
 bool brush_stamp(float x, float z) {
+    const bool snap = !g.grid_off;
     const bool changed = g.stroke_height
-        ? height_edit(x, z, g.stroke_shift) > 0
-        : splat_edit(x, z, g.paint_size, g.paint_size, g.paint_tex, g.stroke_shift, true);
+        ? height_edit(x, z, g.stroke_shift, snap) > 0
+        : splat_edit(x, z, g.paint_size, g.paint_size, g.paint_tex, g.stroke_shift, snap);
     if (changed) { g.stroke_changed = true; g.stroke_regen_pending = true; }
     return changed;
 }
@@ -5270,6 +7145,24 @@ void begin_brush_stroke(HWND view, const math::Vec3& hit, bool height, bool shif
     g.stroke_last_x = hit.x;
     g.stroke_last_z = hit.z;
     g.stroke_last_regen = 0;
+    // B2: Rechteck/Ellipse werden erst beim Loslassen gefüllt. Bis dahin
+    // zeigt der Viewport nur den Umriss - ein Undo-Schritt für die ganze Form.
+    if (brush_shape_is_area(g.brush_shape)) {
+        g.stroke_anchor_x = hit.x;
+        g.stroke_anchor_z = hit.z;
+        const std::wstring form = utf8_to_wide(brush_shape_name(g.brush_shape));
+        status_mode((form + L" aufziehen … (Maus gedrückt halten)").c_str());
+        SetCapture(view);
+        if (GetCapture() != view) finish_brush_stroke();
+        return;
+    }
+    if (brush_shape_is_fill(g.brush_shape)) {
+        // Kein Stempel hier: erst beim Loslassen EINE Fläche über die Karte.
+        status_mode(L"Füllen: Loslassen legt eine Bodenschicht über die ganze Karte");
+        SetCapture(view);
+        if (GetCapture() != view) finish_brush_stroke();
+        return;
+    }
     const bool changed = brush_stamp(hit.x, hit.z);
     brush_regen_if_due(true);
     if (!g.stroke_active) return;               // Budget-Meldung hat abgebrochen
@@ -5284,8 +7177,15 @@ void begin_brush_stroke(HWND view, const math::Vec3& hit, bool height, bool shif
 
 void continue_brush_stroke(const math::Vec3& hit) {
     if (!g.stroke_active) return;
-    const float spacing = brush_stroke_spacing(g.paint_size, g.grid);
-    if (!brush_stroke_should_stamp({g.stroke_last_x, g.stroke_last_z}, {hit.x, hit.z}, spacing, g.grid)) return;
+    // B2: Bei Flächen nur die zweite Ecke nachziehen (Vorschau), nicht stempeln.
+    if (brush_shape_is_area(g.brush_shape)) {
+        g.stroke_last_x = hit.x;
+        g.stroke_last_z = hit.z;
+        return;
+    }
+    const float stamp_grid = g.grid_off ? 0.01f : g.grid;
+    const float spacing = brush_stroke_spacing(g.paint_size, stamp_grid);
+    if (!brush_stroke_should_stamp({g.stroke_last_x, g.stroke_last_z}, {hit.x, hit.z}, spacing, stamp_grid)) return;
     g.stroke_last_x = hit.x;
     g.stroke_last_z = hit.z;
     brush_stamp(hit.x, hit.z);
@@ -5295,13 +7195,69 @@ void continue_brush_stroke(const math::Vec3& hit) {
 void finish_brush_stroke() {
     if (!g.stroke_active) return;
     g.stroke_active = false;                    // zuerst: ReleaseCapture ruft uns erneut
+    // XP-Füllwerkzeug in 3D: eine einzige Bodenschicht über die gesamte Karte
+    // statt vieler kleiner Stempel. splat_edit prüft dasselbe Terrain-Budget
+    // und schreibt in dieselbe terrain.splats-Liste wie der Pinsel.
+    if (brush_shape_is_fill(g.brush_shape)) {
+        if (!g.stroke_height && g.terrain && g.terrain->ready()) {
+            const float breite = g.terrain->width();
+            const float hoehe = g.terrain->height();
+            if (breite > 0.0f && hoehe > 0.0f &&
+                splat_edit(0.0f, 0.0f, breite, hoehe, g.paint_tex, false, false)) {
+                g.stroke_changed = true;
+                g.stroke_regen_pending = true;
+            }
+        } else {
+            status_mode(L"Füllen wirkt nur im Boden-Modus");
+        }
+    }
+    // B2: Fläche in einem Zug füllen. Die Stempelzahl ist begrenzt, und ein
+    // Budget-Abbruch von splat_edit beendet die Schleife sofort.
+    if (brush_shape_is_area(g.brush_shape)) {
+        auto zellen = brush_shape_stamps(g.brush_shape,
+            {g.stroke_anchor_x, g.stroke_anchor_z}, {g.stroke_last_x, g.stroke_last_z},
+            g.paint_size, g.grid);
+        // Budget EINMAL vorab prüfen (dieselbe Engine-Funktion wie splat_edit).
+        // Sonst würde eine zu große Form für jede Zelle eine Meldung öffnen.
+        if (!g.stroke_height && !g.stroke_shift && !zellen.empty()) {
+            TerrainPreview probe = terrain_preview_read(g.map_root);
+            if (probe.ok()) {
+                const float s = std::max(g.grid, brush_snap(g.paint_size, g.grid));
+                for (const BrushPoint& p : zellen)
+                    probe.splats.push_back(world::SplatRect{p.x - s * 0.5f, p.z - s * 0.5f,
+                                                            s, s, g.paint_tex});
+                if (world::terrain_check_splats(probe.plan, probe.splats) !=
+                    world::TerrainProblem::None) {
+                    MessageBoxW(g.main,
+                                L"Diese Form würde das Terrain-Budget überschreiten. "
+                                L"Kleiner ziehen oder den Pinsel vergrößern.",
+                                L"Terrain", MB_OK | MB_ICONWARNING);
+                    zellen.clear();
+                }
+            }
+        }
+        int fehlversuche = 0;
+        for (const BrushPoint& zelle : zellen) {
+            if (brush_stamp(zelle.x, zelle.z)) { fehlversuche = 0; continue; }
+            // Einzelne Randzellen können außerhalb des Terrain liegen; dauert
+            // der Ausfall an, ist etwas grundsätzlich unmöglich - abbrechen.
+            if (++fehlversuche >= 3) break;
+        }
+    }
     brush_regen_if_due(true);
     if (g.stroke_changed) {
-        push_undo_text(std::move(g.stroke_before));
+        push_undo_text(g.height_mode ? "Höhe gemalt" : "Boden gemalt", std::move(g.stroke_before));
         g.dirty = true;
         update_title();
-        status_mode(g.stroke_height ? L"Höhenstrich fertig (Strg+Z nimmt ihn zurück)"
-                                    : L"Bodenstrich fertig (Strg+Z nimmt ihn zurück)");
+        if (brush_shape_is_fill(g.brush_shape)) {
+            status_mode(L"Bodenfläche gefüllt (Strg+Z nimmt es zurück)");
+        } else if (brush_shape_is_area(g.brush_shape)) {
+            const std::wstring form = utf8_to_wide(brush_shape_name(g.brush_shape));
+            status_mode((form + L" gefüllt (Strg+Z nimmt es zurück)").c_str());
+        } else {
+            status_mode(g.stroke_height ? L"Höhenstrich fertig (Strg+Z nimmt ihn zurück)"
+                                        : L"Bodenstrich fertig (Strg+Z nimmt ihn zurück)");
+        }
     }
     g.stroke_before.clear();
     g.stroke_changed = false;
@@ -5310,15 +7266,15 @@ void finish_brush_stroke() {
 
 // Event/NPC ziehen (XP: Event per Ziehen verschieben). Gesperrt, solange
 // F6/F5 offene Arbeitsstände halten, damit deren Formulare nicht veralten.
-bool begin_marker_drag(HWND view, const MapMarker& marker, const math::Vec3& dir) {
+bool begin_marker_drag(HWND view, const MapMarker& marker, const EditorViewRay& ray) {
     finish_marker_drag();
     if (event_editor_open() || placement_dialog_open() || g.props_dlg) return false;
     const float plane_y = base_y_at(static_cast<float>(marker.x), static_cast<float>(marker.z)) +
                           static_cast<float>(marker.y);
-    if (!std::isfinite(plane_y) || std::fabs(dir.y) <= 1e-4f) return false;
-    const float t = (plane_y - g.cam_pos.y) / dir.y;
+    if (!std::isfinite(plane_y) || std::fabs(ray.direction.y) <= 1e-4f) return false;
+    const float t = (plane_y - ray.origin.y) / ray.direction.y;
     if (!std::isfinite(t) || t <= 0.0f) return false;
-    const math::Vec3 anchor = math::add(g.cam_pos, math::scale(dir, t));
+    const math::Vec3 anchor = math::add(ray.origin, math::scale(ray.direction, t));
     g.marker_dragging = true;
     g.marker_drag_undo = false;
     g.marker_drag_kind = static_cast<int>(marker.kind);
@@ -5333,18 +7289,18 @@ bool begin_marker_drag(HWND view, const MapMarker& marker, const math::Vec3& dir
     return true;
 }
 
-void continue_marker_drag(const math::Vec3& dir) {
-    if (!g.marker_dragging || std::fabs(dir.y) <= 1e-4f) return;
-    const float t = (g.drag_y - g.cam_pos.y) / dir.y;
+void continue_marker_drag(const EditorViewRay& ray) {
+    if (!g.marker_dragging || std::fabs(ray.direction.y) <= 1e-4f) return;
+    const float t = (g.drag_y - ray.origin.y) / ray.direction.y;
     if (!std::isfinite(t) || t <= 0.0f) return;
-    const math::Vec3 hit = math::add(g.cam_pos, math::scale(dir, t));
-    const double x = brush_drag_axis(g.marker_start_x, static_cast<double>(hit.x) - g.marker_anchor_x, g.grid);
-    const double z = brush_drag_axis(g.marker_start_z, static_cast<double>(hit.z) - g.marker_anchor_z, g.grid);
+    const math::Vec3 hit = math::add(ray.origin, math::scale(ray.direction, t));
+    const double x = brush_drag_axis(g.marker_start_x, static_cast<double>(hit.x) - g.marker_anchor_x, active_grid());
+    const double z = brush_drag_axis(g.marker_start_z, static_cast<double>(hit.z) - g.marker_anchor_z, active_grid());
     const auto kind = static_cast<MapMarkerKind>(g.marker_drag_kind);
     MapMarker current;
     if (!map_marker_read(g.map_root, kind, g.marker_drag_index, current) ||
         (current.x == x && current.z == z)) return;
-    if (!g.marker_drag_undo) { push_undo(); g.marker_drag_undo = true; }
+    if (!g.marker_drag_undo) { push_undo("Event/NPC verschoben"); g.marker_drag_undo = true; }
     if (map_marker_move(g.map_root, kind, g.marker_drag_index, x, z)) {
         g.dirty = true;
         update_title();
@@ -5410,20 +7366,44 @@ LRESULT CALLBACK view_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
                 if (std::abs(mx - g.right_down.x) >= std::max(2, GetSystemMetrics(SM_CXDRAG)) ||
                     std::abs(my - g.right_down.y) >= std::max(2, GetSystemMetrics(SM_CYDRAG))) g.look_moved = true;
                 if (g.look_moved) {
-                    g.cam_yaw   += static_cast<float>(mx - g.last_mouse.x) * 0.005f;
-                    g.cam_pitch -= static_cast<float>(my - g.last_mouse.y) * 0.005f;
-                    g.cam_pitch = std::clamp(g.cam_pitch, -1.45f, 1.45f);
+                    if (g.cam_top_down) {
+                        // In der Draufsicht schiebt die rechte Maustaste die
+                        // Karte (Pan), statt die senkrechte Kamerabasis zu kippen.
+                        RECT view_rect{};
+                        GetClientRect(h, &view_rect);
+                        const float pixels = static_cast<float>(std::max(1, static_cast<int>(view_rect.bottom)));
+                        const float meters_per_pixel = editor_ortho_height(g.cam_ortho_height) / pixels;
+                        g.cam_pos.x -= static_cast<float>(mx - g.last_mouse.x) * meters_per_pixel;
+                        g.cam_pos.z += static_cast<float>(my - g.last_mouse.y) * meters_per_pixel;
+                    } else {
+                        g.cam_yaw   += static_cast<float>(mx - g.last_mouse.x) * 0.005f;
+                        g.cam_pitch -= static_cast<float>(my - g.last_mouse.y) * 0.005f;
+                        g.cam_pitch = std::clamp(g.cam_pitch, -1.45f, 1.45f);
+                    }
                 }
             }
             g.last_mouse.x = mx;
             g.last_mouse.y = my;
             g.mouse_x = static_cast<float>(mx);
             g.mouse_y = static_cast<float>(my);
+            // XP-Auswahlwerkzeug: Rechteck aufziehen; loslassen wählt alle
+            // Objekte und Marker im Bereich aus.
+            if (g.area_selecting) {
+                if (!(wp & MK_LBUTTON)) { finish_area_selection(); return 0; }
+                math::Vec3 hit{};
+                const EditorViewRay ray = view_ray(h, mx, my);
+                if (terrain_hit(ray.origin, ray.direction, hit)) {
+                    g.area_current_x = hit.x;
+                    g.area_current_z = hit.z;
+                }
+                return 0;
+            }
             // Etappe 34: laufender Pinselstrich bzw. Marker-Ziehen.
             if (g.stroke_active) {
                 if (!(wp & MK_LBUTTON)) { finish_brush_stroke(); return 0; }
                 math::Vec3 hit{};
-                if (terrain_hit(g.cam_pos, view_ray(h, mx, my), hit)) continue_brush_stroke(hit);
+                const EditorViewRay ray = view_ray(h, mx, my);
+                if (terrain_hit(ray.origin, ray.direction, hit)) continue_brush_stroke(hit);
                 return 0;
             }
             if (g.marker_dragging) {
@@ -5439,23 +7419,19 @@ LRESULT CALLBACK view_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
                 g.drag_pointer_moved = true;
                 // Ray-Schnitt auf der ursprünglichen horizontalen Ebene. Der
                 // Versatz zum Griffpunkt verhindert ein Springen beim Klick.
-                RECT rc;
-                GetClientRect(h, &rc);
-                const float vw = static_cast<float>(std::max(1, static_cast<int>(rc.right)));
-                const float vh = static_cast<float>(std::max(1, static_cast<int>(rc.bottom)));
-                const float ndc_x = (2.0f * static_cast<float>(mx) / vw) - 1.0f;
-                const float ndc_y = 1.0f - (2.0f * static_cast<float>(my) / vh);
-                const math::Vec3 dir = ray_dir(ndc_x, ndc_y, vw / vh);
+                // Orthografie nutzt hier ebenfalls den pixelgenauen Ursprung.
+                const EditorViewRay ray = view_ray(h, mx, my);
+                const math::Vec3& dir = ray.direction;
                 if (std::fabs(dir.y) > 1e-4f) {
-                    const float t = (g.drag_y - g.cam_pos.y) / dir.y;
+                    const float t = (g.drag_y - ray.origin.y) / dir.y;
                     if (t > 0.0f && std::isfinite(t)) {
-                        const math::Vec3 hit = math::add(g.cam_pos, math::scale(dir, t));
+                        const math::Vec3 hit = math::add(ray.origin, math::scale(dir, t));
                         JsonValue& object = g.objects->arr[static_cast<size_t>(g.obj_drag)];
                         ObjectDragEdit edit = object_drag_prepare(object, g.drag_original,
                             static_cast<double>(hit.x) - g.drag_anchor_x,
                             static_cast<double>(hit.z) - g.drag_anchor_z, g.drag_grid);
                         if (edit.ok && edit.changed) {
-                            if (!g.drag_undo_pushed) { push_undo(); g.drag_undo_pushed = true; }
+                            if (!g.drag_undo_pushed) { push_undo("Objekt verschoben"); g.drag_undo_pushed = true; }
                             object = std::move(edit.value);
                             g.dirty = true;
                             sync_property_fields();
@@ -5480,12 +7456,15 @@ LRESULT CALLBACK view_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         }
         case WM_MOUSEWHEEL: {
             cancel_object_drag();
-            // Mausrad = Zoom: Dolly entlang der Blickrichtung (Etappe 17h).
-            // Shift zusätzlich = nur die Hohe ändern (alte Schnellübersicht).
             const float delta = static_cast<short>(GET_WHEEL_DELTA_WPARAM(wp)) / 120.0f;
-            if (wp & MK_SHIFT) {
+            if (g.cam_top_down) {
+                // Orthografie zoomt über die sichtbare Spannweite, nicht durch
+                // Dolly: Ein reines Vor/Zurück würde dort nichts vergrößern.
+                g.cam_ortho_height = editor_ortho_zoom(g.cam_ortho_height, delta);
+            } else if (wp & MK_SHIFT) {
                 g.cam_pos.y += delta * 2.0f;
             } else {
+                // Perspektive: Dolly entlang der Blickrichtung (Etappe 17h).
                 const math::Vec3 fwd = cam_forward();
                 g.cam_pos.x += fwd.x * delta * 4.0f;
                 g.cam_pos.y += fwd.y * delta * 4.0f;
@@ -5499,22 +7478,15 @@ LRESULT CALLBACK view_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
             // im zuvor aktiven Eigenschaftenfeld.
             SetFocus(h);
             // Strahl aus Kamera und Pixel (Koordinaten direkt vom Ereignis).
-            const float mx = static_cast<float>(GET_X_LPARAM(lp));
-            const float my = static_cast<float>(GET_Y_LPARAM(lp));
-            RECT rc;
-            GetClientRect(h, &rc);
-            const float w = static_cast<float>(std::max(1, static_cast<int>(rc.right)));
-            const float hh = static_cast<float>(std::max(1, static_cast<int>(rc.bottom)));
-            const float ndc_x = (2.0f * mx / w) - 1.0f;
-            const float ndc_y = 1.0f - (2.0f * my / hh);
-            const math::Vec3 dir = ray_dir(ndc_x, ndc_y, w / hh);
+            const EditorViewRay ray = view_ray(h, GET_X_LPARAM(lp), GET_Y_LPARAM(lp));
+            const math::Vec3& dir = ray.direction;
             MapMarker marker;
-            if (view_marker_hit(dir, marker)) {
+            if (view_marker_hit(ray, marker)) {
                 if (g.sel_obj >= 0 && !select_object(-1)) return 0;
                 g.marker_selection = map_marker_select(g.map_root, marker.kind, marker.index, g.map_epoch);
                 // Etappe 34 (XP): im Modus Events und mit „Verschieben“ per Ziehen bewegen.
                 const bool can_drag = g.layer == EditorLayer::Events || g.move_mode;
-                if (can_drag && begin_marker_drag(h, marker, dir)) {
+                if (can_drag && begin_marker_drag(h, marker, ray)) {
                     status_mode(marker.kind == MapMarkerKind::Npc
                         ? L"NPC: ziehen = verschieben, Doppelklick = bearbeiten"
                         : L"Event: ziehen = verschieben, Doppelklick = Event-Editor");
@@ -5545,26 +7517,39 @@ LRESULT CALLBACK view_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
                 // Etappe 34: Höhe als Pinselstrich (Maus gedrückt halten),
                 // Shift = Senke. Ein Undo-Schritt für den ganzen Strich.
                 math::Vec3 hit{};
-                if (terrain_hit(g.cam_pos, dir, hit))
+                if (terrain_hit(ray.origin, dir, hit))
                     begin_brush_stroke(h, hit, true, (wp & MK_SHIFT) != 0);
                 else status_mode(L"Kein Terrain hier");
             } else if (g.paint_mode) {
                 // Etappe 34: Boden als Pinselstrich, Shift = Radierer.
                 math::Vec3 hit{};
-                if (terrain_hit(g.cam_pos, dir, hit))
+                if (terrain_hit(ray.origin, dir, hit))
                     begin_brush_stroke(h, hit, false, (wp & MK_SHIFT) != 0);
                 else status_mode(L"Kein Terrain hier");
             } else if (g.place_mode) {
                 math::Vec3 hit{};
-                if (terrain_hit(g.cam_pos, dir, hit)) {
+                if (terrain_hit(ray.origin, dir, hit)) {
                     place_object(hit.x, hit.z);   // push_undo() steckt in place_object
                     update_title();
                 }
             } else {
                 float t = 0.0f;
-                const int idx = object_hit(g.cam_pos, dir, t);
+                const int idx = object_hit(ray.origin, dir, t);
                 if (!select_object(idx)) return 0;
                 status_mode(idx >= 0 ? L"Ausgewählt" : L"Kein Treffer");
+                if (idx < 0 && selection_mode()) {
+                    // Freier Boden im Auswahlwerkzeug: Bereich aufspannen.
+                    math::Vec3 hit{};
+                    if (!terrain_hit(ray.origin, dir, hit)) return 0;
+                    g.area_selecting = true;
+                    g.area_anchor_x = g.area_current_x = hit.x;
+                    g.area_anchor_z = g.area_current_z = hit.z;
+                    g.area_selection = {};
+                    SetCapture(h);
+                    if (GetCapture() != h) { g.area_selecting = false; return 0; }
+                    status_mode(L"Bereich aufziehen … (Loslassen wählt Objekte und Events)");
+                    return 0;
+                }
                 if (g.move_mode && idx >= 0) {
                     // Auch bei erneutem Klick auf dasselbe Objekt dürfen nicht
                     // übernommene Felder beim ersten Drag-Schritt nicht verschwinden.
@@ -5572,9 +7557,9 @@ LRESULT CALLBACK view_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
                     const float drag_y = base_y_at(obj_number(idx, "x", 0), obj_number(idx, "z", 0)) +
                                          obj_number(idx, "y", 0);
                     if (!std::isfinite(drag_y) || std::fabs(dir.y) <= 1e-4f) return 0;
-                    const float t_plane = (drag_y - g.cam_pos.y) / dir.y;
+                    const float t_plane = (drag_y - ray.origin.y) / dir.y;
                     if (!std::isfinite(t_plane) || t_plane <= 0.0f) return 0;
-                    const math::Vec3 anchor = math::add(g.cam_pos, math::scale(dir, t_plane));
+                    const math::Vec3 anchor = math::add(ray.origin, math::scale(dir, t_plane));
                     if (!std::isfinite(anchor.x) || !std::isfinite(anchor.z)) return 0;
                     // Capture sofort; Undo erst beim ersten Positionswechsel.
                     g.obj_drag = idx;
@@ -5585,7 +7570,7 @@ LRESULT CALLBACK view_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
                     g.drag_y = drag_y;
                     g.drag_anchor_x = anchor.x;
                     g.drag_anchor_z = anchor.z;
-                    g.drag_grid = g.grid;
+                    g.drag_grid = active_grid();
                     g.drag_original = g.objects->arr[static_cast<size_t>(idx)];
                     g.dragging = true;
                     SetCapture(h);
@@ -5624,7 +7609,8 @@ LRESULT CALLBACK view_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
             // (ev_new_event: Raster, freie ID, Undo, Namensprüfung).
             if (editor_empty_double_click(g.layer) == EditorEmptyDoubleClick::NewEvent) {
                 math::Vec3 hit{};
-                if (!terrain_hit(g.cam_pos, view_ray(h, GET_X_LPARAM(lp), GET_Y_LPARAM(lp)), hit)) {
+                const EditorViewRay ray = view_ray(h, GET_X_LPARAM(lp), GET_Y_LPARAM(lp));
+                if (!terrain_hit(ray.origin, ray.direction, hit)) {
                     status_mode(L"Kein Boden getroffen — Event bitte auf die Karte setzen");
                     return 0;
                 }
@@ -5640,6 +7626,8 @@ LRESULT CALLBACK view_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
             return SendMessageW(h, WM_LBUTTONDOWN, wp, lp);
         }
         case WM_LBUTTONUP:
+            // XP-Auswahl Bereich abschließen.
+            if (g.area_selecting) { finish_area_selection(); return 0; }
             // Etappe 34: Strich/Marker-Ziehen abschließen (je ein Undo-Schritt).
             if (g.stroke_active) { finish_brush_stroke(); return 0; }
             if (g.marker_dragging) { finish_marker_drag(); return 0; }
@@ -5655,6 +7643,7 @@ LRESULT CALLBACK view_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
             }
             return 0;
         case WM_CAPTURECHANGED:
+            if (g.area_selecting) finish_area_selection();
             if (g.dragging || g.stroke_active || g.marker_dragging) cancel_object_drag();
             g.look_drag = false;
             return 0;
@@ -5772,8 +7761,9 @@ void push_ghost_object() {
     if (!g.place_mode || !g.hover_valid) return;
     if (g.sel_prefab < 0 || g.sel_prefab >= static_cast<int>(g.prefabs.size())) return;
     const Prefab& pre = g.prefabs[static_cast<size_t>(g.sel_prefab)];
-    const float gx = std::round(g.hover_pos.x / g.grid) * g.grid;
-    const float gz = std::round(g.hover_pos.z / g.grid) * g.grid;
+    const float grid = active_grid();
+    const float gx = grid > 0.0f ? std::round(g.hover_pos.x / grid) * grid : g.hover_pos.x;
+    const float gz = grid > 0.0f ? std::round(g.hover_pos.z / grid) * grid : g.hover_pos.z;
     const float rot = g.place_rot;
     const float by = base_y_at(gx, gz);
     const float cd = std::cos(rot), sd = std::sin(rot);
@@ -5804,21 +7794,48 @@ void push_ground_line(float ax, float az, float bx, float bz, uint32_t color, fl
     }
 }
 
+// XP-Auswahl: gezogenes Rechteck folgt dem Gelände (keine flache 2D-Overlay),
+// damit auch auf Höhen die gewählte Fläche sichtbar bleibt.
+void push_area_selection_overlay() {
+    if (!g.area_selecting) return;
+    const float x0 = g.area_anchor_x, x1 = g.area_current_x;
+    const float z0 = g.area_anchor_z, z1 = g.area_current_z;
+    const uint32_t color = g.settings.colors.value[EditorColorSelection];
+    push_ground_line(x0, z0, x1, z0, color, 0.08f, 0.10f);
+    push_ground_line(x1, z0, x1, z1, color, 0.08f, 0.10f);
+    push_ground_line(x1, z1, x0, z1, color, 0.08f, 0.10f);
+    push_ground_line(x0, z1, x0, z0, color, 0.08f, 0.10f);
+}
+
 void push_hover_marker() {
     if (!g.hover_valid) return;
     const float cx = g.hover_pos.x, cz = g.hover_pos.z;
     // Etappe 34: lokales Raster um den Cursor (Setzen/Verschieben/Malen),
     // damit Rasterfang und Pinselgröße im 3D sichtbar sind.
     if (g.place_mode || g.move_mode || g.paint_mode || g.height_mode) {
-        for (const BrushLine& line : brush_grid_lines(cx, cz, g.grid, 4))
-            push_ground_line(line.a.x, line.a.z, line.b.x, line.b.z, 0x9FB3C8, 0.03f, 0.025f);
+        for (const BrushLine& line : brush_grid_lines(cx, cz, active_grid(), 4))
+            push_ground_line(line.a.x, line.a.z, line.b.x, line.b.z,
+                             g.settings.colors.value[EditorColorGrid], 0.03f, 0.025f);
+    }
+    // B2: Wird eine Fläche aufgezogen, zeigt der Umriss die echte Form.
+    if (g.stroke_active && brush_shape_is_area(g.brush_shape)) {
+        const auto umriss = brush_shape_outline(g.brush_shape,
+            {g.stroke_anchor_x, g.stroke_anchor_z}, {g.stroke_last_x, g.stroke_last_z},
+            g.paint_size, g.grid);
+        const uint32_t farbe = g.stroke_height ? g.settings.colors.value[EditorColorBrushHeight]
+                                               : g.settings.colors.value[EditorColorBrushPaint];
+        for (size_t i = 1; i < umriss.size(); ++i)
+            push_ground_line(umriss[i - 1].x, umriss[i - 1].z, umriss[i].x, umriss[i].z,
+                             farbe, 0.09f, 0.10f);
+        return;
     }
     if (g.paint_mode) {
         // Rahmen des QUADRATISCHEN Bodenpinsels, an der gerasterten Stelle,
         // an der splat_edit die Fläche tatsächlich anlegt.
         const float s = std::max(g.grid, brush_snap(g.paint_size, g.grid));
         const float px = brush_snap(cx, g.grid), pz = brush_snap(cz, g.grid), hs = s * 0.5f;
-        const uint32_t color = (GetKeyState(VK_SHIFT) & 0x8000) ? 0xFF6060 : 0x66CCFF; // Radierer rot
+        const uint32_t color = (GetKeyState(VK_SHIFT) & 0x8000) ? g.settings.colors.value[EditorColorBrushErase]
+                                                              : g.settings.colors.value[EditorColorBrushPaint]; // Radierer rot
         push_ground_line(px - hs, pz - hs, px + hs, pz - hs, color, 0.06f, 0.08f);
         push_ground_line(px + hs, pz - hs, px + hs, pz + hs, color, 0.06f, 0.08f);
         push_ground_line(px + hs, pz + hs, px - hs, pz + hs, color, 0.06f, 0.08f);
@@ -5829,7 +7846,8 @@ void push_hover_marker() {
     if (g.height_mode) {
         const float r = brush_height_radius(g.paint_size, g.grid);
         const float px = brush_snap(cx, g.grid), pz = brush_snap(cz, g.grid);
-        const uint32_t color = (GetKeyState(VK_SHIFT) & 0x8000) ? 0x4FA3FF : 0xFF8830; // Senke blau
+        const uint32_t color = (GetKeyState(VK_SHIFT) & 0x8000) ? g.settings.colors.value[EditorColorBrushSink]
+                                                                : g.settings.colors.value[EditorColorBrushHeight]; // Senke blau
         const std::vector<BrushPoint> ring = brush_ring_points(px, pz, r);
         for (size_t i = 0; i < ring.size(); ++i) {
             const BrushPoint& a = ring[i];
@@ -5843,7 +7861,7 @@ void push_hover_marker() {
     if (!g.place_mode) return;
     const float s = g.grid * 0.9f;
     g.renderer->push_box(math::Vec3{ g.hover_pos.x, g.hover_pos.y + 0.06f, g.hover_pos.z },
-                         math::Vec3{ s, 0.06f, s }, math::Vec3{}, 0xFFE27A);
+                         math::Vec3{ s, 0.06f, s }, math::Vec3{}, g.settings.colors.value[EditorColorPlacePreview]);
 }
 
 // Etappe 19k.2: Block-Zonen der Karte als rote Flach-Quader sichtbar machen
@@ -5861,7 +7879,7 @@ void push_blocked_zones() {
         if (w <= 0.0f || h <= 0.0f) continue;
         const float y = base_y_at(cx, cz);
         g.renderer->push_box(math::Vec3{ cx, y + 0.07f, cz },
-                             math::Vec3{ w, 0.14f, h }, math::Vec3{}, 0xFF5A5A);
+                             math::Vec3{ w, 0.14f, h }, math::Vec3{}, g.settings.colors.value[EditorColorBlocked]);
     }
 }
 
@@ -5874,7 +7892,7 @@ void push_placements() {
         const float x = static_cast<float>(marker.x), z = static_cast<float>(marker.z);
         const float y = base_y_at(x, z) + static_cast<float>(marker.y);
         if (marker.kind == MapMarkerKind::Npc) {
-            uint32_t color = 0xC49A6C;
+            uint32_t color = g.settings.colors.value[EditorColorNpc];
             if (const JsonValue* c = item->find("color"); c && c->is_num() &&
                 std::isfinite(c->number()) && c->number() >= 0.0 && c->number() <= 0xFFFFFF)
                 color = static_cast<uint32_t>(c->number());
@@ -5886,18 +7904,18 @@ void push_placements() {
                     std::fabs(p.arr[0].number()) > 1000000.0 || std::fabs(p.arr[1].number()) > 1000000.0) continue;
                 const float px = static_cast<float>(p.arr[0].number()), pz = static_cast<float>(p.arr[1].number());
                 g.renderer->push_box({px, base_y_at(px, pz) + static_cast<float>(marker.y) + 0.12f, pz},
-                                     {0.35f, 0.24f, 0.35f}, {}, 0x45B7F3);
+                                     {0.35f, 0.24f, 0.35f}, {}, g.settings.colors.value[EditorColorNpcPath]);
             }
         } else if (marker.sign) {
             const math::Vec3 rot{0, static_cast<float>(marker.rotation), 0};
-            g.renderer->push_box({x, y + 0.65f, z}, {0.18f, 1.3f, 0.18f}, rot, 0x76502F);
-            g.renderer->push_box({x, y + 1.55f, z}, {1.35f, 0.65f, 0.15f}, rot, 0xD5AB69);
+            g.renderer->push_box({x, y + 0.65f, z}, {0.18f, 1.3f, 0.18f}, rot, g.settings.colors.value[EditorColorSignPost]);
+            g.renderer->push_box({x, y + 1.55f, z}, {1.35f, 0.65f, 0.15f}, rot, g.settings.colors.value[EditorColorSignBoard]);
         } else {
             // Violett = reiner Eventpunkt, nicht notwendigerweise im Spiel sichtbar.
-            g.renderer->push_box({x, y + 0.7f, z}, {0.9f, 1.4f, 0.9f}, {}, 0xA96BE0);
+            g.renderer->push_box({x, y + 0.7f, z}, {0.9f, 1.4f, 0.9f}, {}, g.settings.colors.value[EditorColorEvent]);
         }
         if (map_marker_same(g.marker_selection, g.map_root, marker.kind, marker.index, g.map_epoch))
-            g.renderer->push_box({x, y + 0.04f, z}, {1.3f, 0.08f, 1.3f}, {}, 0xFFE066);
+            g.renderer->push_box({x, y + 0.04f, z}, {1.3f, 0.08f, 1.3f}, {}, g.settings.colors.value[EditorColorSelection]);
     }
 }
 
@@ -5907,8 +7925,8 @@ void push_project_start_marker() {
     if (!std::isfinite(x) || !std::isfinite(z) || std::fabs(x) > g.terrain->width() * 0.5f ||
         std::fabs(z) > g.terrain->height() * 0.5f) return;
     const float y = base_y_at(x, z);
-    g.renderer->push_box({x, y + 0.12f, z}, {1.5f, 0.24f, 1.5f}, {}, 0x38E0A0);
-    g.renderer->push_box({x, y + 0.90f, z}, {0.25f, 1.5f, 0.25f}, {}, 0x38E0A0);
+    g.renderer->push_box({x, y + 0.12f, z}, {1.5f, 0.24f, 1.5f}, {}, g.settings.colors.value[EditorColorProjectStart]);
+    g.renderer->push_box({x, y + 0.90f, z}, {0.25f, 1.5f, 0.25f}, {}, g.settings.colors.value[EditorColorProjectStart]);
 }
 
 void render_frame() {
@@ -5921,8 +7939,11 @@ void render_frame() {
     const int h = std::max(1, static_cast<int>(rc.bottom));
     const float aspect = static_cast<float>(w) / static_cast<float>(h);
 
-    const math::Mat4 proj = math::perspective_fov_lh(math::PI / 3.0f, aspect, 0.1f, 800.0f);
-    const math::Mat4 view = math::look_to_lh(g.cam_pos, cam_forward(), math::Vec3{ 0, 1, 0 });
+    const math::Mat4 proj = g.cam_top_down
+        ? math::orthographic_lh(editor_ortho_height(g.cam_ortho_height) * aspect,
+                                editor_ortho_height(g.cam_ortho_height), 0.1f, 800.0f)
+        : math::perspective_fov_lh(math::PI / 3.0f, aspect, 0.1f, 800.0f);
+    const math::Mat4 view = math::look_to_lh(g.cam_pos, cam_forward(), cam_up());
     g.renderer->begin_frame(math::mul(view, proj), g.cam_pos);
 
     if (g.objects) {
@@ -5931,7 +7952,10 @@ void render_frame() {
     push_placements();
     push_project_start_marker();
     if (g.sel_obj >= 0) push_selection_frame(g.sel_obj);
+    if (!g.area_selecting)
+        for (int index : g.area_selection.objects) push_selection_frame(index);
     push_ghost_object();   // Etappe 19c: Vorschau vor dem Marker
+    push_area_selection_overlay();
     push_hover_marker();
     push_blocked_zones();  // Etappe 19k.2: Passierbarkeit sichtbar machen
 
@@ -5960,18 +7984,30 @@ bool object_field_focused() {
 void update_camera(float dt) {
     // Eingaben in anderen Programmen oder moduslosen Editorfenstern gehören
     // nicht zur Kamera. Auch Objektfelder und ein Drag halten sie still.
+    // Etappe 49: während des Playtests ist der Editor gesperrt.
+    if (playtest_running()) return;
     if (GetForegroundWindow() != g.main || object_field_focused() || g.dragging) return;
+    // Strg+D/C/V/S usw. sind Objekt-/Bearbeitungskürzel, keine Kamerafahrt.
+    if (GetAsyncKeyState(VK_CONTROL) & 0x8000) return;
     const bool fast = (GetAsyncKeyState(VK_SHIFT) & 0x8000) != 0;
     const float speed = fast ? 30.0f : 10.0f;
-    const math::Vec3 fwd{ std::sin(g.cam_yaw), 0.0f, std::cos(g.cam_yaw) };
-    const math::Vec3 right{ std::cos(g.cam_yaw), 0.0f, -std::sin(g.cam_yaw) };
+    const math::Vec3 fwd = g.cam_top_down ? math::Vec3{0.0f, 0.0f, 1.0f}
+        : math::Vec3{std::sin(g.cam_yaw), 0.0f, std::cos(g.cam_yaw)};
+    const math::Vec3 right = g.cam_top_down ? math::Vec3{1.0f, 0.0f, 0.0f}
+        : math::Vec3{std::cos(g.cam_yaw), 0.0f, -std::sin(g.cam_yaw)};
     math::Vec3 move{};
     if (GetAsyncKeyState('W') & 0x8000) move = math::add(move, fwd);
     if (GetAsyncKeyState('S') & 0x8000) move = math::sub(move, fwd);
     if (GetAsyncKeyState('A') & 0x8000) move = math::sub(move, right);
     if (GetAsyncKeyState('D') & 0x8000) move = math::add(move, right);
-    if (GetAsyncKeyState('E') & 0x8000) move.y += 1.0f;
-    if (GetAsyncKeyState('Q') & 0x8000) move.y -= 1.0f;
+    if (g.cam_top_down) {
+        const float zoom = (GetAsyncKeyState('E') & 0x8000 ? 1.0f : 0.0f) -
+                           (GetAsyncKeyState('Q') & 0x8000 ? 1.0f : 0.0f);
+        if (zoom != 0.0f) g.cam_ortho_height = editor_ortho_zoom(g.cam_ortho_height, zoom * dt * 2.0f);
+    } else {
+        if (GetAsyncKeyState('E') & 0x8000) move.y += 1.0f;
+        if (GetAsyncKeyState('Q') & 0x8000) move.y -= 1.0f;
+    }
     if (move.x != 0.0f || move.y != 0.0f || move.z != 0.0f) {
         move = math::scale(math::normalize(move), speed * dt);
         g.cam_pos = math::add(g.cam_pos, move);
@@ -5982,15 +8018,9 @@ void update_camera(float dt) {
 }
 
 void update_hover() {
-    RECT rc;
-    GetClientRect(g.view, &rc);
-    const float w = static_cast<float>(std::max(1, static_cast<int>(rc.right)));
-    const float h = static_cast<float>(std::max(1, static_cast<int>(rc.bottom)));
-    const float ndc_x = (2.0f * g.mouse_x / w) - 1.0f;
-    const float ndc_y = 1.0f - (2.0f * g.mouse_y / h);
-    const math::Vec3 dir = ray_dir(ndc_x, ndc_y, w / h);
+    const EditorViewRay ray = view_ray(g.view, static_cast<int>(g.mouse_x), static_cast<int>(g.mouse_y));
     math::Vec3 hit{};
-    g.hover_valid = terrain_hit(g.cam_pos, dir, hit);
+    g.hover_valid = terrain_hit(ray.origin, ray.direction, hit);
     if (g.hover_valid) g.hover_pos = hit;
 }
 
@@ -5998,6 +8028,7 @@ void handle_shortcuts() {
     // GetAsyncKeyState sieht systemweite Tasten. Projekt-/Tileset-Dialoge und
     // andere Programme dürfen damit nicht versehentlich Objekte verändern.
     if (GetForegroundWindow() != g.main) return;
+    if (playtest_running()) return;   // Etappe 49: Editor gesperrt während Playtest
     if (g.props_dlg) return;   // kein Editieren hinter einem offenen Dialog
     if (event_editor_focused()) return;   // Tippen im Event-Editor soll nichts auslösen
     if (script_editor_focused()) return;  // dito für den Script-Editor
@@ -6034,14 +8065,67 @@ void handle_shortcuts() {
     // Strg+Z / Strg+Y: Rückgängig und Wiederholen
     {
         const bool ctrl = (GetAsyncKeyState(VK_CONTROL) & 0x8000) != 0;
-        static bool z_was = false, y_was = false;
-        const bool z_now = ctrl && (GetAsyncKeyState('Z') & 0x8000) != 0;
+        const bool shift = (GetAsyncKeyState(VK_SHIFT) & 0x8000) != 0;
+        static bool z_was = false, y_was = false, h_was = false;
+        const bool z_down = (GetAsyncKeyState('Z') & 0x8000) != 0;
+        const bool z_now = ctrl && !shift && z_down;
         const bool y_now = ctrl && (GetAsyncKeyState('Y') & 0x8000) != 0;
+        // B9: Strg+Umschalt+H zeigt den benannten Verlauf. Bewusst nicht
+        // Strg+Umschalt+Z - das erwarten viele als "Wiederholen".
+        const bool h_now = ctrl && shift && (GetAsyncKeyState('H') & 0x8000) != 0;
         // Im Editfeld gehört Strg+Z/Y dem Text-Control, nicht der Karte.
         if (!object_editing && z_now && !z_was) undo_action();
         if (!object_editing && y_now && !y_was) redo_action();
+        if (h_now && !h_was) PostMessageW(g.main, WM_COMMAND, ID_MENU_UNDO_HISTORY, 0);
         z_was = z_now;
         y_was = y_now;
+        h_was = h_now;
+    }
+    // B2: Strg+X/C/V (Ausschneiden/Kopieren/Einfügen) und Entf für Marker.
+    // Im Editfeld gehören die Kürzel dem Text-Control; Entf löscht nur dann
+    // einen Marker, wenn kein Objekt gewählt ist (Objekt-Entf steht unten).
+    {
+        const bool ctrl = (GetAsyncKeyState(VK_CONTROL) & 0x8000) != 0;
+        static bool x_was = false, c_was = false, v_was = false, del_was = false;
+        const bool x_now = ctrl && (GetAsyncKeyState('X') & 0x8000) != 0;
+        const bool c_now = ctrl && (GetAsyncKeyState('C') & 0x8000) != 0;
+        const bool v_now = ctrl && (GetAsyncKeyState('V') & 0x8000) != 0;
+        const bool del_now = (GetAsyncKeyState(VK_DELETE) & 0x8000) != 0;
+        if (!object_editing && x_now && !x_was) {
+            if (!g.area_selection.empty()) cut_area_selection();
+            else edit_cut_marker();
+        }
+        if (!object_editing && c_now && !c_was) {
+            if (!g.area_selection.empty()) copy_area_selection();
+            else edit_copy_marker();
+        }
+        if (!object_editing && v_now && !v_was) {
+            if (g.area_clipboard.has_value()) paste_area_selection();
+            else edit_paste_marker();
+        }
+        if (!object_editing && g.sel_obj < 0 && g.area_selection.empty() && del_now && !del_was)
+            edit_delete_marker();
+        x_was = x_now; c_was = c_now; v_was = v_now; del_was = del_now;
+    }
+    // 3D-Kartenbau: Strg+D dupliziert ueber den vorhandenen Undo-/Auswahlpfad,
+    // Strg+0 wechselt die Projektion, F zentriert Objekt oder Event/NPC.
+    {
+        const bool ctrl = (GetAsyncKeyState(VK_CONTROL) & 0x8000) != 0;
+        static bool duplicate_was = false, top_was = false, focus_was = false;
+        const bool duplicate_now = ctrl && (GetAsyncKeyState('D') & 0x8000) != 0;
+        const bool top_now = ctrl && (GetAsyncKeyState('0') & 0x8000) != 0;
+        const bool focus_now = !ctrl && (GetAsyncKeyState('F') & 0x8000) != 0;
+        if (!object_editing && duplicate_now && !duplicate_was) {
+            if (g.sel_obj >= 0) PostMessageW(g.main, WM_COMMAND, ID_CTX_DUP, 0);
+            else if (!g.area_selection.empty()) duplicate_area_selection();
+        }
+        if (!object_editing && top_now && !top_was)
+            PostMessageW(g.main, WM_COMMAND, ID_MENU_TOP_DOWN, 0);
+        if (!object_editing && focus_now && !focus_was)
+            PostMessageW(g.main, WM_COMMAND, ID_MENU_FOCUS_SELECTION, 0);
+        duplicate_was = duplicate_now;
+        top_was = top_now;
+        focus_was = focus_now;
     }
 
     // Etappe 18e: Pinselgrösse im Mal-Modus mit +/- (auch Zehnertastatur).
@@ -6096,12 +8180,30 @@ void handle_shortcuts() {
             const bool now = (GetAsyncKeyState(k.vk) & 0x8000) != 0;
             if (now && !*k.was) {
                 switch (k.vk) {
-                    case VK_F1:  PostMessageW(g.main, WM_COMMAND, ID_MENU_HELP, 0); break;
+                    case VK_F1:
+                        // B9: Umschalt+F1 springt direkt zur Kürzel-Übersicht.
+                        if (GetKeyState(VK_SHIFT) & 0x8000) {
+                            PostMessageW(g.main, WM_COMMAND, ID_MENU_SHORTCUTS, 0);
+                            break;
+                        }
+                        // B9: F1 erklärt das Fenster, das vorne ist. Hauptfenster
+                        // und unbekannte Fenster bleiben beim allgemeinen Text.
+                        {
+                            const int index = help_context_for_window(GetForegroundWindow());
+                            if (index >= 0) open_help_context(index);
+                            else PostMessageW(g.main, WM_COMMAND, ID_MENU_HELP, 0);
+                        }
+                        break;
                     case VK_F2:
                         if (g.cur_map >= 0) PostMessageW(g.main, WM_COMMAND, ID_MENU_MAPPROPS, 0);
                         break;
                     case VK_F3:  PostMessageW(g.main, WM_COMMAND, ID_MENU_MATERIALS, 0); break;
-                    case VK_F4:  PostMessageW(g.main, WM_COMMAND, ID_MENU_PLAYTEST, 0); break;
+                    case VK_F4:
+                        // B8: Umschalt+F4 stellt die Optionen ein, F4 startet sofort.
+                        PostMessageW(g.main, WM_COMMAND,
+                                     (GetKeyState(VK_SHIFT) & 0x8000) ? ID_MENU_PLAYTEST_OPTIONS
+                                                                      : ID_MENU_PLAYTEST, 0);
+                        break;
                     case VK_F5:  PostMessageW(g.main, WM_COMMAND, ID_MENU_PLACEMENT, 0); break;
                     case VK_F6:  PostMessageW(g.main, WM_COMMAND, ID_MENU_EVENTS, 0); break;
                     case VK_F7:  PostMessageW(g.main, WM_COMMAND, ID_MENU_TILESET, 0); break;
@@ -6120,15 +8222,18 @@ void handle_shortcuts() {
         static bool r_was = false;
         const bool r_now = (GetAsyncKeyState('R') & 0x8000) != 0;
         if (!object_editing && r_now && !r_was) {
+            // Shift+R dreht in 5-Grad-Schritten statt 15/30 Grad.
+            const bool fein = (GetAsyncKeyState(VK_SHIFT) & 0x8000) != 0;
+            const float schritt = fein ? math::PI / 36.0f : math::PI / 12.0f;
             if (g.place_mode && g.sel_obj < 0) {
-                g.place_rot += math::PI / 12.0f;
+                g.place_rot += schritt;
                 if (g.place_rot >= 2.0f * math::PI) g.place_rot -= 2.0f * math::PI;
                 status_mode((L"Vorschau-Drehung " +
                              std::to_wstring(static_cast<int>(
                                  g.place_rot * 180.0f / 3.14159265f)) +
                              L"° | R = weiter drehen | Klick = setzen").c_str());
             } else if (g.sel_obj >= 0) {
-                rotate_selected(math::PI / 6.0f);
+                rotate_selected(fein ? math::PI / 36.0f : math::PI / 6.0f);
             }
         }
         r_was = r_now;
@@ -6147,35 +8252,60 @@ void handle_shortcuts() {
         if (u && !up_was) sz = 1;
         if (d && !down_was) sz = -1;
         left_was = l; right_was = r; up_was = u; down_was = d;
-        if ((sx || sz) && !object_editing && GetFocus() == g.view && g.sel_obj >= 0 && g.objects &&
-            g.sel_obj < static_cast<int>(g.objects->arr.size()) && !g.dragging &&
-            resolve_object_edits() && g.objects && g.sel_obj >= 0 &&
-            g.sel_obj < static_cast<int>(g.objects->arr.size())) {
+        if ((sx || sz) && !object_editing && GetFocus() == g.view && !g.dragging) {
             // Kamera-Blick auf die nächste Weltachse runden (wie Kachel-Editoren).
-            const math::Vec3 f = cam_forward();
+            // In der Draufsicht ist Bild-oben Welt+Z, nicht die senkrechte
+            // Blickrichtung — sonst liefen Pfeiltasten nach unten.
+            const math::Vec3 f = g.cam_top_down ? math::Vec3{0.0f, 0.0f, 1.0f}
+                                                : cam_forward();
             const bool along_z = std::fabs(f.z) >= std::fabs(f.x);
             const int fwd_x = along_z ? 0 : (f.x > 0 ? 1 : -1), fwd_z = along_z ? (f.z > 0 ? 1 : -1) : 0;
             const int right_x = fwd_z, right_z = -fwd_x;   // linkshändig: rechts = (fz, -fx)
             const int wx = sx * right_x + sz * fwd_x, wz = sx * right_z + sz * fwd_z;
-            JsonValue& object = g.objects->arr[static_cast<size_t>(g.sel_obj)];
-            const JsonValue original = object;
-            const double grid = std::isfinite(g.grid) && g.grid > 0 ? g.grid : 1.0;
-            ObjectDragEdit edit = object_drag_prepare(object, original, wx * grid, wz * grid, grid);
-            if (edit.ok && edit.changed) {
-                push_undo();
-                object = std::move(edit.value);
-                g.dirty = true;
-                sync_property_fields();
-                sync_object_list();
-                update_title();
-                status_mode(L"Mit Pfeiltaste verschoben (eine Rasterzelle)");
+            const double grid = active_nudge_grid();
+            if (g.sel_obj >= 0 && g.objects &&
+                g.sel_obj < static_cast<int>(g.objects->arr.size()) &&
+                resolve_object_edits() && g.objects && g.sel_obj >= 0 &&
+                g.sel_obj < static_cast<int>(g.objects->arr.size())) {
+                JsonValue& object = g.objects->arr[static_cast<size_t>(g.sel_obj)];
+                const JsonValue original = object;
+                ObjectDragEdit edit = object_drag_prepare(object, original, wx * grid, wz * grid, grid);
+                if (edit.ok && edit.changed) {
+                    push_undo("Objekt mit Pfeiltaste verschoben");
+                    object = std::move(edit.value);
+                    g.dirty = true;
+                    sync_property_fields();
+                    sync_object_list();
+                    update_title();
+                    status_mode(L"Objekt um eine Rasterzelle verschoben");
+                }
+            } else if (g.sel_obj < 0 && g.marker_selection.kind != MapMarkerKind::None &&
+                       g.marker_selection.map_epoch == g.map_epoch) {
+                double x = 0.0, z = 0.0;
+                bool changed = false;
+                if (map_marker_nudge_target(g.map_root, g.marker_selection.kind,
+                                            g.marker_selection.index, wx, wz, grid,
+                                            x, z, changed) && changed) {
+                    push_undo("Event/NPC mit Pfeiltaste verschoben");
+                    if (map_marker_move(g.map_root, g.marker_selection.kind,
+                                        g.marker_selection.index, x, z)) {
+                        g.marker_selection = map_marker_select(g.map_root, g.marker_selection.kind,
+                                                               g.marker_selection.index, g.map_epoch);
+                        g.dirty = true;
+                        update_title();
+                        status_mode(L"Event/NPC um eine Rasterzelle verschoben");
+                    }
+                }
             }
         }
     }
-    if (g.sel_obj >= 0) {
+    if (g.sel_obj >= 0 || !g.area_selection.empty()) {
         static bool del_was = false;
         const bool del_now = (GetAsyncKeyState(VK_DELETE) & 0x8000) != 0;
-        if (!object_editing && del_now && !del_was) delete_selected();
+        if (!object_editing && del_now && !del_was) {
+            if (!g.area_selection.empty()) delete_area_selection();
+            else delete_selected();
+        }
         del_was = del_now;
     }
 
@@ -6186,7 +8316,13 @@ void handle_shortcuts() {
         const bool ent_now = (GetAsyncKeyState(VK_RETURN) & 0x8000) != 0;
         if (esc_now && !esc_was) {
             const bool had_marker = g.marker_selection.kind != MapMarkerKind::None;
-            if ((g.sel_obj >= 0 && select_object(-1)) || had_marker) {
+            const bool had_area = !g.area_selection.empty() || g.area_selecting;
+            if (had_area) {
+                g.area_selecting = false;
+                g.area_selection = {};
+                if (GetCapture() == g.view) ReleaseCapture();
+            }
+            if ((g.sel_obj >= 0 && select_object(-1)) || had_marker || had_area) {
                 g.marker_selection = {};
                 status_mode(L"Auswahl aufgehoben");
                 core::log_info("Auswahl aufgehoben (Esc)");
@@ -6201,22 +8337,33 @@ void handle_shortcuts() {
         ent_was = ent_now;
     }
 
-    // Etappe 18a: G schaltet das Raster um (1.0 / 0.5 / 0.25 / aus 0.01).
+    // G schaltet das Raster um: 1 / 0,5 / 0,25 / wirklich aus (kein Fang).
     {
         static bool g_was = false;
         const bool g_now = (GetAsyncKeyState('G') & 0x8000) != 0;
         if (!object_editing && g_now && !g_was) {
-            const float steps[4] = { 1.0f, 0.5f, 0.25f, 0.01f };
-            int idx = 3;
-            for (int i = 0; i < 4; ++i) {
-                if (std::abs(g.grid - steps[i]) < 1e-4f) { idx = i; break; }
+            const float steps[3] = { 1.0f, 0.5f, 0.25f };
+            if (g.grid_off) {
+                g.grid_off = false;
+                g.grid = steps[0];
+            } else {
+                int idx = 2;
+                for (int i = 0; i < 3; ++i) {
+                    if (std::abs(g.grid - steps[i]) < 1e-4f) { idx = i; break; }
+                }
+                if (idx == 2) g.grid_off = true;
+                else g.grid = steps[idx + 1];
             }
-            g.grid = steps[(idx + 1) % 4];
-            wchar_t buf[64];
-            std::swprintf(buf, 64, L"Raster: %.2f m", g.grid);
-            status_mode(buf);
-            core::log_info("Raster umgeschaltet: " +
-                           std::to_string(static_cast<int>(g.grid * 100)) + " cm");
+            if (g.grid_off) {
+                status_mode(L"Raster aus — Objekte und Pinsel folgen frei dem Cursor");
+                core::log_info("Raster ausgeschaltet");
+            } else {
+                wchar_t buf[64];
+                std::swprintf(buf, 64, L"Raster: %.2f m", g.grid);
+                status_mode(buf);
+                core::log_info("Raster umgeschaltet: " +
+                               std::to_string(static_cast<int>(g.grid * 100)) + " cm");
+            }
         }
         g_was = g_now;
     }
@@ -6537,6 +8684,11 @@ LRESULT CALLBACK main_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
             SetFocus(g.view);
             return 0;
 
+        // B2: Bearbeiten-Einträge passend zur Auswahl/Ablage aktivieren.
+        case WM_INITMENUPOPUP:
+            if (reinterpret_cast<HMENU>(wp) == g.menu_edit) { edit_menu_update(); return 0; }
+            break;
+
         case WM_COMMAND: {
             if (g.props_dlg) return 0;   // kein Menü-Kommando hinter Dialog
             const int id = LOWORD(wp);
@@ -6550,6 +8702,21 @@ LRESULT CALLBACK main_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
                     return 0;
                 case ID_MENU_EXIT:
                     PostMessageW(h, WM_CLOSE, 0, 0);
+                    return 0;
+                // B2: Bearbeiten-Menü.
+                case ID_MENU_EDIT_UNDO:   undo_action(); return 0;
+                case ID_MENU_EDIT_REDO:   redo_action(); return 0;
+                case ID_MENU_EDIT_CUT:
+                    if (!g.area_selection.empty()) cut_area_selection(); else edit_cut_marker();
+                    return 0;
+                case ID_MENU_EDIT_COPY:
+                    if (!g.area_selection.empty()) copy_area_selection(); else edit_copy_marker();
+                    return 0;
+                case ID_MENU_EDIT_PASTE:
+                    if (g.area_clipboard.has_value()) paste_area_selection(); else edit_paste_marker();
+                    return 0;
+                case ID_MENU_EDIT_DELETE:
+                    if (!g.area_selection.empty()) delete_area_selection(); else edit_delete_marker();
                     return 0;
                 case ID_MENU_LAYER_TERRAIN:
                 case ID_MENU_LAYER_OBJECTS:
@@ -6568,6 +8735,7 @@ LRESULT CALLBACK main_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
                 case ID_MENU_SCALE_NEAR:
                 case ID_MENU_SCALE_MID:
                 case ID_MENU_SCALE_FAR:
+                    set_camera_top_down(false); // Maßstab-Menü steuert die Perspektive
                     if (g.cur_map >= 0) {
                         const float span = g.terrain && g.terrain->ready()
                             ? std::max(g.terrain->width(), g.terrain->height()) : 240.0f;
@@ -6577,10 +8745,12 @@ LRESULT CALLBACK main_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
                             ? g.terrain->height_at(g.cam_pos.x, g.cam_pos.z) : 0.0f;
                         g.cam_pos.y = ground + view.height;
                         g.cam_pitch = view.pitch;
+                        g.scale_index = id - ID_MENU_SCALE_NEAR;   // B9: Maßstab merken
                         CheckMenuRadioItem(g.menu_scale, ID_MENU_SCALE_NEAR, ID_MENU_SCALE_FAR, id, MF_BYCOMMAND);
                     }
                     return 0;
                 case ID_MENU_RESETCAM:
+                    set_camera_top_down(false);
                     if (g.cur_map >= 0) {
                         const float span = g.terrain && g.terrain->ready()
                             ? std::max(g.terrain->width(), g.terrain->height()) : 240.0f;
@@ -6589,11 +8759,64 @@ LRESULT CALLBACK main_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
                         g.cam_pitch = -0.5f;
                     }
                     return 0;
+                case ID_MENU_TOP_DOWN:
+                    set_camera_top_down(!g.cam_top_down);
+                    return 0;
+                case ID_MENU_FOCUS_SELECTION:
+                    if (object_viewable(g.sel_obj)) {
+                        SendMessageW(h, WM_COMMAND, ID_CTX_FOCUS, 0);
+                    } else {
+                        MapMarker marker;
+                        if (g.marker_selection.kind != MapMarkerKind::None &&
+                            map_marker_read(g.map_root, g.marker_selection.kind, g.marker_selection.index, marker)) {
+                            const float x = static_cast<float>(marker.x), z = static_cast<float>(marker.z);
+                            focus_camera_point(x, z, base_y_at(x, z) + static_cast<float>(marker.y));
+                            status_mode(L"Event/NPC zentriert");
+                        } else if (g.hover_valid) {
+                            focus_camera_point(g.hover_pos.x, g.hover_pos.z, g.hover_pos.y);
+                            status_mode(L"Kartenposition zentriert");
+                        } else {
+                            status_mode(L"Keine Auswahl oder Kartenposition zum Zentrieren");
+                        }
+                    }
+                    return 0;
+                case ID_MENU_INSPECTOR:
+                    // B1: rechte Spalte ausblenden gibt dem Viewport die Breite.
+                    g.settings.inspector_visible = !g.settings.inspector_visible;
+                    settings_sync_inspector_menu();
+                    layout_children();
+                    main_panel_reveal(g.palette, GetFocus());
+                    settings_save();
+                    return 0;
+                case ID_MENU_SIDE_WIDER:
+                case ID_MENU_SIDE_NARROWER: {
+                    // B1: Seitenleisten in 96-dpi-Schritten verstellen. 0 heißt
+                    // "automatisch" - dann zuerst die Istbreite übernehmen.
+                    const int schritt = (id == ID_MENU_SIDE_WIDER ? 20 : -20);
+                    const int links = g.settings.left_width > 0 ? g.settings.left_width
+                        : event_layout_rescale(g.main_layout.palette.w, g.main_dpi, 96);
+                    const int rechts = g.settings.right_width > 0 ? g.settings.right_width
+                        : event_layout_rescale(g.main_layout.inspector.w, g.main_dpi, 96);
+                    g.settings.left_width = std::clamp(links + schritt,
+                        EDITOR_LEFT_MIN, EDITOR_LEFT_MAX);
+                    g.settings.right_width = std::clamp(rechts + schritt,
+                        EDITOR_RIGHT_MIN, EDITOR_RIGHT_MAX);
+                    layout_children();
+                    main_panel_reveal(g.palette, GetFocus());
+                    main_panel_reveal(g.inspector, GetFocus());
+                    settings_save();
+                    return 0;
+                }
                 case ID_MENU_MAPS_MORE:
                 case ID_MENU_PALETTE_MORE:
                 case ID_MENU_LAYOUT_RESET: {
                     if (id == ID_MENU_LAYOUT_RESET) {
                         g.wanted_map_height = MAIN_DEFAULT_MAP_HEIGHT;
+                        // B1: zurück zur automatischen Aufteilung, Inspektor wieder an.
+                        g.settings.left_width = 0;
+                        g.settings.right_width = 0;
+                        g.settings.inspector_visible = true;
+                        settings_sync_inspector_menu();
                     } else {
                         RECT client{}, status{};
                         GetClientRect(h, &client);
@@ -6659,6 +8882,9 @@ LRESULT CALLBACK main_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
                 case ID_MENU_PLAYTEST:
                     start_playtest();
                     return 0;
+                case ID_MENU_PLAYTEST_OPTIONS:
+                    open_playtest_options();
+                    return 0;
                 case ID_MENU_PROJECT:
                     open_project_dialog();
                     return 0;
@@ -6673,55 +8899,32 @@ LRESULT CALLBACK main_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
                 case ID_MENU_PROBLEMS:
                     open_problems_dialog();
                     return 0;
+                case ID_MENU_LOG:
+                    open_log_dialog();
+                    return 0;
                 case ID_MENU_HELP:
-                    MessageBoxW(h,
-                                L"Maus (rechts halten): Umsehen\n"
-                                L"W/A/S/D: Bewegen    Q/E: Runter/Hoch\n"
-                                L"Mausrad: Zoom (Dolly)    Shift+Rad: Höhe    Shift: schnell\n\n"
-                                L"Linksklick: Setzen (im Setzen-Modus) / Auswählen\n"
-                                L"NPC/Event: einmal wählen, Doppelklick öffnet Bearbeitung\n"
-                                L"Rechtsklick auf Gelände: Spieler-Startposition setzen\n"
-                                L"Verschieben-Modus: Objekt mit Linksklick greifen und ziehen\n"
-                                L"Boden malen: Linksklick = Fläche, Shift+Klick = Radierer\n"
-                                L"Höhe malen: Linksklick = Berg, Shift+Klick = Senke,\n"
-                                L"             mehrfach klicken stapelt, +/- = Pinselgröße\n"
-                                L"Doppelklick in Objektliste: Kamera aufs Objekt richten\n"
-                                 L"Event-/NPC-Liste: Klick = Kamera dorthin, Doppelklick = F6/F5\n"
-                                 L"Objektaktionen: Rechtsklick; Drehen bleibt als Knopf/R sichtbar\n"
-                                L"R: Auswahl drehen (+30 Grad)    Entf: löschen\n"
-                                L"Strg+Z: Rückgängig    Strg+Y: Wiederholen\n"
-                                L"Strg+S: Karte speichern\n"
-                                L"G: Raster umschalten    Esc: Auswahl aufheben\n"
-                                L"Enter: Eigenschaften übernehmen\n"
-                                L"PNG/BMP einfach ins Fenster ziehen = Textur importieren\n\n"
-                                L"Werkzeugleiste (F-Tasten):\n"
-                                L"  F2 Karten-Eigenschaften (Wetter, Musik, Zufallskämpfe)\n"
-                                L"  F3 Materialbase    F4 Playtest starten\n"
-                                L"  F5 NPCs, Schilder und Objekte platzieren\n"
-                                L"  F6 Event-Editor    F7 Tileset    F8 Sound-Test\n"
-                                L"  F9 Datenbank (Helden/Items/Gegner/Truppen)\n"
-                                L"  F11 Script-Editor\n\n"
-                                L"Modus (wie XP-Ebenen): Gelände, Objekte, Events.\n"
-                                L"Maßstab (wie XP-Zoom): 1/1 nah, 1/2 mittel, 1/4 weit.\n\n"
-                                L"Kamera: Mausrad = Zoom, Shift+Rad = Höhe,\n"
-                                L"rechte Maustaste ziehen = Umsehen.\n"
-                                L"G = Raster | Esc = Auswahl frei | Entf = löschen\n"
-                                L"Pfeiltasten = gewähltes Objekt um eine Rasterzelle schieben.\n\n"
-                                L"Boden/Höhe malen: Maus gedrückt halten und ziehen = Strich\n"
-                                L"(ein Strg+Z pro Strich). +/- = Pinselgröße, Shift = Radierer\n"
-                                L"bzw. Senke. Ring/Rahmen zeigt die echte Pinselfläche.\n"
-                                L"Events/NPCs: im Modus Events oder mit Verschieben ziehen.\n\n"
-                                L"Links wie RPG Maker XP: Palette oben, Kartenbaum unten.\n"
-                                L"Ansicht: Bereiche vergrößern oder Aufteilung zurücksetzen.\n"
-                                L"Karten: Rechtsklick im Kartenbaum (Neu, Eigenschaften …),\n"
-                                L"Doppelklick = Eigenschaften (F2).\n"
-                                L"Rückgängig/Wiederholen: Toolbar-Pfeile oder Strg+Z / Strg+Y.\n"
-                                L"Bei wenig Platz lassen sich die Seitenleisten scrollen.\n"
-                                L"Playtest: speichert die gewählte Karte und startet\n"
-                                L"Rune3D.exe mit Projekt und Karte (ohne Titelbildschirm).\n\n"
-                                L"Karten, Projektstart und RGSS-Scripts werden in den "
-                                L"Projektdateien bearbeitet. Scripts sind keine Sandbox.",
-                                L"RuneEditor - Bedienung", MB_OK | MB_ICONINFORMATION);
+                    // B9: zwei Reiter (Bedienung / Tastenkürzel) statt einer
+                    // MessageBox - der Text ist scrollbar, die Kürzel suchbar.
+                    open_help_dialog(0);
+                    return 0;
+                case ID_MENU_SHORTCUTS:
+                    open_help_dialog(1);
+                    return 0;
+                case ID_MENU_UNDO_HISTORY:
+                    open_undo_history_dialog();
+                    return 0;
+                case ID_MENU_COLORS:
+                    open_colors_dialog();
+                    return 0;
+                case ID_MENU_FIRST_RUN:
+                    open_first_run_dialog();
+                    return 0;
+                case ID_MENU_HELP_CONTEXT:
+                    // B9: ohne Auswahl das Fenster, das vorne ist - sonst Überblick.
+                    {
+                        const int index = help_context_for_window(GetForegroundWindow());
+                        open_help_context(index >= 0 ? index : 0);
+                    }
                     return 0;
                 case IDC_PREFAB_LIST:
                     if (code == LBN_SELCHANGE) {
@@ -6744,16 +8947,18 @@ LRESULT CALLBACK main_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
                         cancel_object_drag();
                         const float ox = obj_number(g.sel_obj, "x", 0);
                         const float oz = obj_number(g.sel_obj, "z", 0);
-                        g.cam_pos = math::Vec3{ ox, base_y_at(ox, oz) + obj_number(g.sel_obj, "y", 0) + 12.0f, oz + 18.0f };
-                        g.cam_yaw = math::PI;
-                        g.cam_pitch = -0.45f;
-                        status_mode(L"Kamera auf Objekt gerichtet");
+                        focus_camera_point(ox, oz, base_y_at(ox, oz) + obj_number(g.sel_obj, "y", 0));
+                        status_mode(g.cam_top_down ? L"Objekt in der Draufsicht zentriert"
+                                                   : L"Kamera auf Objekt gerichtet");
                     }
                     return 0;
                 case ID_CTX_DUP:
                     duplicate_selected();
                     sync_object_list();
                     update_title();
+                    return 0;
+                case ID_CTX_DROP_TERRAIN:
+                    drop_selected_to_terrain();
                     return 0;
                 case ID_CTX_DEL:
                     delete_selected();
@@ -6766,7 +8971,7 @@ LRESULT CALLBACK main_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
                     return 0;
                 case IDC_BTN_SELECT:
                     set_mode(2);
-                    status_mode(L"Auswahl-Modus");
+                    status_mode(L"Auswahl: Bereich aufziehen markiert Objekte und Events; Entf löscht, Strg+D dupliziert Objekte");
                     return 0;
                 case IDC_BTN_MOVE:
                     set_mode(3);
@@ -6794,6 +8999,32 @@ LRESULT CALLBACK main_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
                     core::log_info("H\xC3\xB6hen-Malwerkzeug aktiviert (Schritt " +
                                    std::to_string(height_step()) + " m, Grösse " +
                                    std::to_string(g.paint_size) + " m)");
+                    return 0;
+                }
+                case IDC_BTN_SHAPE_PEN:
+                case IDC_BTN_SHAPE_RECT:
+                case IDC_BTN_SHAPE_ELLIPSE:
+                case IDC_BTN_SHAPE_FILL: {
+                    // B2: Form wählen. Außerhalb der Malmodi wechselt der Klick
+                    // auf Boden malen - wie XP, wo das Werkzeug auf die aktive
+                    // Ebene wirkt und nicht ins Leere zeigt.
+                    const int wahl = id - IDC_BTN_SHAPE_PEN;
+                    g.brush_shape = static_cast<BrushShape>(wahl);
+                    if (!g.paint_mode && !g.height_mode)
+                        SendMessageW(h, WM_COMMAND, IDC_BTN_PAINT, 0);
+                    // Füllen ist ein Bodenwerkzeug: Im Höhenmodus würde ein
+                    // Klick sonst still nichts tun.
+                    if (brush_shape_is_fill(g.brush_shape) && g.height_mode)
+                        SendMessageW(h, WM_COMMAND, IDC_BTN_PAINT, 0);
+                    toolbar_sync_shape();
+                    const std::wstring form = utf8_to_wide(brush_shape_name(g.brush_shape));
+                    status_mode((L"Zeichnen: " + form +
+                                 (brush_shape_is_fill(g.brush_shape)
+                                      ? L" | Klick füllt die ganze Bodenschicht (ein Undo-Schritt)"
+                                      : brush_shape_is_area(g.brush_shape)
+                                          ? L" | Maus ziehen spannt die Form auf, Loslassen füllt"
+                                          : L" | freier Strich")).c_str());
+                    settings_save();
                     return 0;
                 }
                 case IDC_BTN_UNDO:
@@ -6832,6 +9063,9 @@ LRESULT CALLBACK main_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         }
 
         case WM_CLOSE:
+            // Etappe 49: ein laufender Playtest wird beim Schließen beendet,
+            // damit kein Spielprozess ohne betreuenden Editor zurückbleibt.
+            if (playtest_running()) playtest_stop();
             if (g.props_dlg) {
                 SetForegroundWindow(g.props_dlg);
                 return 0;   // erst den offenen Dialog bestätigen oder abbrechen
@@ -6929,6 +9163,27 @@ LRESULT CALLBACK main_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
                                         tv->action == TVC_BYKEYBOARD)) return TRUE;
                     return FALSE;
                 }
+                case NM_CLICK:
+                case NM_RCLICK: {
+                    // B3: Mehrfachauswahl. Der TreeView markiert selbst nur eine
+                    // Zeile; Strg schaltet um, Shift nimmt den Bereich ab dem
+                    // Anker. Die Rechnung ist portabel in map_tree_rows.h.
+                    POINT pt{};
+                    GetCursorPos(&pt);
+                    ScreenToClient(g.map_tree, &pt);
+                    TVHITTESTINFO hit{};
+                    hit.pt = pt;
+                    TreeView_HitTest(g.map_tree, &hit);
+                    const int row = hit.hItem ? maptree_row_at(hit.hItem) : -1;
+                    const bool ctrl = (GetKeyState(VK_CONTROL) & 0x8000) != 0;
+                    const bool shift = (GetKeyState(VK_SHIFT) & 0x8000) != 0;
+                    if (nm->code == NM_CLICK || row < 0 || !g.map_doc.sel.has(row))
+                        g.map_doc.click(row, ctrl, shift);
+                    maptree_apply_selection();
+                    maptree_update_buttons();
+                    if (nm->code == NM_CLICK) return 0;
+                    break;   // NM_RCLICK läuft weiter in den Kontextmenü-Weg
+                }
                 case TVN_SELCHANGED: {
                     const NMTREEVIEWW* tv = reinterpret_cast<const NMTREEVIEWW*>(lp);
                     maptree_update_buttons();
@@ -6945,13 +9200,52 @@ LRESULT CALLBACK main_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
                     if (selected >= 0) maptree_queue_action(MapTreeActionKind::Properties, selected);
                     return 0;
                 }
+                case TVN_BEGINDRAG: {
+                    // B3: Karte per Drag&Drop umhängen (Teilbaum wandert mit).
+                    if (g.props_dlg) return 0;
+                    const NMTREEVIEWW* tv = reinterpret_cast<const NMTREEVIEWW*>(lp);
+                    TVITEMW it{};
+                    it.mask = TVIF_PARAM;
+                    it.hItem = tv->itemNew.hItem;
+                    if (TreeView_GetItem(g.map_tree, &it) && it.lParam >= 0)
+                        maptree_drag_drop(static_cast<int>(it.lParam));   // Zeilenindex
+                    return 0;
+                }
                 case TVN_KEYDOWN: {
                     // Z8: Tab rückt ein, Shift+Tab aus (XP-Baum-Bedienung).
                     if (g.props_dlg) return 0;
                     const NMTVKEYDOWN* kd = reinterpret_cast<const NMTVKEYDOWN*>(lp);
+                    // B3: Strg+A wählt alle Zeilen, Entf löscht die Auswahl.
+                    if (kd->wVKey == 'A' && (GetKeyState(VK_CONTROL) & 0x8000)) {
+                        maptree_select_all();
+                        return 1;
+                    }
+                    if (kd->wVKey == VK_DELETE) {
+                        if (g.map_doc.selection_covered().size() > 1 ||
+                            g.map_doc.row_is_group(maptree_selected_row()))
+                            delete_map_selection();
+                        else if (maptree_selected() >= 0) delete_current_map();
+                        return 1;
+                    }
                     if (kd->wVKey != VK_TAB) return 0;
                     maptree_indent((GetKeyState(VK_SHIFT) & 0x8000) ? -1 : 1);
                     return 1;
+                }
+                case TVN_ITEMEXPANDEDW: {
+                    // B3: Ein aufgeklappter Ordner zeigt das offene Icon.
+                    const NMTREEVIEWW* tv = reinterpret_cast<const NMTREEVIEWW*>(lp);
+                    const int row = maptree_row_at(tv->itemNew.hItem);
+                    if (row < 0 || !g.map_doc.row_is_group(row)) return 0;
+                    const int start = g.map_doc.row_of_card(map_tree_start_index());
+                    const int icon = g.map_doc.row_icon(row, start,
+                                                        (tv->itemNew.state & TVIS_EXPANDED) != 0);
+                    TVITEMW bild{};
+                    bild.mask = TVIF_HANDLE | TVIF_IMAGE | TVIF_SELECTEDIMAGE;
+                    bild.hItem = tv->itemNew.hItem;
+                    bild.iImage = icon;
+                    bild.iSelectedImage = icon;
+                    SendMessageW(g.map_tree, TVM_SETITEMW, 0, reinterpret_cast<LPARAM>(&bild));
+                    return 0;
                 }
                 case TVN_BEGINLABELEDIT: {
                     if (g.props_dlg) return TRUE;
@@ -6964,7 +9258,11 @@ LRESULT CALLBACK main_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
                     TreeView_GetItem(g.map_tree, &it);
                     // Z8: Auch Elternkarten (mit Kindern) sind umbenennbar; nur
                     // Wurzel und fremde Karten nicht (der Name steht in der Karte).
-                    if (static_cast<int>(it.lParam) != g.cur_map) return TRUE;
+                    // B3: Gruppen tragen ihren Namen im Projekt und sind immer
+                    // umbenennbar.
+                    const int row = static_cast<int>(it.lParam);
+                    if (g.map_doc.row_is_group(row)) return FALSE;
+                    if (g.map_doc.card_of_row(row) != g.cur_map) return TRUE;
                     return FALSE;
                 }
                 case TVN_ENDLABELEDIT: {
@@ -6976,8 +9274,16 @@ LRESULT CALLBACK main_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
                         it.hItem = di->item.hItem;
                         it.mask = TVIF_PARAM;
                         TreeView_GetItem(g.map_tree, &it);
-                        return maptree_apply_rename(static_cast<int>(it.lParam),
-                                                    wide_to_utf8(di->item.pszText)) ? TRUE : FALSE;
+                        const int row = static_cast<int>(it.lParam);
+                        const std::string neu_name = wide_to_utf8(di->item.pszText);
+                        if (g.map_doc.row_is_group(row)) {
+                            // Gruppe: Name steht im Projekt, nicht in einer Karte.
+                            if (!g.map_doc.rename_group(row, neu_name)) return FALSE;
+                            if (!map_tree_save()) return FALSE;
+                            PostMessageW(g.main, WM_REBUILD_MAP_MENU, 0, 0);
+                            return TRUE;
+                        }
+                        return maptree_apply_rename(g.map_doc.card_of_row(row), neu_name) ? TRUE : FALSE;
                     }
                     return FALSE;      // leer: Edit verwerfen
                 }
@@ -7027,24 +9333,76 @@ LRESULT CALLBACK main_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
                 pt.x = rect.left + 16;
                 pt.y = rect.top + 16;
             }
+            // B3: Die Auswahl kann mehrere Zeilen umfassen; Gruppen sind keine
+            // Karten. Die Zeile unter dem Cursor bestimmt die Einzelbefehle.
+            const int zeile = maptree_selected_row();
+            const bool ist_gruppe = g.map_doc.row_is_group(zeile);
+            const int gewaehlt = static_cast<int>(g.map_doc.selection_roots().size());
+            const bool mehrere = gewaehlt > 1;
             HMENU popup = CreatePopupMenu();
-            AppendMenuW(popup, MF_STRING | (idx >= 0 ? MF_ENABLED : MF_GRAYED),
+            AppendMenuW(popup, MF_STRING | (idx >= 0 && !mehrere ? MF_ENABLED : MF_GRAYED),
                         IDM_TREE_PROPS, L"Eigenschaften...\tF2");
-            AppendMenuW(popup, MF_STRING | (idx >= 0 ? MF_ENABLED : MF_GRAYED),
+            AppendMenuW(popup, MF_STRING | (zeile >= 0 && !mehrere ? MF_ENABLED : MF_GRAYED),
                         IDM_TREE_RENAME, L"Umbenennen");
             // Z8: Kartenbaum-Hierarchie wie XP (Einrücken unter die Karte darüber)
-            const bool hat_tiefe = idx >= 0 && idx < static_cast<int>(g.map_depth.size());
-            const bool kann_einruecken = hat_tiefe && idx > 0 &&
-                                         g.map_depth[static_cast<size_t>(idx)] < MAP_TREE_MAX_DEPTH;
-            const bool kann_ausruecken = hat_tiefe && g.map_depth[static_cast<size_t>(idx)] > 0;
+            const bool hat_tiefe = zeile >= 0;
+            const bool kann_einruecken = hat_tiefe && zeile > 0 &&
+                                         g.map_doc.row_depth(zeile) < MAP_TREE_MAX_DEPTH;
+            const bool kann_ausruecken = hat_tiefe && g.map_doc.row_depth(zeile) > 0;
             AppendMenuW(popup, MF_STRING | (kann_einruecken ? MF_ENABLED : MF_GRAYED),
-                        IDM_TREE_INDENT, L"Einrücken\tTab");
+                        IDM_TREE_INDENT, mehrere ? L"Auswahl einrücken\tTab" : L"Einrücken\tTab");
             AppendMenuW(popup, MF_STRING | (kann_ausruecken ? MF_ENABLED : MF_GRAYED),
-                        IDM_TREE_OUTDENT, L"Ausrücken\tShift+Tab");
+                        IDM_TREE_OUTDENT, mehrere ? L"Auswahl ausrücken\tShift+Tab" : L"Ausrücken\tShift+Tab");
+            AppendMenuW(popup, MF_SEPARATOR, 0, nullptr);
+            // B3: Startkarte festlegen (Häkchen markiert die aktuelle Startkarte).
+            const bool ist_start = idx >= 0 && idx == map_tree_start_index();
+            AppendMenuW(popup, MF_STRING | (idx >= 0 && !mehrere ? MF_ENABLED : MF_GRAYED) |
+                                   (ist_start ? MF_CHECKED : MF_UNCHECKED),
+                        IDM_TREE_SETSTART, L"Als Startkarte festlegen");
             AppendMenuW(popup, MF_SEPARATOR, 0, nullptr);
             AppendMenuW(popup, MF_STRING, IDM_TREE_NEW, L"Neue Karte...");
-            AppendMenuW(popup, MF_STRING | (idx >= 0 ? MF_ENABLED : MF_GRAYED),
-                        IDM_TREE_DELETE, L"Löschen");
+            // B3: Unterkarte unter der markierten Karte (nur wenn Platz in der Tiefe).
+            const bool kann_unterkarte = idx >= 0 && !mehrere &&
+                                         g.map_doc.row_depth(zeile) < MAP_TREE_MAX_DEPTH;
+            AppendMenuW(popup, MF_STRING | (kann_unterkarte ? MF_ENABLED : MF_GRAYED),
+                        IDM_TREE_NEWCHILD, L"Neue Karte als Unterkarte...");
+            // B3: Gruppen (Ordner) wie im Dateimanager - anlegen und auflösen.
+            AppendMenuW(popup, MF_STRING, IDM_TREE_GROUP_NEW, L"Neue Gruppe...");
+            AppendMenuW(popup, MF_STRING | (ist_gruppe && !mehrere ? MF_ENABLED : MF_GRAYED),
+                        IDM_TREE_GROUP_DISSOLVE, L"Gruppe auflösen (Karten behalten)");
+            // B3: Karten-Icon wählen. Die Startkarte behält ihren Stern.
+            if (idx >= 0 && !mehrere && !ist_start) {
+                HMENU icon_menu = CreatePopupMenu();
+                const wchar_t* icon_namen[] = { L"Karte (Blatt)", L"Karte mit Unterkarten",
+                                                L"Dungeon", L"Stadt", L"Weltkarte" };
+                const std::vector<int>& wahl = map_tree_icon_choices();
+                const int aktuell = g.map_doc.icon_of(map_file_id(g.map_files[static_cast<size_t>(idx)]));
+                for (size_t i = 0; i < wahl.size(); ++i) {
+                    AppendMenuW(icon_menu, MF_STRING | (wahl[i] == aktuell ? MF_CHECKED : MF_UNCHECKED),
+                                static_cast<UINT_PTR>(IDM_TREE_ICON_BASE + i), icon_namen[i]);
+                }
+                AppendMenuW(icon_menu, MF_SEPARATOR, 0, nullptr);
+                AppendMenuW(icon_menu, MF_STRING | (aktuell < 0 ? MF_CHECKED : MF_UNCHECKED),
+                            static_cast<UINT_PTR>(IDM_TREE_ICON_BASE + wahl.size()), L"Automatisch");
+                AppendMenuW(popup, MF_POPUP, reinterpret_cast<UINT_PTR>(icon_menu), L"Symbol");
+            }
+            AppendMenuW(popup, MF_SEPARATOR, 0, nullptr);
+            AppendMenuW(popup, MF_STRING | (!g.map_doc.sel.empty() ? MF_ENABLED : MF_GRAYED),
+                        IDM_TREE_SELECT_ALL, L"Alle auswählen\tStrg+A");
+            // B3: Kopieren/Einfügen (Einfügen nur mit gefüllter Ablage).
+            AppendMenuW(popup, MF_SEPARATOR, 0, nullptr);
+            AppendMenuW(popup, MF_STRING | (idx >= 0 && !mehrere ? MF_ENABLED : MF_GRAYED),
+                        IDM_TREE_COPY, L"Karte kopieren");
+            AppendMenuW(popup, MF_STRING | (!g.map_clipboard.empty() ? MF_ENABLED : MF_GRAYED),
+                        IDM_TREE_PASTE, L"Karte einfügen");
+            AppendMenuW(popup, MF_SEPARATOR, 0, nullptr);
+            // Löschen nennt die Zahl der betroffenen Zeilen (Teilbäume zählen mit).
+            const int betroffen = static_cast<int>(g.map_doc.selection_covered().size());
+            std::wstring loeschen_text = L"Löschen";
+            if (betroffen > 1)
+                loeschen_text += L" (" + std::to_wstring(betroffen) + L" Zeilen)";
+            AppendMenuW(popup, MF_STRING | (zeile >= 0 ? MF_ENABLED : MF_GRAYED),
+                        IDM_TREE_DELETE, loeschen_text.c_str());
             const int cmd = TrackPopupMenu(popup, TPM_RIGHTBUTTON | TPM_RETURNCMD,
                                            pt.x, pt.y, 0, h, nullptr);
             DestroyMenu(popup);
@@ -7054,22 +9412,66 @@ LRESULT CALLBACK main_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
             switch (cmd) {
                 case IDM_TREE_PROPS:  if (idx >= 0) open_map_props(); break;
                 case IDM_TREE_RENAME:
-                    if (idx >= 0) {
+                    if (zeile >= 0) {
                         HTREEITEM sel = TreeView_GetSelection(g.map_tree);
                         if (sel) TreeView_EditLabel(g.map_tree, sel);
                     }
                     break;
                 case IDM_TREE_INDENT:   maptree_indent(1); break;
                 case IDM_TREE_OUTDENT:  maptree_indent(-1); break;
+                case IDM_TREE_SETSTART: if (idx >= 0) maptree_set_start(idx); break;
                 case IDM_TREE_NEW:    open_map_new(); break;
-                case IDM_TREE_DELETE: if (idx >= 0) delete_current_map(); break;
-                default: break;
+                case IDM_TREE_NEWCHILD:
+                    if (idx >= 0 && idx < static_cast<int>(g.map_files.size()))
+                        open_map_new(g.map_files[static_cast<size_t>(idx)]);
+                    break;
+                case IDM_TREE_COPY:
+                    if (idx >= 0 && idx < static_cast<int>(g.map_files.size())) {
+                        g.map_clipboard = g.map_files[static_cast<size_t>(idx)];
+                        status_mode((L"Karte kopiert: " + utf8_to_wide(g.map_names[static_cast<size_t>(idx)])).c_str());
+                    }
+                    break;
+                case IDM_TREE_PASTE: maptree_paste(); break;
+                case IDM_TREE_DELETE:
+                    if (zeile < 0) break;
+                    if (g.map_doc.selection_covered().size() > 1) delete_map_selection();
+                    else if (ist_gruppe) delete_map_selection();
+                    else if (idx >= 0) delete_current_map();
+                    break;
+                case IDM_TREE_SELECT_ALL: maptree_select_all(); break;
+                case IDM_TREE_GROUP_NEW: maptree_new_group(zeile); break;
+                case IDM_TREE_GROUP_DISSOLVE:
+                    if (ist_gruppe && g.map_doc.dissolve_group(zeile)) {
+                        maptree_sync_from_doc();
+                        if (map_tree_save()) {
+                            maptree_fill();
+                            status_mode(L"Gruppe aufgelöst, Karten behalten");
+                        }
+                    }
+                    break;
+                default:
+                    // B3: Karten-Icon aus dem Untermenü. Der letzte Eintrag
+                    // ("Automatisch") entfernt den Wunsch wieder.
+                    const int icon_basis = static_cast<int>(IDM_TREE_ICON_BASE);
+                    if (cmd >= icon_basis &&
+                        cmd <= icon_basis + static_cast<int>(map_tree_icon_choices().size())) {
+                        const size_t wahl = static_cast<size_t>(cmd - icon_basis);
+                        const std::vector<int>& icons = map_tree_icon_choices();
+                        const int icon = wahl < icons.size() ? icons[wahl] : -1;
+                        if (idx >= 0 && g.map_doc.set_icon(g.map_doc.row_of_card(idx), icon)) {
+                            if (map_tree_save()) maptree_fill();
+                        }
+                    }
+                    break;
             }
             return 0;
         }
 
         case WM_DESTROY:
+            // Etappe 49: Playtest-Prozess und Sperrfenster sauber freigeben.
+            if (playtest_running()) playtest_stop();
             cancel_splitter_drag();
+            settings_save();   // B1/B9: Aufteilung und Fensterplatz merken
             PostQuitMessage(0);
             return 0;
         case WM_NCDESTROY:
@@ -7077,6 +9479,7 @@ LRESULT CALLBACK main_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
             // nicht mehr. Die Dialogschrift g.font gehört weiterhin dem Editor.
             if (g.main_font) { DeleteObject(g.main_font); g.main_font = nullptr; }
             if (g.ctx_view) { DestroyMenu(g.ctx_view); g.ctx_view = nullptr; }
+            if (g.ctx_event) { DestroyMenu(g.ctx_event); g.ctx_event = nullptr; }
             if (g.ctx_obj) { DestroyMenu(g.ctx_obj); g.ctx_obj = nullptr; }
             if (g_toolbar_images) { ImageList_Destroy(g_toolbar_images); g_toolbar_images = nullptr; }
             g_toolbar = nullptr;
@@ -7168,6 +9571,11 @@ static HWND g_dlg_tabs = nullptr;
 
 int dlg_s(int v) { return MulDiv(v, static_cast<int>(g_dlg_dpi), 96); }
 
+// B5: Scroll-/Resize-Ausschnitt für F2 und "Neue Karte". Die Schrift bleibt die
+// gecachte g_dlg_font (über Dialoge hinweg wiederverwendet) — der Ausschnitt
+// erzeugt deshalb keine eigene und gibt sie auch nicht frei.
+static EventViewState g_dlg_view;
+
 // Vor dem Anlegen eines Dialogs: DPI des Hauptfensters übernehmen.
 void dlg_begin(HWND owner) {
     g_dlg_dpi = main_layout_dpi(owner ? GetDpiForWindow(owner) : 96);
@@ -7181,11 +9589,20 @@ void dlg_begin(HWND owner) {
     g_dlg_page = -1;
     g_dlg_pages.clear();
     g_dlg_tabs = nullptr;
+    g_dlg_view = EventViewState{};
+    g_dlg_view.dpi = g_dlg_dpi;
+    g_dlg_view.fallback_font = g_dlg_font ? g_dlg_font : g.font;
 }
 
-// Fensterrahmen für eine Clientfläche in 96-DPI-Einheiten.
+// Fensterrahmen für eine Clientfläche in 96-DPI-Einheiten. Die Fläche ist
+// zugleich die Inhaltsgröße des Ausschnitts; die Scrollleisten kosten Platz,
+// den AdjustWindowRectEx nicht mitrechnet (sonst fehlen unten rechts die Knöpfe).
 RECT dlg_frame(int client_w, int client_h, DWORD style, DWORD ex_style) {
-    RECT frame{0, 0, dlg_s(client_w), dlg_s(client_h)};
+    g_dlg_view.content_width = client_w;
+    g_dlg_view.content_height = client_h;
+    const int scroll_w = (style & WS_HSCROLL) ? GetSystemMetricsForDpi(SM_CXVSCROLL, g_dlg_dpi) : 0;
+    const int scroll_h = (style & WS_VSCROLL) ? GetSystemMetricsForDpi(SM_CYHSCROLL, g_dlg_dpi) : 0;
+    RECT frame{0, 0, dlg_s(client_w) + scroll_w, dlg_s(client_h) + scroll_h};
     if (!AdjustWindowRectExForDpi(&frame, style, FALSE, ex_style, g_dlg_dpi))
         AdjustWindowRectEx(&frame, style, FALSE, ex_style);
     return frame;
@@ -7194,11 +9611,10 @@ RECT dlg_frame(int client_w, int client_h, DWORD style, DWORD ex_style) {
 HWND dlg_control(const wchar_t* cls, const wchar_t* text, DWORD style,
                  int x, int y, int w, int h, int id) {
     if (id != 0 && std::wcscmp(cls, L"Static") != 0) style |= WS_TABSTOP;
-    HWND c = CreateWindowExW(0, cls, text, WS_CHILD | WS_VISIBLE | style,
-                             dlg_s(x), dlg_s(y), dlg_s(w), dlg_s(h), g_dlg,
-                             reinterpret_cast<HMENU>(static_cast<INT_PTR>(id)),
-                             GetModuleHandleW(nullptr), nullptr);
-    SendMessageW(c, WM_SETFONT, reinterpret_cast<WPARAM>(g_dlg_font ? g_dlg_font : g.font), TRUE);
+    // B5: event_view_add merkt die 96-DPI-Position, damit Scrollen, Rand-Resize
+    // und DPI-Wechsel alle Kinder mitnehmen. Die Reiter-Sichtbarkeit bleibt
+    // unberührt (event_view_place setzt keine SWP_SHOW/HIDEWINDOW).
+    HWND c = event_view_add(g_dlg_view, g_dlg, cls, text, style, x, y, w, h, id);
     if (c && g_dlg_page >= 0) g_dlg_pages.push_back({c, g_dlg_page});
     return c;
 }
@@ -7370,6 +9786,9 @@ LRESULT CALLBACK dlg_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         }
         if (msg == WM_COMMAND || msg == WM_CLOSE) return 0;
     }
+    // B5: Scrollleisten, Mausrad (Shift = waagerecht), Rand-Resize, DPI-Wechsel
+    // und Mindestgröße — dasselbe Gerüst wie bei F6/F7/F9.
+    if (h == g_dlg && event_view_message(g_dlg_view, h, msg, wp, lp)) return 0;
     switch (msg) {
         // Das Fenster nutzt eine eigene Klasse statt eines Dialog-Templates;
         // IsDialogMessage muss trotzdem den Standard-Button ermitteln können.
@@ -7439,8 +9858,17 @@ LRESULT CALLBACK dlg_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
                 if (g.map_tree) EnableWindow(g.map_tree, TRUE);
                 maptree_update_buttons();
             }
-            if (g_dlg == h) g_dlg = nullptr;
+            if (g_dlg == h) {
+                g_dlg = nullptr;
+                g_dlg_view.ready = false;
+                g_dlg_view.controls.clear();
+            }
             return 0;
+        case WM_NCDESTROY:
+            // Die Schrift ist gecacht (g_dlg_font) und gehört nicht dem
+            // Ausschnitt; event_view_dispose löscht nur seine eigene.
+            if (GetDlgCtrlID(h) == 0) event_view_dispose(g_dlg_view);
+            break;
     }
     return DefWindowProcW(h, msg, wp, lp);
 }
@@ -7450,6 +9878,9 @@ void modal_loop(HWND dlg) {
     MSG msg;
     while (GetMessageW(&msg, nullptr, 0, 0) > 0) {
         if (msg.message == WM_QUIT) break;
+        // B9: Diese Schleife ersetzt die Hauptschleife - die F-Tasten-Abfrage
+        // dort läuft nicht. F1 gehört trotzdem zur Hilfe des Dialogs.
+        if (help_context_handle_f1(msg)) continue;
         if (IsDialogMessageW(dlg, &msg)) continue;
         TranslateMessage(&msg);
         DispatchMessageW(&msg);
@@ -7529,11 +9960,13 @@ float height_step() { return 2.0f; }
 // Etappe 18l: Berg/Senke an (cx,cz) malen. Legt terrain.heights an, hängt
 // einen weichen Pinsel {x,z,r,h} an (r = halbe Pinselgrösse, h = +-Schritt).
 // Rückgabe: Anzahl Pinsel-Einträge nach dem Malen (0 = kein Kartenkontext).
-int height_edit(float cx, float cz, bool sink) {
+int height_edit(float cx, float cz, bool sink, bool snap) {
     if (g.cur_map < 0) return 0;
     // aufs Raster ziehen wie Objekte/Splats, Radius mind. 1 Rasterzelle
-    cx = std::round(cx / g.grid) * g.grid;
-    cz = std::round(cz / g.grid) * g.grid;
+    if (snap) {
+        cx = std::round(cx / g.grid) * g.grid;
+        cz = std::round(cz / g.grid) * g.grid;
+    }
     const float r = std::max(g.grid, g.paint_size * 0.5f);
     const float hgt = sink ? -height_step() : height_step();
     TerrainPreview candidate = terrain_preview_read(g.map_root);
@@ -7635,7 +10068,7 @@ void regen_terrain() {
                     core::log_warn("Splat-Boden: " + g.terrain_warning);
                 }
                 if (!g.terrain->generate_splat(p.width, p.height, p.res_x, p.seed, p.amplitude,
-                                               preview.texture, preview.splats, atlas) ||
+                                               preview.texture, preview.splats, atlas, preview.blend) ||
                     !g.renderer->set_terrain(g.terrain->vertices(), g.terrain->indices())) {
                     fail("Splat-Gelände konnte nicht aufgebaut werden"); return;
                 }
@@ -7714,10 +10147,14 @@ void open_map_props() {
 
     // Etappe 36: Reiter statt einer überladenen Seite (XP-Kartenfenster ist
     // ebenfalls kompakt). Clientfläche in 96-DPI-Einheiten, DPI-skaliert.
-    const DWORD window_style = WS_POPUP | WS_CAPTION | WS_SYSMENU;
+    // B5: dazu Rand-Resize und Fenster-Scrollleisten — bei 200 % DPI auf kleinen
+    // Schirmen waren "Übernehmen"/"Abbrechen" sonst nicht erreichbar.
+    const DWORD window_style = WS_POPUP | WS_CAPTION | WS_SYSMENU | WS_THICKFRAME |
+                               WS_MAXIMIZEBOX | WS_VSCROLL | WS_HSCROLL;
     const DWORD window_ex_style = WS_EX_DLGMODALFRAME;
     dlg_begin(g.main);
-    RECT frame = dlg_frame(580, 470, window_style, window_ex_style);
+    RECT frame = dlg_frame(MAP_PROPS_CLIENT_WIDTH, MAP_PROPS_CLIENT_HEIGHT,
+                           window_style, window_ex_style);
     const int W = static_cast<int>(frame.right - frame.left);
     const int H = static_cast<int>(frame.bottom - frame.top);
     // Auf dem aktuellen Bildschirm zentrieren und dessen Arbeitsfläche nutzen.
@@ -7740,6 +10177,7 @@ void open_map_props() {
                             x, y, W, H,
                             g.main, nullptr, GetModuleHandleW(nullptr), nullptr);
     if (!g_dlg) return;
+    g_dlg_view.ready = true;   // B5: Ausschnitt kennt die Inhaltsfläche
 
     // Etappe 36: Reiter wie in einem Eigenschaftsfenster. Jede Seite nutzt
     // dieselbe Fläche; die Steuerelemente sind 96-DPI-Einheiten (dlg_s).
@@ -7976,6 +10414,8 @@ void open_map_props() {
     g.dlg_mode = 1;
     if (g.map_tree) EnableWindow(g.map_tree, FALSE);
     maptree_update_buttons();
+    event_view_update(g_dlg_view, g_dlg);   // B5: Scrollleisten stellen
+    tooltip_attach(g_dlg);   // B9
     ShowWindow(g_dlg, SW_SHOW);
     SetFocus(GetDlgItem(g_dlg, IDLG_NAME));
 }
@@ -8119,7 +10559,7 @@ bool apply_props_from_dlg() {
         // beim Ändern behält enc auch unbekannte Eigenschaften und Duplikate.
         if (enc.changed) root.set("encounters", std::move(enc.value));
         if (!general.changed && !enc.changed) return true;
-        push_undo_text(vorher);
+        push_undo_text("Karten-Eigenschaften geändert", vorher);
 
         // set()/erase() können die Wurzel-Vector-Einträge verschieben. Der
         // Objektzeiger muss vor dem nächsten Rendern neu geholt werden.
@@ -8142,10 +10582,11 @@ bool apply_props_from_dlg() {
 }
 
 // Neue Karte: kleiner Dialog (Name, Breite, Höhe, Berge) -> JSON-Datei.
-void open_map_new() {
+void open_map_new(const std::string& parent_file) {
     if (g.props_dlg) { SetForegroundWindow(g.props_dlg); return; }   // schon offen
     cancel_object_drag();
     if (!resolve_object_edits()) return;
+    g.map_new_parent = parent_file;   // B3: Unterkarte unter dieser Eltern-Datei (leer = oberste Ebene)
 
     WNDCLASSW wc{};
     wc.lpfnWndProc = dlg_proc;
@@ -8156,16 +10597,21 @@ void open_map_new() {
     RegisterClassW(&wc);
 
     // Etappe 36: DPI-gerecht (Client 370 x 214 in 96-DPI-Einheiten).
+    // B5: dazu Rand-Resize und Scrollleisten über dasselbe dlg_*-Gerüst wie F2.
+    const DWORD new_style = WS_POPUP | WS_CAPTION | WS_SYSMENU | WS_THICKFRAME |
+                            WS_MAXIMIZEBOX | WS_VSCROLL | WS_HSCROLL;
     dlg_begin(g.main);
-    const RECT frame = dlg_frame(370, 214, WS_POPUP | WS_CAPTION | WS_SYSMENU, WS_EX_DLGMODALFRAME);
+    const RECT frame = dlg_frame(MAP_NEW_CLIENT_WIDTH, MAP_NEW_CLIENT_HEIGHT,
+                                 new_style, WS_EX_DLGMODALFRAME);
     const int W = static_cast<int>(frame.right - frame.left), H = static_cast<int>(frame.bottom - frame.top);
     RECT mr;
     GetWindowRect(g.main, &mr);
     g_dlg = CreateWindowExW(WS_EX_DLGMODALFRAME, L"RuneEditorDlgNew", L"Neue Karte",
-                            WS_POPUP | WS_CAPTION | WS_SYSMENU,
+                            new_style,
                             (mr.left + mr.right - W) / 2, (mr.top + mr.bottom - H) / 2, W, H,
                             g.main, nullptr, GetModuleHandleW(nullptr), nullptr);
     if (!g_dlg) return;
+    g_dlg_view.ready = true;   // B5: Ausschnitt kennt die Inhaltsfläche
 
     dlg_label(L"Name", 16, 16, 100);
     dlg_control(L"Edit", L"Neue Karte", WS_BORDER | ES_LEFT, 120, 12, 230, 24, IDLG_NAME);
@@ -8182,6 +10628,8 @@ void open_map_new() {
     g.dlg_mode = 2;
     if (g.map_tree) EnableWindow(g.map_tree, FALSE);
     maptree_update_buttons();
+    event_view_update(g_dlg_view, g_dlg);   // B5: Scrollleisten stellen
+    tooltip_attach(g_dlg);   // B9
     ShowWindow(g_dlg, SW_SHOW);
     SetFocus(GetDlgItem(g_dlg, IDLG_NAME));
 }
@@ -8269,11 +10717,164 @@ bool apply_new_from_dlg() {
         maptree_select_current();
         return false;
     }
+    // B3: Neue Unterkarte direkt hinter die Elternkarte hängen (Tiefe = Eltern+1).
+    // Gleiche Zielrechnung wie das Drag&Drop-Umhängen; das Dokument speichert
+    // Tiefen und Reihenfolge und lässt die aktuelle Karte (die neue) mitwandern.
+    if (!g.map_new_parent.empty()) {
+        const std::string parent = g.map_new_parent;
+        g.map_new_parent.clear();
+        const auto pit = std::find(g.map_files.begin(), g.map_files.end(), parent);
+        const auto cit = std::find(g.map_files.begin(), g.map_files.end(), id + ".json");
+        if (pit != g.map_files.end() && cit != g.map_files.end()) {
+            const int p = static_cast<int>(pit - g.map_files.begin());
+            const int c = static_cast<int>(cit - g.map_files.begin());
+            const int eltern_zeile = g.map_doc.row_of_card(p);
+            if (eltern_zeile >= 0 && g.map_doc.row_depth(eltern_zeile) < MAP_TREE_MAX_DEPTH)
+                maptree_move_card(c, p, true);   // Kind direkt hinter die Elternkarte
+        }
+    }
     sync_object_list();
     sync_property_fields();
     update_title();
     status_mode(L"Neue Karte angelegt");
     return true;
+}
+
+// B3: Alle Zeilen auswählen (Strg+A). Die Rechnung steht im Dokument.
+void maptree_select_all() {
+    const int n = static_cast<int>(g.map_doc.rows.size());
+    if (n <= 0) return;
+    g.map_doc.sel.rows.clear();
+    for (int i = 0; i < n; ++i) g.map_doc.sel.rows.push_back(i);
+    g.map_doc.sel.anchor = 0;
+    maptree_apply_selection();
+    maptree_update_buttons();
+    status_mode((std::to_wstring(n) + L" Zeilen ausgewählt").c_str());
+}
+
+// B3: Gruppe (Ordner) anlegen. Der Name kommt aus einem kleinen Eingabefenster;
+// die Gruppe landet hinter der Zielzeile auf gleicher Tiefe. Karten werden
+// nicht angefasst - sie lassen sich danach hineinziehen.
+void maptree_new_group(int nach_zeile) {
+    if (g.props_dlg || g.project_dir.empty()) return;
+    std::wstring name;
+    if (!editor_prompt_text(g.main, L"Neue Gruppe", L"Name der Gruppe:", L"Gruppe", name)) return;
+    const std::string utf8 = wide_to_utf8(name);
+    if (utf8.empty()) return;
+    const int zeile = g.map_doc.add_group(utf8, nach_zeile);
+    if (zeile < 0) return;
+    maptree_sync_from_doc();
+    if (!map_tree_save()) return;
+    maptree_fill();
+    status_mode((L"Gruppe angelegt: " + name).c_str());
+}
+
+// B3: Mehrere Zeilen löschen (Karten und Gruppen samt ihrer Teilbäume).
+// Dieselben Schutzregeln wie beim Einzel-Löschen: erst fragen, dann die
+// Dateikonflikte je Karte prüfen, Epoch nachziehen. Gruppen haben keine Datei.
+void delete_map_selection() {
+    if (g.props_dlg || g.project_dir.empty()) return;
+    const std::vector<int> karten = g.map_doc.selection_cards();
+    const std::vector<int> zeilen = g.map_doc.selection_covered();
+    if (zeilen.empty()) return;
+    const std::uint64_t map_epoch = g.map_epoch, project_epoch = g.project_epoch;
+    // Die Rückfrage nennt jede betroffene Karte - ein Ordner nimmt seinen
+    // Inhalt mit, das darf nicht überraschen.
+    std::wstring text = std::to_wstring(zeilen.size()) + L" Zeilen wirklich löschen?";
+    if (!karten.empty()) {
+        text += L"\r\n\r\nBetroffene Karten:";
+        for (int card : karten) {
+            if (card < 0 || card >= static_cast<int>(g.map_names.size())) continue;
+            text += L"\r\n  " + utf8_to_wide(g.map_names[static_cast<size_t>(card)]);
+        }
+    }
+    if (g.dirty || object_form_pending() || event_editor_pending())
+        text += L"\r\nAuch ungespeicherte Änderungen und Formulareingaben gehen verloren.";
+    if (data_prompt(g.main, text.c_str(), L"Auswahl löschen",
+                    MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2) != IDYES) return;
+    if (g.project_epoch != project_epoch || g.map_epoch != map_epoch) return;
+
+    // Dateien zuerst löschen. Schlägt eine fehl, bleibt der Baum unverändert -
+    // es gibt dann keine halb gelöschte Auswahl.
+    const std::string directory = g.project_dir + "\\maps";
+    std::vector<std::string> geloescht;
+    for (int card : karten) {
+        if (card < 0 || card >= static_cast<int>(g.map_files.size())) continue;
+        const std::string filename = g.map_files[static_cast<size_t>(card)];
+        const bool aktuell = card == g.cur_map;
+        DocumentStore store;
+        DocumentRecovery recovery;
+        assets::Result result = store.open(g.root, g.project_name, true, filename);
+        if (result == assets::Result::Ok) {
+            // Nur die geladene Karte hat eine geladene Fassung, gegen die ein
+            // externer Wechsel auffallen kann. Für die übrigen ist der gerade
+            // gelesene Stand die Ausgangsfassung - sonst würde jede Karte
+            // fälschlich einen Konflikt melden.
+            bool baseline_present = g.map_disk_present;
+            std::string baseline = g.map_disk_text;
+            if (!aktuell) {
+                DocumentSnapshot stand;
+                const assets::Result gelesen = store.observe(stand);
+                if (gelesen != assets::Result::Ok) {
+                    document_result_notice(g.main, L"Auswahl nicht gelöscht", gelesen, recovery, directory);
+                    return;
+                }
+                baseline_present = stand.present;
+                baseline = stand.bytes;
+            }
+            const DocumentOutcome outcome = document_erase_confirmed(
+                store, baseline_present, baseline, [] {
+                    return data_prompt(g.main, L"Eine Kartendatei wurde seit dem Laden oder Speichern extern geändert. "
+                                               L"Auch die externen Änderungen wirklich löschen?",
+                                       L"Karten-Dateikonflikt", MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2) == IDYES;
+                }, recovery);
+            if (outcome.cancelled) return;
+            result = outcome.result;
+        }
+        if (result != assets::Result::Ok) {
+            document_result_notice(g.main, L"Auswahl nicht gelöscht", result, recovery, directory);
+            return;
+        }
+        geloescht.push_back(filename);
+        core::log_info("Karte gelöscht (Auswahl): " + directory + "\\" + filename);
+    }
+    // Baum und Projekt nachziehen. Die Karten sind weg, also muss der Baum
+    // sie auch verlieren; das Dokument hält die Gruppenzeilen konsistent.
+    cancel_object_drag();
+    close_event_editor();
+    ++g.map_epoch;
+    const bool aktuelle_weg = std::find(geloescht.begin(), geloescht.end(),
+                                        g.cur_map >= 0 && static_cast<size_t>(g.cur_map) < g.map_files.size()
+                                            ? g.map_files[static_cast<size_t>(g.cur_map)] : std::string())
+                              != geloescht.end();
+    g.map_doc.delete_selection();
+    maptree_sync_from_doc();
+    if (aktuelle_weg) {
+        g.cur_map = -1;
+        g.sel_obj = -1;
+        g.dirty = false;
+        undo_history_clear(g.undo);
+        undo_history_refresh();   // B9: offenes Verlaufs-Fenster leeren
+        g.objects = nullptr;
+        g.map_root = JsonValue{};
+        g.map_disk_present = false;
+        g.map_disk_text.clear();
+        g.terrain_error.clear();
+        g.terrain_warning.clear();
+        g.terrain_memory_error = false;
+        g.terrain_field_warning = false;
+        g.atmosphere_warning = false;
+        g.terrain->clear();
+        g.renderer->clear_terrain();
+    }
+    if (!map_tree_save()) return;
+    scan_maps();
+    rebuild_map_menu();
+    if (g.cur_map < 0 && !g.map_files.empty()) load_map(0, true);
+    sync_object_list();
+    sync_property_fields();
+    update_title();
+    status_mode((std::to_wstring(zeilen.size()) + L" Zeilen gelöscht").c_str());
 }
 
 void delete_current_map() {
@@ -8317,8 +10918,8 @@ void delete_current_map() {
     g.cur_map = -1;
     g.sel_obj = -1;
     g.dirty = false;
-    g.undo_stack.clear();
-    g.redo_stack.clear();
+    undo_history_clear(g.undo);
+    undo_history_refresh();   // B9: offenes Verlaufs-Fenster zeigt keine alte Karte
     g.objects = nullptr;
     g.map_root = JsonValue{};
     g.map_disk_present = false;
@@ -8393,6 +10994,14 @@ enum {
     // Etappe 19d: Self-Switch-Bedingung der Seite (Buchstabe + an/aus)
     IDEV_CSELF     = 5055,
     IDEV_CSELFVAL  = 5056,
+    IDEV_XP_PICK   = 5057,   // Etappe 44: XP-Befehlsauswahl öffnen
+    IDEV_CTX_EDIT  = 5060,   // Etappe 45: Kontextmenü Befehl bearbeiten
+    IDEV_CTX_DEL   = 5061,   // Etappe 45: Kontextmenü Befehl löschen
+    IDEV_CTX_INS   = 5062,   // Etappe 45: Kontextmenü Befehl einfügen
+    IDEV_CTX_COPY  = 5063,   // B4: Befehl kopieren
+    IDEV_CTX_PASTE = 5064,   // B4: Befehl aus Zwischenablage einfügen
+    IDEV_CMD_SEARCH = 5065,  // B4: Befehlsliste durchsuchen/filtern
+    IDEV_CTX_SELECTALL = 5066, // B4: gesamte Befehlsliste auswählen
 };
 
 // Pfade statt langlebiger Zeiger: jede Strukturänderung löst die Referenz auf
@@ -8411,6 +11020,11 @@ struct EventDlgState {
     EventViewState view;
     HWND list_events = nullptr;
     HWND list_cmds = nullptr;
+    HWND ed_cmd_search = nullptr;   // B4: Suchfeld über der Befehlsliste
+    std::string cmd_search;         // B4: aktiver Filter (leer = aus)
+    bool cmd_drag_potential = false; // B4: Linksklick auf einen ausgewählten Befehl
+    bool cmd_dragging = false;       // B4: Drag-Schwelle überschritten
+    POINT cmd_drag_start{0, 0};      // B4: Startpunkt des Ziehens (Client-Koord.)
     HWND ed_id = nullptr;
     HWND ed_name = nullptr;
     HWND ed_x = nullptr;
@@ -8521,7 +11135,19 @@ const wchar_t* const EV_TYPE_LABELS[ET_COUNT] = {
     L"[Ton] Musik + Hintergrundklang merken", L"[Ton] Musik + Hintergrundklang zurückholen",
     // Etappe 24: Helden-Zustand und Werte (XP 313/317/320).
     L"[Party] Zustand ändern", L"[Party] Parameter ändern", L"[Party] Held umbenennen",
-    L"[Party] Fertigkeit ändern"
+    L"[Party] Fertigkeit ändern",
+    // Etappe 48: die 30 neu an die Engine angebundenen XP-Befehle.
+    L"[Verzweigung] Bedingung (XP)", L"[Party] Waffenbestand", L"[Party] Rüstungsbestand",
+    L"[System] Windowskin", L"[Ton] Kampf-BGM", L"[Ton] Kampf-Ende-ME",
+    L"[Bewegung] Karte scrollen", L"[Welt] Karten-Einstellungen", L"[Welt] Nebelfarbe",
+    L"[Welt] Nebeldeckkraft", L"[Bild] Animation zeigen", L"[Spieler] Transparenz",
+    L"[Bewegung] Auf Routen warten", L"[Bild] Übergang vorbereiten", L"[Ton] SE stoppen",
+    L"[Party] Ausrüstung wechseln", L"[Party] Klasse wechseln", L"[Party] Grafik wechseln",
+    L"[Kampf] Gegner-HP", L"[Kampf] Gegner-SP", L"[Kampf] Gegner-Zustand",
+    L"[Kampf] Gegner heilen", L"[Kampf] Gegner sichtbar", L"[Kampf] Gegner verwandeln",
+    L"[Kampf] Kampfanimation", L"[Kampf] Schaden zufügen", L"[Kampf] Aktion erzwingen",
+    L"[Kampf] Kampf abbrechen", L"[System] Game Over", L"[System] Zum Titel",
+    L"[Bewegung] Event positionieren"
 };
 const wchar_t* const EV_TRIGGERS[4] = { L"action", L"touch", L"auto", L"parallel" };
 const wchar_t* const EV_OPS[6] = { L"==", L"!=", L"<", L"<=", L">", L">=" };
@@ -8530,7 +11156,9 @@ const wchar_t* const EV_OPS[6] = { L"==", L"!=", L"<", L"<=", L">", L">=" };
 // ev_op_combo_mode() nur bei Bedarf, damit die Auswahl erhalten bleibt.
 const wchar_t* const EV_VAR_OPS[6] = { L"set", L"add", L"sub", L"mul", L"div", L"mod" };
 // Quellen des Operanden (XP 122); Heldenwerte bieten nur const/variable.
-const wchar_t* const EV_SOURCES[5] = { L"const", L"variable", L"random", L"item", L"self" };
+// A7: dazu Held, Gegner, Figur und Spielzähler (MapCheck::VARIABLE_QUELLEN).
+const wchar_t* const EV_SOURCES[9] = { L"const", L"variable", L"random", L"item", L"self",
+                                      L"actor", L"enemy", L"character", L"other" };
 const wchar_t* const EV_ACTOR_SOURCES[2] = { L"const", L"variable" };
 bool g_ev_var_ops_mode = false;
 int g_ev_source_mode = -1;
@@ -8892,6 +11520,17 @@ std::string ev_cmd_label(const JsonValue& c) {
     return type;
 }
 
+// Etappe 46: Leere Zweige bekommen eine sichtbare, anklickbare Leer-Zeile.
+// Doppelklick darauf (oder auf die Kopfzeile) fügt in genau diesen Zweig ein —
+// wie in XP, statt das leere Inline-Feld bzw. die Befehlstyp-Combo zu nutzen.
+static void ev_flatten_empty(const EventCommandPath& path, int depth) {
+    EventCmdRef r;
+    r.path = path; r.index = -1; r.depth = depth;
+    r.header = true; r.insertable = true;
+    r.label = "(leer - hier einfuegen)";
+    g_ev.refs.push_back(std::move(r));
+}
+
 // Keine Zweige beim Anzeigen anlegen. Auch leere oder fehlende Zweige bekommen
 // eine auswählbare Kopfzeile; ihr Array entsteht erst bei gültigem Einfügen.
 void ev_flatten(const JsonValue& list, int depth, const EventCommandPath& path) {
@@ -8925,8 +11564,10 @@ void ev_flatten(const JsonValue& list, int depth, const EventCommandPath& path) 
                 if (!h.insertable) h.label += " [ungültig/mehrfach]";
                 else if (!br) h.label += " [fehlt]";
                 const EventCommandPath child_path = h.path;
+                const bool ins = h.insertable;
                 g_ev.refs.push_back(std::move(h));
                 if (br && br->is_arr() && unique) ev_flatten(*br, depth + 2, child_path);
+                if (ins && (!br || !br->is_arr() || br->arr.empty())) ev_flatten_empty(child_path, depth + 2);
             }
             // Z5: "Wenn Abbruch:"-Kopfzeile (XP 403), sobald cancel auf
             // "verzweigung" steht - sonst ist der Zweig inaktiv und wird
@@ -8944,8 +11585,10 @@ void ev_flatten(const JsonValue& list, int depth, const EventCommandPath& path) 
                 if (!h.insertable) h.label += " [ungültig/mehrfach]";
                 else if (!cb) h.label += " [fehlt]";
                 const EventCommandPath child_path = h.path;
+                const bool ins = h.insertable;
                 g_ev.refs.push_back(std::move(h));
                 if (cb && cb->is_arr() && cb_unique) ev_flatten(*cb, depth + 2, child_path);
+                if (ins && (!cb || !cb->is_arr() || cb->arr.empty())) ev_flatten_empty(child_path, depth + 2);
             }
             continue;
         }
@@ -8960,12 +11603,16 @@ void ev_flatten(const JsonValue& list, int depth, const EventCommandPath& path) 
             if (!h.insertable) h.label += " [ungültig/mehrfach]";
             else if (!body) h.label += " [fehlt]";
             const EventCommandPath child_path = h.path;
+            const bool ins = h.insertable;
             g_ev.refs.push_back(std::move(h));
             if (body && body->is_arr() && unique) ev_flatten(*body, depth + 2, child_path);
+            if (ins && (!body || !body->is_arr() || body->arr.empty())) ev_flatten_empty(child_path, depth + 2);
             continue;
         }
-        if (type != "if_switch" && type != "if_variable" && type != "if_self_switch" &&
-            type != "if_gold" && type != "if_item" && type != "if_script") continue;
+        // B4: gemeinsame Regel wie Issue-Scan und Pfadauflösung - auch
+        // if_actor/if_button/if_battle_result/conditional_branch bekommen
+        // Dann-/Sonst-Einfügepunkte im Baum.
+        if (!event_cmd_has_branches(type)) continue;
         for (const char* key : {"then", "else"}) {
             const bool unique = event_unique(c, key);
             const JsonValue* branch = unique ? c.find(key) : nullptr;
@@ -8976,8 +11623,10 @@ void ev_flatten(const JsonValue& list, int depth, const EventCommandPath& path) 
             if (!h.insertable) h.label += " [ungültig/mehrfach]";
             else if (!branch) h.label += " [fehlt]";
             const EventCommandPath child_path = h.path;
+            const bool ins = h.insertable;
             g_ev.refs.push_back(std::move(h));
             if (branch && branch->is_arr() && unique) ev_flatten(*branch, depth + 2, child_path);
+            if (ins && (!branch || !branch->is_arr() || branch->arr.empty())) ev_flatten_empty(child_path, depth + 2);
         }
     }
 }
@@ -9039,6 +11688,8 @@ void ev_refresh_fields() {
     EnableWindow(GetDlgItem(g_ev.win, IDEV_APPLY_EV), g_ev.event_active ? TRUE : FALSE);
 }
 
+int ev_page_row_height();   // B4: Owner-Draw-Zeilenhöhe (Definition bei event_proc)
+
 void ev_refresh_pages() {
     EventSyncGuard sync;
     SendMessageW(g_ev.list_pages, LB_RESETCONTENT, 0, 0);
@@ -9057,27 +11708,15 @@ void ev_refresh_pages() {
     }
     if (g_ev.sel_page < 0 || static_cast<size_t>(g_ev.sel_page) >= count) g_ev.sel_page = 0;
     for (size_t i = 0; i < count; ++i) {
-        const JsonValue* page = event_page_view(*e, i);
-        std::string line = "Seite " + std::to_string(i + 1);
-        if (!page) line += "  [ungültiger Eintrag]";
-        else if (event_legacy_page(*e)) line += "  [implizit / Altformat]";
-        else {
-            const JsonValue* cond = page->find("conditions");
-            if (cond && cond->is_obj()) {
-                const JsonValue* sw = cond->find("switch");
-                const JsonValue* va = cond->find("variable");
-                const JsonValue* ss = cond->find("self_switch");
-                if (sw && sw->is_obj()) line += "  [Schalter '" + event_string_view(sw->find("name")) + "']";
-                if (va && va->is_obj()) line += "  [Var '" + event_string_view(va->find("name")) + "']";
-                if (ss && ss->is_obj()) line += "  [Self-Switch '" + event_string_view(ss->find("letter")) + "']";
-                if (!sw && !va && !ss) line += "  [immer/weitere Bedingungen]";
-            } else if (cond && !cond->is_null()) line += "  [Bedingungen ungültig]";
-            else line += "  [immer]";
-        }
+        // B4: lesbare Vorschau (Trigger + Bedingungen) liegt portabel in
+        // event_page_preview und ist kopflos geprüft.
+        const std::string line = event_page_preview(*e, i);
         const std::wstring wide = utf8_to_wide(line);
         const int row = static_cast<int>(SendMessageW(g_ev.list_pages, LB_ADDSTRING, 0, reinterpret_cast<LPARAM>(wide.c_str())));
         SendMessageW(g_ev.list_pages, LB_SETITEMDATA, row, static_cast<LPARAM>(i));
     }
+    // B4: Owner-Draw-Zeilenhöhe an die (ggf. DPI-skalierte) Schrift angleichen.
+    SendMessageW(g_ev.list_pages, LB_SETITEMHEIGHT, 0, static_cast<LPARAM>(ev_page_row_height()));
     SendMessageW(g_ev.list_pages, LB_SETCURSEL, g_ev.sel_page, 0);
     EnableWindow(GetDlgItem(g_ev.win, IDEV_NEWPAGE), TRUE);
     EnableWindow(GetDlgItem(g_ev.win, IDEV_DELPAGE), count > 1 ? TRUE : FALSE);
@@ -9452,28 +12091,73 @@ void ev_cmd_visibility(bool command_type_changed = false) {
     if (t == ET_CHOICES) SetWindowTextW(g_ev.lbl_text, L"Optionen (eine pro Zeile)");
 }
 
+bool ev_same_path(const EventCommandPath& a, const EventCommandPath& b);   // B4 (Definition unten)
+
 void ev_refresh_cmds() {
     if (!g_ev.list_cmds) return;
     EventSyncGuard sync;
+    // B4: Mehrfachauswahl über den Neuaufbau hinweg erhalten — identifiziert
+    // über Pfad+Index statt über die volatile Listenposition. Nach einer
+    // Strukturänderung passen die alten Identitäten nicht mehr (Auswahl fällt
+    // zurück), bei reiner Selektion bleibt sie bestehen.
+    std::vector<std::pair<EventCommandPath, int>> selected_cmds;
+    {
+        const LRESULT n = SendMessageW(g_ev.list_cmds, LB_GETSELITEMS, 0, 0);
+        if (n > 0) {
+            std::vector<int> rows(static_cast<size_t>(n));
+            const LRESULT got = SendMessageW(g_ev.list_cmds, LB_GETSELITEMS, static_cast<WPARAM>(n),
+                                             reinterpret_cast<LPARAM>(rows.data()));
+            for (LRESULT i = 0; i < got; ++i) {
+                const LRESULT data = SendMessageW(g_ev.list_cmds, LB_GETITEMDATA, static_cast<WPARAM>(rows[static_cast<size_t>(i)]), 0);
+                if (data == LB_ERR || data < 0 || static_cast<size_t>(data) >= g_ev.refs.size()) continue;
+                const EventCmdRef& r = g_ev.refs[static_cast<size_t>(data)];
+                if (!r.header && r.index >= 0) selected_cmds.emplace_back(r.path, r.index);
+            }
+        }
+    }
     SendMessageW(g_ev.list_cmds, LB_RESETCONTENT, 0, 0);
     g_ev.refs.clear();
     const JsonValue* cmds = ev_selected_commands();
     if (cmds) ev_flatten(*cmds, 0, {});
+    // B4: aktiver Filter blendet nicht passende Zeilen aus (Kopfzeilen nur ohne
+    // Filter). Die refs bleiben vollständig; die ListBox-Zeile trägt den
+    // ref-Index als ItemData, damit Auswahl und Filter entkoppelt sind.
+    const bool filtering = !g_ev.cmd_search.empty();
     for (size_t i = 0; i < g_ev.refs.size(); ++i) {
         const EventCmdRef& r = g_ev.refs[i];
+        if (filtering && (r.header || !event_command_label_matches(r.label, g_ev.cmd_search))) continue;
         std::string text(static_cast<size_t>(r.depth) * 2, ' ');
         if (r.header) text += "-> ";
         text += r.label;
         const std::wstring wide = utf8_to_wide(text);
         const int row = static_cast<int>(SendMessageW(g_ev.list_cmds, LB_ADDSTRING, 0, reinterpret_cast<LPARAM>(wide.c_str())));
-        SendMessageW(g_ev.list_cmds, LB_SETITEMDATA, row, static_cast<LPARAM>(i));
+        if (row >= 0) SendMessageW(g_ev.list_cmds, LB_SETITEMDATA, static_cast<WPARAM>(row), static_cast<LPARAM>(i));
     }
     if (g_ev.sel_cmd < 0 || static_cast<size_t>(g_ev.sel_cmd) >= g_ev.refs.size()) g_ev.sel_cmd = -1;
-    SendMessageW(g_ev.list_cmds, LB_SETCURSEL, static_cast<WPARAM>(g_ev.sel_cmd), 0);
+    if (selected_cmds.size() > 1) {
+        const LRESULT rows = SendMessageW(g_ev.list_cmds, LB_GETCOUNT, 0, 0);
+        int caret = -1;
+        for (LRESULT row = 0; row < rows; ++row) {
+            const LRESULT data = SendMessageW(g_ev.list_cmds, LB_GETITEMDATA, static_cast<WPARAM>(row), 0);
+            if (data == LB_ERR || data < 0 || static_cast<size_t>(data) >= g_ev.refs.size()) continue;
+            const EventCmdRef& r = g_ev.refs[static_cast<size_t>(data)];
+            if (r.header || r.index < 0) continue;
+            for (const auto& sc : selected_cmds) {
+                if (sc.second == r.index && ev_same_path(sc.first, r.path)) {
+                    SendMessageW(g_ev.list_cmds, LB_SETSEL, 1, static_cast<LPARAM>(row));
+                    if (static_cast<int>(data) == g_ev.sel_cmd) caret = static_cast<int>(row);
+                    break;
+                }
+            }
+        }
+        if (caret >= 0) SendMessageW(g_ev.list_cmds, LB_SETCARETINDEX, static_cast<WPARAM>(caret), 0);
+    } else {
+        listbox_select_data(g_ev.list_cmds, static_cast<LPARAM>(g_ev.sel_cmd));
+    }
     std::wstring target = L"Ziel: Wurzel";
     if (g_ev.sel_cmd >= 0) {
         const EventCmdRef& r = g_ev.refs[static_cast<size_t>(g_ev.sel_cmd)];
-        if (r.header) target = r.insertable ? L"Ziel: ausgewählter Zweig" : L"Zweig nicht bearbeitbar";
+        if (r.header) target = r.insertable ? L"Ziel: Zweig (Doppelklick = einfuegen)" : L"Zweig nicht bearbeitbar";
         else if (!r.path.empty()) target = L"Ziel: Zweig-Ebene";
     }
     SetWindowTextW(g_ev.lbl_insert, target.c_str());
@@ -9687,7 +12371,7 @@ bool ev_apply(bool event_fields, bool page_fields, EvCommandApply command_mode) 
     }
     if (edit.changed) {
         // Z8: ganze Karte in den Undo-Schnappschuss (Event, Seiten, Befehle).
-        push_undo();
+        push_undo("Event geändert");
         *current = std::move(edit.value);
         g.dirty = true;
     }
@@ -9729,7 +12413,7 @@ bool ev_commit_structural(EventEdit edit) {
     JsonValue* event = ev_selected_event();
     if (!event) return false;
     if (edit.changed) {
-        push_undo();   // Z8: Seiten/Befehle sind rückgängig zu machen
+        push_undo("Event-Seiten/Befehle geändert");   // Z8: Seiten/Befehle sind rückgängig zu machen
         *event = std::move(edit.value);
         g.dirty = true;
         update_title();
@@ -9765,48 +12449,35 @@ void ev_delete_page() {
     ev_refresh();
 }
 
-void ev_new_event() {
-    if (!resolve_event_edits()) return;
-    if (!g.map_root.is_obj() || !event_unique(g.map_root, "events")) {
-        ev_error(event_failure(g.map_root, "events", "events ist mehrfach vorhanden.")); return;
-    }
-    JsonValue* events = g.map_root.find("events");
-    if (events && !events->is_arr()) {
-        ev_error(event_failure(g.map_root, "events", "events ist keine Liste; die Altdaten bleiben erhalten.")); return;
-    }
-    const int id = event_next_id(g.map_root);
-    if (id <= 0) { ev_error(event_failure(g.map_root, "events", "Keine freie Event-ID gefunden.")); return; }
-    JsonValue e = JsonValue::make_obj();
-    e.set("id", JsonValue::make_integer(std::to_string(id)));
-    e.set("name", JsonValue::make_str(event_available_name(g.map_root, "Event " + std::to_string(id))));
-    const double grid = std::isfinite(g.grid) && g.grid > 0 ? g.grid : 1.0;
+bool ev_new_event_from_template(EventTemplateKind kind) {
+    if (!resolve_event_edits()) return false;
+    const float snap = active_grid();
     const double x = g.hover_valid && std::isfinite(g.hover_pos.x) ? g.hover_pos.x : 0.0;
     const double z = g.hover_valid && std::isfinite(g.hover_pos.z) ? g.hover_pos.z : 0.0;
-    const double snapped_x = std::round(x / grid) * grid, snapped_z = std::round(z / grid) * grid;
-    if (!std::isfinite(snapped_x) || !std::isfinite(snapped_z) ||
-        std::fabs(snapped_x) > 1000000.0 || std::fabs(snapped_z) > 1000000.0) {
-        ev_error(event_failure(g.map_root, "events", "Die Rasterposition des neuen Events ist nicht darstellbar.")); return;
-    }
-    e.set("x", JsonValue::make_num(snapped_x, false));
-    e.set("z", JsonValue::make_num(snapped_z, false));
-    e.set("radius", JsonValue::make_num(2.0, false));
-    JsonValue page = JsonValue::make_obj();
-    page.set("conditions", JsonValue::make_obj());
-    page.set("trigger", JsonValue::make_str("action"));
-    page.set("commands", JsonValue::make_arr());
-    JsonValue pages = JsonValue::make_arr(); pages.arr.push_back(std::move(page));
-    e.set("pages", std::move(pages));
-    push_undo();   // Z8: neues Event rückgängig
+    const double snapped_x = snap > 0.0f ? std::round(x / snap) * snap : x;
+    const double snapped_z = snap > 0.0f ? std::round(z / snap) * snap : z;
+    EventEdit edit = event_template_prepare(g.map_root, kind, snapped_x, snapped_z);
+    if (!edit.ok || !edit.changed) { ev_error(edit); return false; }
+
+    // Erst nach vollständiger Vorbereitung Karte und Verlauf verändern.
+    push_undo(kind == EventTemplateKind::Blank ? "Event angelegt"
+        : std::string("Event-Vorlage angelegt: ") + event_template_label(kind));
+    JsonValue* events = g.map_root.find("events");
     if (!events) {
         g_ev.refs.clear();
         events = &g.map_root.set("events", JsonValue::make_arr());
         g.objects = g.map_root.find("objects");
     }
-    events->arr.push_back(std::move(e));
+    events->arr.push_back(std::move(edit.value));
     g_ev.sel_event = static_cast<int>(events->arr.size()) - 1;
     g_ev.sel_page = 0; g_ev.sel_cmd = -1;
     g.dirty = true;
     ev_refresh(); update_title();
+    return true;
+}
+
+void ev_new_event() {
+    (void)ev_new_event_from_template(EventTemplateKind::Blank);
 }
 
 void ev_delete_event() {
@@ -9814,7 +12485,7 @@ void ev_delete_event() {
     if (!ev_confirm_delete(L"Dieses Event")) return;
     JsonValue* events = ev_events();
     if (!events || g_ev.sel_event < 0 || static_cast<size_t>(g_ev.sel_event) >= events->arr.size()) return;
-    push_undo();   // Z8: gelöschtes Event samt Seiten/Befehlen zurückholen
+    push_undo("Event gelöscht");   // Z8: gelöschtes Event samt Seiten/Befehlen zurückholen
     events->arr.erase(events->arr.begin() + g_ev.sel_event);
     if (g_ev.sel_event >= static_cast<int>(events->arr.size())) g_ev.sel_event = static_cast<int>(events->arr.size()) - 1;
     g_ev.sel_page = 0; g_ev.sel_cmd = -1;
@@ -9835,7 +12506,7 @@ void ev_duplicate_event() {
             L"Event duplizieren", MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2) != IDYES) return;
     JsonValue* events = ev_events();
     if (!events || g_ev.sel_event < 0 || static_cast<size_t>(g_ev.sel_event) >= events->arr.size()) return;
-    push_undo();   // Z8: Duplikat rückgängig
+    push_undo("Event dupliziert");   // Z8: Duplikat rückgängig
     events->arr.push_back(std::move(edit.value));
     g_ev.sel_event = static_cast<int>(events->arr.size()) - 1;
     g_ev.sel_page = 0; g_ev.sel_cmd = -1;
@@ -9845,18 +12516,100 @@ void ev_duplicate_event() {
 void ev_insert_command() { ev_apply(false, false, EvCommandApply::Insert); }
 void ev_update_command() { ev_apply(false, false, EvCommandApply::Update); }
 
+// B4: Mehrfachauswahl — Indizes der ausgewählten Befehle (Blätter) innerhalb
+// derselben Liste wie der Fokus-Befehl. Kopfzeilen und andere Zweig-Ebenen
+// bleiben außen vor, damit Löschen/Umsortieren ein Undo-Schritt auf genau
+// einer Liste bleibt. ev_same_path steht weiter unten (Vorwärtsdeklaration).
+bool ev_same_path(const EventCommandPath& a, const EventCommandPath& b);
+std::vector<size_t> ev_selected_cmd_indices(const EventCommandPath& path) {
+    std::vector<size_t> indices;
+    if (!g_ev.list_cmds) return indices;
+    const LRESULT n = SendMessageW(g_ev.list_cmds, LB_GETSELITEMS, 0, 0);
+    if (n <= 0) return indices;
+    std::vector<int> rows(static_cast<size_t>(n));
+    const LRESULT got = SendMessageW(g_ev.list_cmds, LB_GETSELITEMS, static_cast<WPARAM>(n),
+                                     reinterpret_cast<LPARAM>(rows.data()));
+    if (got == LB_ERR) return indices;
+    for (LRESULT i = 0; i < got; ++i) {
+        const LRESULT data = SendMessageW(g_ev.list_cmds, LB_GETITEMDATA, static_cast<WPARAM>(rows[static_cast<size_t>(i)]), 0);
+        if (data == LB_ERR || data < 0 || static_cast<size_t>(data) >= g_ev.refs.size()) continue;
+        const EventCmdRef& r = g_ev.refs[static_cast<size_t>(data)];
+        if (!r.header && r.index >= 0 && ev_same_path(r.path, path))
+            indices.push_back(static_cast<size_t>(r.index));
+    }
+    return indices;
+}
+
 void ev_delete_command() {
     if (!resolve_event_edits()) return;
     if (g_ev.sel_cmd < 0 || static_cast<size_t>(g_ev.sel_cmd) >= g_ev.refs.size()) return;
     const EventCmdRef ref = g_ev.refs[static_cast<size_t>(g_ev.sel_cmd)];
-    if (ref.header || ref.index < 0 || !ev_confirm_delete(L"Diesen Befehl")) return;
+    if (ref.header || ref.index < 0) return;
+    const std::vector<size_t> multi = ev_selected_cmd_indices(ref.path);
+    const bool many = multi.size() > 1;
+    if (!ev_confirm_delete(many ? L"Diese Befehle" : L"Diesen Befehl")) return;
     const JsonValue* event = ev_selected_event();
     if (!event || g_ev.sel_page < 0) return;
-    EventEdit edit = event_command_remove_or_move(*event, static_cast<size_t>(g_ev.sel_page), ref.path,
-                                                 static_cast<size_t>(ref.index), 0);
+    EventEdit edit;
+    if (many) {
+        edit.value = *event;
+        std::string error;
+        JsonValue* list = event_command_list_mutable(edit.value, static_cast<size_t>(g_ev.sel_page), ref.path, false, error);
+        if (list && event_command_remove_selected(*list, multi)) edit.changed = true;
+        else edit = event_failure(*event, "commands", error.empty() ? "Befehle nicht gefunden." : error);
+    } else {
+        edit = event_command_remove_or_move(*event, static_cast<size_t>(g_ev.sel_page), ref.path,
+                                            static_cast<size_t>(ref.index), 0);
+    }
     if (!ev_commit_structural(std::move(edit))) return;
     g_ev.sel_cmd = -1;
     ev_refresh_cmds(); ev_load_cmd_form();
+}
+
+// B4: Befehl in die Zwischenablage kopieren (tiefe Kopie, inkl. Zweigen).
+void ev_copy_command() {
+    if (!resolve_event_edits()) return;
+    if (g_ev.sel_cmd < 0 || static_cast<size_t>(g_ev.sel_cmd) >= g_ev.refs.size()) return;
+    const EventCmdRef ref = g_ev.refs[static_cast<size_t>(g_ev.sel_cmd)];
+    if (ref.header || ref.index < 0) return;
+    JsonValue* event = ev_selected_event();
+    if (!event || g_ev.sel_page < 0) return;
+    std::string error;
+    JsonValue* list = event_command_list_mutable(*event, static_cast<size_t>(g_ev.sel_page), ref.path, false, error);
+    if (!list || static_cast<size_t>(ref.index) >= list->arr.size()) return;
+    g.command_clipboard = list->arr[static_cast<size_t>(ref.index)];   // tiefe Kopie
+    status_mode(L"Befehl kopiert — Rechtsklick zum Einfügen");
+}
+
+// B4: Kopierten Befehl einfügen - nach dem ausgewählten Befehl, an den Anfang
+// eines Zweig-Kopfes, ohne Auswahl ans Ende der Seitenliste. Ein Undo-Schritt.
+void ev_paste_command() {
+    if (!g.command_clipboard.is_obj()) return;
+    if (!resolve_event_edits()) return;
+    JsonValue* event = ev_selected_event();
+    if (!event || g_ev.sel_page < 0) return;
+    EventCommandPath pfad;
+    size_t index = 0;
+    if (g_ev.sel_cmd >= 0 && static_cast<size_t>(g_ev.sel_cmd) < g_ev.refs.size()) {
+        const EventCmdRef& ref = g_ev.refs[static_cast<size_t>(g_ev.sel_cmd)];
+        if (ref.header) {
+            if (!ref.insertable) return;
+            pfad = ref.path;   // zeigt bereits in den Zweig
+            index = 0;
+        } else {
+            if (ref.index < 0) return;
+            pfad = ref.path;
+            index = static_cast<size_t>(ref.index) + 1;
+        }
+    } else {
+        std::string error;
+        JsonValue* list = event_command_list_mutable(*event, static_cast<size_t>(g_ev.sel_page), {}, false, error);
+        index = list ? list->arr.size() : 0;
+    }
+    EventEdit edit = event_command_insert_copy(*event, static_cast<size_t>(g_ev.sel_page), pfad, index, g.command_clipboard);
+    if (!ev_commit_structural(std::move(edit))) return;
+    ev_refresh_cmds(); ev_load_cmd_form();
+    status_mode(L"Befehl aus der Zwischenablage eingefügt (Strg+Z nimmt es zurück)");
 }
 
 bool ev_same_path(const EventCommandPath& a, const EventCommandPath& b) {
@@ -9866,12 +12619,91 @@ bool ev_same_path(const EventCommandPath& a, const EventCommandPath& b) {
     return true;
 }
 
+// B4: Mehrfachauswahl als Block wieder auswählen (nach Umsortieren). Die
+// ListBox-Zeilen tragen den ref-Index als ItemData; wir markieren alle Blätter,
+// deren Index im neuen Blockbereich liegt und deren Pfad übereinstimmt.
+void ev_select_cmd_block(const EventCommandPath& path, size_t begin, size_t count) {
+    if (!g_ev.list_cmds) return;
+    SendMessageW(g_ev.list_cmds, LB_SETSEL, 0, static_cast<LPARAM>(-1));   // alles abwählen
+    const LRESULT rows = SendMessageW(g_ev.list_cmds, LB_GETCOUNT, 0, 0);
+    int focus = -1;
+    for (LRESULT row = 0; row < rows; ++row) {
+        const LRESULT data = SendMessageW(g_ev.list_cmds, LB_GETITEMDATA, static_cast<WPARAM>(row), 0);
+        if (data == LB_ERR || data < 0 || static_cast<size_t>(data) >= g_ev.refs.size()) continue;
+        const EventCmdRef& r = g_ev.refs[static_cast<size_t>(data)];
+        if (r.header || r.index < 0 || !ev_same_path(r.path, path)) continue;
+        const size_t idx = static_cast<size_t>(r.index);
+        if (idx >= begin && idx < begin + count) {
+            SendMessageW(g_ev.list_cmds, LB_SETSEL, 1, static_cast<LPARAM>(row));
+            if (focus < 0) { focus = static_cast<int>(row); g_ev.sel_cmd = static_cast<int>(data); }
+        }
+    }
+    if (focus >= 0) {
+        SendMessageW(g_ev.list_cmds, LB_SETCARETINDEX, static_cast<WPARAM>(focus), 0);
+        SendMessageW(g_ev.list_cmds, LB_SETTOPINDEX, static_cast<WPARAM>(focus), 0);
+    }
+}
+
+// B4: Alle Befehle der aktuellen Zweig-Ebene auswählen (Kontextmenü + Strg+A).
+void ev_select_all_cmds() {
+    if (!g_ev.list_cmds) return;
+    EventCommandPath path;
+    if (g_ev.sel_cmd >= 0 && static_cast<size_t>(g_ev.sel_cmd) < g_ev.refs.size())
+        path = g_ev.refs[static_cast<size_t>(g_ev.sel_cmd)].path;
+    const LRESULT rows = SendMessageW(g_ev.list_cmds, LB_GETCOUNT, 0, 0);
+    for (LRESULT row = 0; row < rows; ++row) {
+        const LRESULT data = SendMessageW(g_ev.list_cmds, LB_GETITEMDATA, static_cast<WPARAM>(row), 0);
+        if (data == LB_ERR || data < 0 || static_cast<size_t>(data) >= g_ev.refs.size()) continue;
+        const EventCmdRef& r = g_ev.refs[static_cast<size_t>(data)];
+        if (!r.header && r.index >= 0 && ev_same_path(r.path, path))
+            SendMessageW(g_ev.list_cmds, LB_SETSEL, 1, static_cast<LPARAM>(row));
+    }
+}
+
+// B4: Beim Wechsel von Ereignis oder Seite den Befehlsfilter zurücksetzen, damit
+// die neue Liste nicht versehentlich leer wirkt. Das Suchfeld wird im Sync-Modus
+// geleert, damit sein EN_CHANGE nicht mitten im Wechsel neu aufbaut.
+void ev_reset_cmd_search() {
+    g_ev.cmd_search.clear();
+    if (!g_ev.ed_cmd_search) return;
+    const bool was = g_ev.syncing;
+    g_ev.syncing = true;
+    SetWindowTextW(g_ev.ed_cmd_search, L"");
+    g_ev.syncing = was;
+}
+
 void ev_move_command(int delta) {
     if (!resolve_event_edits()) return;
     if (g_ev.sel_cmd < 0 || static_cast<size_t>(g_ev.sel_cmd) >= g_ev.refs.size()) return;
     const EventCmdRef ref = g_ev.refs[static_cast<size_t>(g_ev.sel_cmd)];
     const JsonValue* event = ev_selected_event();
     if (ref.header || ref.index < 0 || !event || g_ev.sel_page < 0) return;
+
+    // B4: Mehrfachauswahl -> ganzen Block um eine Position verschieben.
+    const std::vector<size_t> multi = ev_selected_cmd_indices(ref.path);
+    if (multi.size() > 1) {
+        EventEdit edit; edit.value = *event;
+        std::string error;
+        JsonValue* list = event_command_list_mutable(edit.value, static_cast<size_t>(g_ev.sel_page), ref.path, false, error);
+        if (!list) return;
+        const size_t size = list->arr.size();
+        const std::vector<size_t> sel = event_command_selection_normalize(multi, size);
+        if (sel.empty()) return;
+        size_t target;
+        if (delta < 0) { if (sel[0] == 0) return; target = sel[0] - 1; }
+        else { if (sel.back() + 1 >= size) return; target = sel.back() + 2; }
+        size_t before = 0; for (size_t idx : sel) if (idx < target) ++before;
+        const size_t insert_pos = target - before;
+        if (!event_command_move_selected(*list, sel, target)) return;   // No-Op
+        edit.changed = true;
+        if (!ev_commit_structural(std::move(edit))) return;
+        g_ev.sel_cmd = -1;
+        ev_refresh_cmds();
+        ev_select_cmd_block(ref.path, insert_pos, sel.size());
+        ev_load_cmd_form();
+        return;
+    }
+
     EventEdit edit = event_command_remove_or_move(*event, static_cast<size_t>(g_ev.sel_page), ref.path,
                                                  static_cast<size_t>(ref.index), delta);
     if (!edit.ok) { ev_error(edit); return; }
@@ -9885,8 +12717,101 @@ void ev_move_command(int delta) {
             g_ev.sel_cmd = static_cast<int>(i); break;
         }
     }
-    SendMessageW(g_ev.list_cmds, LB_SETCURSEL, static_cast<WPARAM>(g_ev.sel_cmd), 0);
+    listbox_select_data(g_ev.list_cmds, static_cast<LPARAM>(g_ev.sel_cmd));
     ev_load_cmd_form();
+}
+
+// B4: Drag-Umsortieren — die ausgewählten Befehle vor den Befehl unter dem
+// Mauszeiger verschieben (nur innerhalb derselben Zweig-Ebene). Ein Undo-Schritt.
+void ev_cmds_drop(HWND h, int x, int y) {
+    if (!resolve_event_edits()) return;
+    if (g_ev.sel_cmd < 0 || static_cast<size_t>(g_ev.sel_cmd) >= g_ev.refs.size()) return;
+    const EventCmdRef focus = g_ev.refs[static_cast<size_t>(g_ev.sel_cmd)];
+    if (focus.header || focus.index < 0) return;
+    const LRESULT hit = SendMessageW(h, LB_ITEMFROMPOINT, 0, MAKELPARAM(x, y));
+    if (HIWORD(hit) != 0 || LOWORD(hit) == LB_ERR) return;
+    const LRESULT data = SendMessageW(h, LB_GETITEMDATA, static_cast<WPARAM>(LOWORD(hit)), 0);
+    if (data == LB_ERR || data < 0 || static_cast<size_t>(data) >= g_ev.refs.size()) return;
+    const EventCmdRef drop = g_ev.refs[static_cast<size_t>(data)];
+    if (drop.header || drop.index < 0 || !ev_same_path(drop.path, focus.path)) return;
+    const JsonValue* event = ev_selected_event();
+    if (!event || g_ev.sel_page < 0) return;
+    std::vector<size_t> sel = ev_selected_cmd_indices(focus.path);
+    if (sel.empty()) sel.push_back(static_cast<size_t>(focus.index));
+    EventEdit edit; edit.value = *event;
+    std::string error;
+    JsonValue* list = event_command_list_mutable(edit.value, static_cast<size_t>(g_ev.sel_page), focus.path, false, error);
+    if (!list) return;
+    sel = event_command_selection_normalize(sel, list->arr.size());
+    const size_t target = static_cast<size_t>(drop.index);
+    size_t before = 0; for (size_t idx : sel) if (idx < target) ++before;
+    const size_t insert_pos = target - before;
+    if (!event_command_move_selected(*list, sel, target)) return;   // No-Op
+    edit.changed = true;
+    if (!ev_commit_structural(std::move(edit))) return;
+    g_ev.sel_cmd = -1;
+    ev_refresh_cmds();
+    ev_select_cmd_block(focus.path, insert_pos, sel.size());
+    ev_load_cmd_form();
+    status_mode(L"Befehle per Drag umsortiert (Strg+Z nimmt es zurück)");
+}
+
+// B4: Listbox-Subclass für Drag-Umsortieren. Ein Linksklick auf einen bereits
+// ausgewählten Befehl erhält die Mehrfachauswahl (Standard-Selektion wird
+// unterdrückt); zieht die Maus über die Schwelle, wird beim Loslassen umsortiert.
+LRESULT CALLBACK ev_cmds_subclass(HWND h, UINT msg, WPARAM wp, LPARAM lp, UINT_PTR, DWORD_PTR) {
+    switch (msg) {
+        case WM_KEYDOWN:
+            // B4: Strg+A wählt alle Befehle der Ebene (wie das Kontextmenü).
+            if (wp == 'A' && (GetKeyState(VK_CONTROL) & 0x8000)) { ev_select_all_cmds(); return 0; }
+            break;
+        case WM_CHAR:
+            if (wp == 1) return 0;   // Strg+A erzeugt 0x01 — nicht als Suchbuchstaben schlucken
+            break;
+        case WM_LBUTTONDOWN: {
+            g_ev.cmd_drag_potential = false;
+            g_ev.cmd_dragging = false;
+            g_ev.cmd_drag_start = {GET_X_LPARAM(lp), GET_Y_LPARAM(lp)};
+            const LRESULT hit = SendMessageW(h, LB_ITEMFROMPOINT, 0, MAKELPARAM(GET_X_LPARAM(lp), GET_Y_LPARAM(lp)));
+            if (HIWORD(hit) == 0 && LOWORD(hit) != LB_ERR) {
+                const int row = LOWORD(hit);
+                if (SendMessageW(h, LB_GETSEL, static_cast<WPARAM>(row), 0) > 0) {
+                    g_ev.cmd_drag_potential = true;
+                    SendMessageW(h, LB_SETCARETINDEX, static_cast<WPARAM>(row), 0);
+                    SetFocus(h);
+                    SetCapture(h);
+                    return 0;   // Auswahl fürs Ziehen nicht zusammenbrechen lassen
+                }
+            }
+            break;
+        }
+        case WM_MOUSEMOVE: {
+            if (g_ev.cmd_drag_potential && (wp & MK_LBUTTON)) {
+                const int dx = GET_X_LPARAM(lp) - g_ev.cmd_drag_start.x;
+                const int dy = GET_Y_LPARAM(lp) - g_ev.cmd_drag_start.y;
+                const int ax = dx < 0 ? -dx : dx, ay = dy < 0 ? -dy : dy;
+                if (ax > GetSystemMetrics(SM_CXDRAG) || ay > GetSystemMetrics(SM_CYDRAG))
+                    g_ev.cmd_dragging = true;
+            }
+            break;
+        }
+        case WM_LBUTTONUP: {
+            const bool was_dragging = g_ev.cmd_dragging;
+            g_ev.cmd_drag_potential = false;
+            g_ev.cmd_dragging = false;
+            if (GetCapture() == h) ReleaseCapture();
+            if (was_dragging) { ev_cmds_drop(h, GET_X_LPARAM(lp), GET_Y_LPARAM(lp)); return 0; }
+            break;
+        }
+        case WM_CAPTURECHANGED:
+            g_ev.cmd_drag_potential = false;
+            g_ev.cmd_dragging = false;
+            break;
+        case WM_NCDESTROY:
+            RemoveWindowSubclass(h, ev_cmds_subclass, 1);
+            break;
+    }
+    return DefSubclassProc(h, msg, wp, lp);
 }
 
 HWND ev_control(const wchar_t* cls, const wchar_t* text, DWORD style,
@@ -9940,9 +12865,11 @@ bool ev_reconcile_selection(int which) {
     }
     if (which == 0) {
         g_ev.sel_event = next; g_ev.sel_page = 0; g_ev.sel_cmd = -1;
+        ev_reset_cmd_search();   // B4: Filter nicht in das neue Ereignis mitnehmen
         ev_refresh();
     } else if (which == 1) {
         g_ev.sel_page = next; g_ev.sel_cmd = -1;
+        ev_reset_cmd_search();   // B4: Filter nicht in die neue Seite mitnehmen
         ev_refresh();
     } else {
         // Eine bestätigte Änderung kann Kopfzeilen einfügen/entfernen; die
@@ -9979,6 +12906,103 @@ bool resolve_event_editor() {
     return ev_flush_queued_selections() && resolve_event_edits();
 }
 
+// B4: Zeilenhöhe der Seitenliste aus der aktuellen Schrift (DPI-fest); das
+// Icon braucht mindestens 16 px, daher nie unter 20 px.
+int ev_page_row_height() {
+    HWND list = g_ev.list_pages;
+    if (!list) return 20;
+    HFONT font = reinterpret_cast<HFONT>(SendMessageW(list, WM_GETFONT, 0, 0));
+    HDC dc = GetDC(list);
+    int height = 20;
+    if (dc) {
+        HGDIOBJ of = font ? SelectObject(dc, font) : nullptr;
+        TEXTMETRICW tm{};
+        if (GetTextMetricsW(dc, &tm)) height = tm.tmHeight + 6;
+        if (of) SelectObject(dc, of);
+        ReleaseDC(list, dc);
+    }
+    return height < 20 ? 20 : height;
+}
+
+// B4: Trigger-Icon je Seite (statt reinem Text). Kleine, markante GDI-Form in
+// 16×16: Aktion = grüner Kreis, Berührung = blauer Pfeil, Automatisch = oranges
+// Quadrat, Parallel = zwei violette Balken. Der Index kommt portabel aus
+// event_trigger_icon (kopflos geprüft).
+void ev_draw_trigger_icon(HDC dc, int x, int y, int icon) {
+    const RECT box{x, y, x + 16, y + 16};
+    HBRUSH brush = nullptr;
+    switch (icon) {
+        case 1: {   // Berührung: blauer Pfeil nach rechts
+            brush = CreateSolidBrush(RGB(40, 110, 220));
+            HPEN pen = CreatePen(PS_SOLID, 1, RGB(40, 110, 220));
+            HGDIOBJ ob = SelectObject(dc, brush), op = SelectObject(dc, pen);
+            POINT pts[3] = {{x + 3, y + 3}, {x + 3, y + 13}, {x + 13, y + 8}};
+            Polygon(dc, pts, 3);
+            SelectObject(dc, ob); SelectObject(dc, op);
+            DeleteObject(brush); DeleteObject(pen);
+            return;
+        }
+        case 2:     // Automatisch: oranges Quadrat
+            brush = CreateSolidBrush(RGB(230, 140, 20));
+            break;
+        case 3: {   // Parallel: zwei violette Balken
+            brush = CreateSolidBrush(RGB(150, 70, 200));
+            HGDIOBJ ob = SelectObject(dc, brush);
+            RECT a{x + 3, y + 3, x + 7, y + 13}, b{x + 9, y + 3, x + 13, y + 13};
+            FillRect(dc, &a, brush); FillRect(dc, &b, brush);
+            SelectObject(dc, ob); DeleteObject(brush);
+            return;
+        }
+        default:    // Aktion: grüner Kreis
+            brush = CreateSolidBrush(RGB(40, 170, 70));
+            HGDIOBJ ob = SelectObject(dc, brush);
+            HPEN pen = CreatePen(PS_SOLID, 1, RGB(40, 170, 70));
+            HGDIOBJ op = SelectObject(dc, pen);
+            Ellipse(dc, box.left + 2, box.top + 2, box.right - 2, box.bottom - 2);
+            SelectObject(dc, ob); SelectObject(dc, op);
+            DeleteObject(brush); DeleteObject(pen);
+            return;
+    }
+    if (brush) {
+        HGDIOBJ ob = SelectObject(dc, brush);
+        Rectangle(dc, box.left + 2, box.top + 2, box.right - 2, box.bottom - 2);
+        SelectObject(dc, ob); DeleteObject(brush);
+    }
+}
+
+// B4: Owner-Draw der Seitenliste — Trigger-Icon links, Vorschautext rechts.
+void ev_draw_page_item(LPDRAWITEMSTRUCT dis) {
+    if (!dis || dis->CtlType != ODT_LISTBOX || dis->CtlID != IDEV_PAGES) return;
+    HDC dc = dis->hDC;
+    RECT rc = dis->rcItem;
+    const bool selected = (dis->itemState & ODS_SELECTED) != 0;
+    HBRUSH bg = CreateSolidBrush(selected ? GetSysColor(COLOR_HIGHLIGHT) : GetSysColor(COLOR_WINDOW));
+    FillRect(dc, &rc, bg);
+    DeleteObject(bg);
+    if (dis->itemID == static_cast<UINT>(-1) || static_cast<int>(dis->itemID) < 0) return;
+
+    int trigger = 0;
+    const JsonValue* e = ev_selected_event();
+    if (e && dis->itemData != static_cast<ULONG_PTR>(-1)) {
+        const JsonValue* page = event_page_view(*e, static_cast<size_t>(dis->itemData));
+        if (page && event_unique(*page, "trigger"))
+            trigger = event_choice_view(page->find("trigger"), EVENT_TRIGGERS, 4, 0);
+    }
+    ev_draw_trigger_icon(dc, rc.left + 3, rc.top + ((rc.bottom - rc.top) - 16) / 2, event_trigger_icon(trigger));
+
+    wchar_t text[512];
+    const LRESULT n = SendMessageW(dis->hwndItem, LB_GETTEXT, dis->itemID, reinterpret_cast<LPARAM>(text));
+    if (n == LB_ERR) return;
+    text[n < 511 ? n : 511] = L'\0';
+    SetBkMode(dc, TRANSPARENT);
+    SetTextColor(dc, selected ? GetSysColor(COLOR_HIGHLIGHTTEXT) : GetSysColor(COLOR_WINDOWTEXT));
+    RECT tr{rc.left + 24, rc.top, rc.right - 2, rc.bottom};
+    HGDIOBJ old_font = SelectObject(dc, reinterpret_cast<HFONT>(SendMessageW(dis->hwndItem, WM_GETFONT, 0, 0)));
+    DrawTextW(dc, text, -1, &tr, DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS | DT_NOPREFIX);
+    if (old_font) SelectObject(dc, old_font);
+    if (dis->itemState & ODS_FOCUS) DrawFocusRect(dc, &rc);
+}
+
 LRESULT CALLBACK event_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
     if (g.data_prompt_active) {
         const int which = msg == WM_EVENT_SELECT_EVENT ? 0 : msg == WM_EVENT_SELECT_PAGE ? 1 :
@@ -10010,14 +13034,67 @@ LRESULT CALLBACK event_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         case WM_EVENT_SELECT_EVENT: if (g_ev.select_queued[0]) ev_reconcile_selection(0); return 0;
         case WM_EVENT_SELECT_PAGE: if (g_ev.select_queued[1]) ev_reconcile_selection(1); return 0;
         case WM_EVENT_SELECT_COMMAND: if (g_ev.select_queued[2]) ev_reconcile_selection(2); return 0;
+        // B4: Seitenliste mit Trigger-Icon (Owner-Draw, Strings bleiben für Suche).
+        case WM_MEASUREITEM: {
+            LPMEASUREITEMSTRUCT mis = reinterpret_cast<LPMEASUREITEMSTRUCT>(lp);
+            if (mis && mis->CtlType == ODT_LISTBOX && mis->CtlID == IDEV_PAGES) {
+                mis->itemHeight = static_cast<UINT>(ev_page_row_height());
+                return TRUE;
+            }
+            break;
+        }
+        case WM_DRAWITEM: {
+            LPDRAWITEMSTRUCT dis = reinterpret_cast<LPDRAWITEMSTRUCT>(lp);
+            if (dis && dis->CtlType == ODT_LISTBOX && dis->CtlID == IDEV_PAGES) {
+                ev_draw_page_item(dis);
+                return TRUE;
+            }
+            break;
+        }
         case WM_COMMAND: {
             const int id = LOWORD(wp), code = HIWORD(wp);
             if (g_ev.syncing) return 0;
             if (id == IDEV_LIST && code == LBN_SELCHANGE) { ev_queue_selection(0); return 0; }
             if (id == IDEV_PAGES && code == LBN_SELCHANGE) { ev_queue_selection(1); return 0; }
             if (id == IDEV_CMDS && code == LBN_SELCHANGE) { ev_queue_selection(2); return 0; }
+            // B4: Suchfeld filtert die Befehlsliste live (Teilstring, ohne Groß/Klein).
+            if (id == IDEV_CMD_SEARCH && code == EN_CHANGE) {
+                g_ev.cmd_search = control_text(g_ev.ed_cmd_search);
+                ev_refresh_cmds();
+                return 0;
+            }
             if (id == IDEV_CETYPE && code == CBN_SELCHANGE) { ev_cmd_visibility(true); return 0; }
             if (id == IDEV_CE_SOURCE && code == CBN_SELCHANGE) { ev_cmd_visibility(); return 0; }
+            // Etappe 45: Doppelklick auf einen Befehl öffnet sein XP-Einstellfenster.
+            if (id == IDEV_CMDS && code == LBN_DBLCLK) {
+                ev_flush_queued_selections();
+                if (g_ev.sel_cmd >= 0 && static_cast<size_t>(g_ev.sel_cmd) < g_ev.refs.size()) {
+                    const EventCmdRef& r = g_ev.refs[static_cast<size_t>(g_ev.sel_cmd)];
+                    if (!r.header)
+                        open_event_command_settings(g_ev.command_before.type, g_ev.command_before, true);
+                    else if (r.insertable)
+                        open_event_command_picker();   // Etappe 46: in Zweig/Leer-Slot einfügen
+                }
+                return 0;
+            }
+            // Etappe 45: Kontextmenü (Rechtsklick) Bearbeiten/Löschen/Einfügen.
+            if (id == IDEV_CTX_EDIT) {
+                if (g_ev.sel_cmd >= 0 && static_cast<size_t>(g_ev.sel_cmd) < g_ev.refs.size() &&
+                    !g_ev.refs[static_cast<size_t>(g_ev.sel_cmd)].header)
+                    open_event_command_settings(g_ev.command_before.type, g_ev.command_before, true);
+                return 0;
+            }
+            if (id == IDEV_CTX_DEL) { ev_delete_command(); return 0; }
+            if (id == IDEV_CTX_COPY) { ev_copy_command(); return 0; }
+            if (id == IDEV_CTX_PASTE) { ev_paste_command(); return 0; }
+            // B4: Alle Befehle der aktuellen Zweig-Ebene auswählen (Kontextmenü).
+            if (id == IDEV_CTX_SELECTALL) { ev_select_all_cmds(); return 0; }
+            if (id == IDEV_CTX_INS) {
+                EventCommandForm f;
+                f.type = static_cast<int>(SendMessageW(g_ev.cb_ce_type, CB_GETCURSEL, 0, 0));
+                open_event_command_settings(f.type, f, false);
+                return 0;
+            }
             if (code != BN_CLICKED) return 0;
             if (!ev_flush_queued_selections()) return 0;
             if (id == IDEV_NEWPAGE)   { ev_new_page(); return 0; }
@@ -10029,11 +13106,46 @@ LRESULT CALLBACK event_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
             if (id == IDEV_CLOSE || id == IDCANCEL) { if (resolve_event_edits()) DestroyWindow(h); return 0; }
             if (id == IDEV_APPLY_EV) { ev_apply(true, false, EvCommandApply::None); return 0; }
             if (id == IDEV_INSERT)   { ev_insert_command(); return 0; }
+            if (id == IDEV_XP_PICK)  { open_event_command_picker(); return 0; }
             if (id == IDEV_APPLYCMD) { ev_update_command(); return 0; }
             if (id == IDEV_DELCMD)   { ev_delete_command(); return 0; }
             if (id == IDEV_UP)       { ev_move_command(-1); return 0; }
             if (id == IDEV_DOWN)     { ev_move_command(+1); return 0; }
             return 0;
+        }
+        case WM_CONTEXTMENU: {
+            // Etappe 45: Rechtsklick auf die Befehlsliste => XP-artiges Menü.
+            if (reinterpret_cast<HWND>(wp) == g_ev.list_cmds && g_ev.list_cmds) {
+                POINT pt{ GET_X_LPARAM(lp), GET_Y_LPARAM(lp) };
+                POINT cp = pt; ScreenToClient(g_ev.list_cmds, &cp);
+                const LRESULT hit = SendMessageW(g_ev.list_cmds, LB_ITEMFROMPOINT, 0, MAKELPARAM(cp.x, cp.y));
+                if (HIWORD(hit) == 0) {
+                    // B4: Rechtsklick auf einen bereits ausgewählten Befehl erhält
+                    // die Mehrfachauswahl (Löschen wirkt dann auf alle).
+                    if (SendMessageW(g_ev.list_cmds, LB_GETSEL, static_cast<WPARAM>(LOWORD(hit)), 0) <= 0) {
+                        SendMessageW(g_ev.list_cmds, LB_SETCURSEL, LOWORD(hit), 0);
+                        ev_queue_selection(2);
+                        ev_flush_queued_selections();
+                    }
+                }
+                // B4: Kopieren nur bei echtem Befehl, Einfügen nur mit Ablage.
+                const bool has_cmd = g_ev.sel_cmd >= 0 && static_cast<size_t>(g_ev.sel_cmd) < g_ev.refs.size() &&
+                                     !g_ev.refs[static_cast<size_t>(g_ev.sel_cmd)].header;
+                const bool has_clip = g.command_clipboard.is_obj();
+                HMENU menu = CreatePopupMenu();
+                AppendMenuW(menu, MF_STRING, IDEV_CTX_EDIT, L"Bearbeiten…");
+                AppendMenuW(menu, MF_STRING, IDEV_CTX_INS, L"Einfügen…");
+                AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+                AppendMenuW(menu, MF_STRING | (has_cmd ? 0 : MF_GRAYED), IDEV_CTX_COPY, L"Kopieren");
+                AppendMenuW(menu, MF_STRING | (has_clip ? 0 : MF_GRAYED), IDEV_CTX_PASTE, L"Aus Zwischenablage einfügen");
+                AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+                AppendMenuW(menu, MF_STRING, IDEV_CTX_SELECTALL, L"Alle auswählen\tStrg+A");
+                AppendMenuW(menu, MF_STRING, IDEV_CTX_DEL, L"Löschen");
+                TrackPopupMenu(menu, TPM_RIGHTBUTTON, pt.x, pt.y, 0, h, nullptr);
+                DestroyMenu(menu);
+                return 0;
+            }
+            break;
         }
         case WM_CLOSE:
             if (resolve_event_editor()) DestroyWindow(h);
@@ -10108,7 +13220,7 @@ void open_event_editor() {
 
     ev_label(L"SEITEN (höchste erfüllte gewinnt)", 12, 402, 280);
     g_ev.list_pages = ev_control(L"ListBox", nullptr,
-                                 WS_VSCROLL | WS_BORDER | LBS_NOTIFY | LBS_HASSTRINGS,
+                                 WS_VSCROLL | WS_BORDER | LBS_NOTIFY | LBS_HASSTRINGS | LBS_OWNERDRAWFIXED,
                                  12, 424, 280, 130, IDEV_PAGES);
     ev_control(L"Button", L"Neue Seite", BS_PUSHBUTTON, 12, 560, 136, 28, IDEV_NEWPAGE);
     ev_control(L"Button", L"Seite löschen", BS_PUSHBUTTON, 156, 560, 136, 28, IDEV_DELPAGE);
@@ -10191,14 +13303,23 @@ void open_event_editor() {
 
     // Befehlsliste + Formular (arbeitet auf der gewählten Seite)
     ev_control(L"Button", L"Befehle", BS_GROUPBOX, 304, 232, 684, 458, 0);
+    // B4: Suchfeld filtert die Befehlsliste (Teilstring, ohne Groß/Klein).
+    g_ev.ed_cmd_search = ev_control(L"Edit", nullptr, WS_BORDER | ES_LEFT | ES_AUTOHSCROLL,
+                                    316, 252, 660, 22, IDEV_CMD_SEARCH);
+    SendMessageW(g_ev.ed_cmd_search, EM_SETCUEBANNER, 0,
+                 reinterpret_cast<LPARAM>(L"Befehle durchsuchen (Filter)…"));
+    // B4: Mehrfachauswahl (Strg/Klick, Umschalt+Klick) für Löschen/Umsortieren.
     g_ev.list_cmds = ev_control(L"ListBox", nullptr,
-                                WS_VSCROLL | WS_BORDER | LBS_NOTIFY | LBS_HASSTRINGS,
-                                316, 252, 660, 230, IDEV_CMDS);
+                                WS_VSCROLL | WS_BORDER | LBS_NOTIFY | LBS_HASSTRINGS | LBS_EXTENDEDSEL,
+                                316, 278, 660, 204, IDEV_CMDS);
+    SetWindowSubclass(g_ev.list_cmds, ev_cmds_subclass, 1, 0);   // B4: Drag-Umsortieren
 
     ev_label(L"Befehlstyp:", 316, 494, 110);
     g_ev.cb_ce_type = ev_control(L"ComboBox", nullptr,
                                  CBS_DROPDOWNLIST | WS_VSCROLL,
-                                 424, 490, 250, 220, IDEV_CETYPE);
+                                 424, 490, 176, 220, IDEV_CETYPE);
+    // Etappe 44: XP-Befehlsauswahl mit drei Registerkarten (90 Befehle).
+    ev_control(L"Button", L"XP\u2026", BS_PUSHBUTTON, 606, 488, 64, 28, IDEV_XP_PICK);
     for (const wchar_t* t : EV_TYPE_LABELS) {
         SendMessageW(g_ev.cb_ce_type, CB_ADDSTRING, 0,
                      reinterpret_cast<LPARAM>(t));
@@ -10269,6 +13390,7 @@ void open_event_editor() {
     g_ev.view.ready = true;
     event_view_update(g_ev.view, g_ev.win);
 
+    tooltip_attach(g_ev.win);   // B9
     ShowWindow(g_ev.win, SW_SHOW);
     SetForegroundWindow(g_ev.win);
 }
@@ -10290,6 +13412,38 @@ void open_event_at(int index) {
     SetFocus(g_ev.list_events);
 }
 
+// B8: Sprung aus der F10-Problemliste zum Auslöser. Objekt -> Auswahl in der
+// Objektliste; Event -> F6 mit Seite und Oberbefehl. Funde ohne Ziel (Terrain,
+// Begegnungen, Karten-Ebene) tun nichts. open_event_at/select_object lösen
+// vorher offene Eingaben auf, damit keine unbestätigte Änderung verloren geht.
+static void pb_jump_to(const EditorIssue& is) {
+    if (is.loc.object >= 0) {
+        select_object(is.loc.object);
+        SetForegroundWindow(g.main);
+        return;
+    }
+    if (is.loc.event < 0) return;
+    open_event_at(is.loc.event);
+    if (!g_ev.win) return;
+    if (is.loc.page >= 0) g_ev.sel_page = is.loc.page;
+    g_ev.sel_cmd = -1;
+    ev_reset_cmd_search();   // ein aktiver Filter darf den Zielbefehl nicht ausblenden
+    ev_refresh();
+    if (is.loc.command >= 0) {
+        for (size_t i = 0; i < g_ev.refs.size(); ++i) {
+            const EventCmdRef& r = g_ev.refs[i];
+            if (!r.header && r.index == is.loc.command && r.path.empty()) {
+                g_ev.sel_cmd = static_cast<int>(i);
+                break;
+            }
+        }
+        ev_refresh_cmds();
+        ev_load_cmd_form();
+    }
+    SetForegroundWindow(g_ev.win);
+    SetFocus(g_ev.list_cmds);
+}
+
 void close_event_editor() {
     if (g_ev.win) DestroyWindow(g_ev.win);
 }
@@ -10309,8 +13463,208 @@ bool event_editor_focused() {
 // Etappe 34: Marker-Ziehen ist gesperrt, solange F5 auf einer Kartenkopie arbeitet.
 bool placement_dialog_open() { return g_pl.win != nullptr; }
 
+// ------------------------------------------------------------
+//  B4: Rechtsklick-Kontextmenü für Event-/NPC-Marker auf der Karte.
+//  Die Entscheidung, welche Einträge aktiv sind, liegt portabel in
+//  map_context_actions (map_interaction.h); hier nur die Win32-Umsetzung.
+// ------------------------------------------------------------
+
+// Neues Event an der getroffenen Bodenstelle (wie der Doppelklick in der
+// Ereignisebene): F6 öffnen, Hover setzen, den getesteten Weg gehen.
+void context_new_event_from_template_at(const math::Vec3& hit, EventTemplateKind kind) {
+    if (g.layer != EditorLayer::Events) return;
+    cancel_object_drag();
+    if (!event_editor_open()) open_event_editor();
+    if (!event_editor_open()) return;   // Dialog verweigert (z. B. offene Rückfrage)
+    g.hover_pos = hit;
+    g.hover_valid = true;
+    if (!ev_new_event_from_template(kind)) return;
+    status_mode((std::wstring(L"Event-Vorlage angelegt: ") + utf8_to_wide(event_template_label(kind)) +
+                 L" — im Event-Editor bearbeiten").c_str());
+}
+
+void context_new_event_at(const math::Vec3& hit) {
+    context_new_event_from_template_at(hit, EventTemplateKind::Blank);
+}
+
+// Event aus der Zwischenablage an der Bodenstelle einfügen: neue ID, freier
+// Name, Zielposition; Seiten/Befehle bleiben. Ein Undo-Schritt für alles.
+void context_paste_event_at(const math::Vec3& hit) {
+    if (!g.event_clipboard.has_value()) return;
+    if (!resolve_event_editor()) return;   // offene F6-Eingaben erst klären
+    if (!g.map_root.is_obj() || !event_unique(g.map_root, "events")) {
+        status_mode(L"events ist mehrfach vorhanden — Einfügen nicht möglich"); return;
+    }
+    JsonValue* events = g.map_root.find("events");
+    if (events && !events->is_arr()) {
+        status_mode(L"events ist keine Liste — Einfügen nicht möglich"); return;
+    }
+    const float snap = active_grid();
+    const double x = snap > 0.0f ? std::round(static_cast<double>(hit.x) / snap) * snap : hit.x;
+    const double z = snap > 0.0f ? std::round(static_cast<double>(hit.z) / snap) * snap : hit.z;
+    const int id = event_next_id(g.map_root);
+    if (id <= 0) { status_mode(L"Keine freie Event-ID gefunden"); return; }
+    const EventEdit edit = event_paste_prepare(g.event_clipboard.event, id, &g.map_root, x, z);
+    if (!edit.ok) { status_mode(L"Einfügen fehlgeschlagen — die Ablage ist ungültig"); return; }
+    push_undo("Event eingefügt");
+    if (!events) {
+        events = &g.map_root.set("events", JsonValue::make_arr());
+        g.objects = g.map_root.find("objects");
+    }
+    events->arr.push_back(edit.value);
+    g.dirty = true;
+    if (!event_editor_open()) open_event_editor();
+    if (event_editor_open()) {
+        g_ev.sel_event = static_cast<int>(events->arr.size()) - 1;
+        g_ev.sel_page = 0; g_ev.sel_cmd = -1;
+        ev_refresh();
+    }
+    update_title();
+    status_mode(L"Event aus der Zwischenablage eingefügt (Strg+Z nimmt es zurück)");
+}
+
+// Marker (Event/NPC/Schild) mit Rückfrage und einem Undo-Schritt löschen.
+void context_delete_marker(MapMarkerKind kind, std::size_t index) {
+    if (!map_marker_item(g.map_root, kind, index)) return;
+    if (!resolve_event_editor()) return;   // offene F6-Eingaben erst klären
+    if (!map_marker_item(g.map_root, kind, index)) return;   // noch vorhanden?
+    const wchar_t* what = kind == MapMarkerKind::Npc ? L"Diesen NPC/dieses Schild" : L"Dieses Event";
+    const std::wstring message = std::wstring(what) +
+        L" wirklich löschen?\r\nAuch enthaltene Befehle, Zweige und Zusatzdaten gehen verloren. Strg+Z nimmt es zurück.";
+    if (data_prompt(g.main, message.c_str(), L"Löschen bestätigen",
+                    MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2) != IDYES) return;
+    // F6 schließen, damit seine Auswahl nicht auf ein gelöschtes Event zeigt.
+    if (event_editor_open()) close_event_editor();
+    JsonValue* arr = g.map_root.find(kind == MapMarkerKind::Npc ? "npcs" : "events");
+    if (!arr || !arr->is_arr() || index >= arr->arr.size()) return;
+    push_undo("Event/NPC gelöscht");
+    arr->arr.erase(arr->arr.begin() + static_cast<std::ptrdiff_t>(index));
+    g.marker_selection = {};
+    g.dirty = true;
+    sync_object_list();
+    update_title();
+    status_mode(kind == MapMarkerKind::Npc ? L"NPC/Schild gelöscht (Strg+Z nimmt es zurück)"
+                                           : L"Event gelöscht (Strg+Z nimmt es zurück)");
+}
+
+// B2: Bearbeiten-Menü — wirkt auf den aktuell gewählten Karten-Marker (Event/
+// NPC). Ausschneiden/Kopieren/Löschen brauchen eine gültige Auswahl, Einfügen
+// eine gefüllte Ablage; die Menüeinträge werden entsprechend aktiviert.
+bool edit_selected_marker(MapMarker& out) {
+    if (g.marker_selection.kind == MapMarkerKind::None || g.marker_selection.map_epoch != g.map_epoch) return false;
+    if (!map_marker_same(g.marker_selection, g.map_root, g.marker_selection.kind, g.marker_selection.index, g.map_epoch)) return false;
+    return map_marker_read(g.map_root, g.marker_selection.kind, g.marker_selection.index, out);
+}
+
+void edit_copy_marker() {
+    MapMarker m;
+    if (!edit_selected_marker(m)) { status_mode(L"Kopieren: kein Event/NPC gewählt"); return; }
+    const JsonValue* item = map_marker_item(g.map_root, g.marker_selection.kind, g.marker_selection.index);
+    if (item && event_clipboard_copy(g.event_clipboard, *item)) {
+        g.area_clipboard.clear(); // die zuletzt kopierte Auswahl hat Vorrang
+        status_mode(L"Event/NPC kopiert — Einfügen über Bearbeiten oder Rechtsklick");
+    }
+}
+
+void edit_cut_marker() {
+    MapMarker m;
+    if (!edit_selected_marker(m)) { status_mode(L"Ausschneiden: kein Event/NPC gewählt"); return; }
+    const JsonValue* item = map_marker_item(g.map_root, g.marker_selection.kind, g.marker_selection.index);
+    if (!item || !event_clipboard_copy(g.event_clipboard, *item)) return;
+    g.area_clipboard.clear();
+    context_delete_marker(g.marker_selection.kind, g.marker_selection.index);
+}
+
+void edit_paste_marker() {
+    if (!g.event_clipboard.has_value()) { status_mode(L"Einfügen: Zwischenablage leer"); return; }
+    math::Vec3 hit = g.hover_valid ? g.hover_pos : math::Vec3{0, 0, 0};
+    MapMarker m;
+    if (!g.hover_valid && edit_selected_marker(m))
+        hit = math::Vec3{static_cast<float>(m.x), 0, static_cast<float>(m.z)};
+    context_paste_event_at(hit);
+}
+
+void edit_delete_marker() {
+    MapMarker m;
+    if (!edit_selected_marker(m)) { status_mode(L"Löschen: kein Event/NPC gewählt"); return; }
+    context_delete_marker(g.marker_selection.kind, g.marker_selection.index);
+}
+
+// B2: Aktivierung der Bearbeiten-Einträge beim Öffnen des Menüs.
+void edit_menu_update() {
+    if (!g.menu_edit) return;
+    MapMarker m;
+    const bool has_sel = edit_selected_marker(m) || !g.area_selection.empty();
+    const bool has_clip = g.event_clipboard.has_value() || g.area_clipboard.has_value();
+    EnableMenuItem(g.menu_edit, ID_MENU_EDIT_UNDO, MF_BYCOMMAND | (g.undo.undo.empty() ? MF_GRAYED : MF_ENABLED));
+    EnableMenuItem(g.menu_edit, ID_MENU_EDIT_REDO, MF_BYCOMMAND | (g.undo.redo.empty() ? MF_GRAYED : MF_ENABLED));
+    EnableMenuItem(g.menu_edit, ID_MENU_EDIT_CUT, MF_BYCOMMAND | (has_sel ? MF_ENABLED : MF_GRAYED));
+    EnableMenuItem(g.menu_edit, ID_MENU_EDIT_COPY, MF_BYCOMMAND | (has_sel ? MF_ENABLED : MF_GRAYED));
+    EnableMenuItem(g.menu_edit, ID_MENU_EDIT_PASTE, MF_BYCOMMAND | (has_clip ? MF_ENABLED : MF_GRAYED));
+    EnableMenuItem(g.menu_edit, ID_MENU_EDIT_DELETE, MF_BYCOMMAND | (has_sel ? MF_ENABLED : MF_GRAYED));
+}
+
+void show_marker_context(HWND h, POINT screen, const MapMarker* marker, bool ground, const math::Vec3& hit) {
+    if (!g.ctx_event || g.data_prompt_active || g.props_dlg) return;
+    MapMarkerSelection sel;
+    if (marker) {
+        sel = map_marker_select(g.map_root, marker->kind, marker->index, g.map_epoch);
+        g.marker_selection = sel;
+    }
+    MapContextState st;
+    st.marker_hit = marker != nullptr;
+    st.marker_is_event = marker && marker->kind == MapMarkerKind::Event;
+    st.ground = ground;
+    st.events_layer = g.layer == EditorLayer::Events;
+    st.clipboard_has_event = g.event_clipboard.has_value();
+    const MapContextActions a = map_context_actions(st);
+    EnableMenuItem(g.ctx_event, ID_CTX_EDIT, MF_BYCOMMAND | (a.edit ? MF_ENABLED : MF_GRAYED));
+    EnableMenuItem(g.ctx_event, ID_CTX_COPY, MF_BYCOMMAND | (a.copy ? MF_ENABLED : MF_GRAYED));
+    EnableMenuItem(g.ctx_event, ID_CTX_DEL, MF_BYCOMMAND | (a.del ? MF_ENABLED : MF_GRAYED));
+    EnableMenuItem(g.ctx_event, ID_CTX_NEW, MF_BYCOMMAND | (a.neu ? MF_ENABLED : MF_GRAYED));
+    for (int template_id = 0; template_id < 4; ++template_id)
+        EnableMenuItem(g.ctx_event, ID_CTX_TEMPLATE_BASE + template_id,
+                       MF_BYCOMMAND | (a.neu ? MF_ENABLED : MF_GRAYED));
+    EnableMenuItem(g.ctx_event, ID_CTX_PASTE, MF_BYCOMMAND | (a.paste ? MF_ENABLED : MF_GRAYED));
+    EnableMenuItem(g.ctx_event, ID_CTX_PLAYER_START, MF_BYCOMMAND | (a.start ? MF_ENABLED : MF_GRAYED));
+    const std::uint64_t epoch = g.map_epoch, project = g.project_epoch;
+    const UINT cmd = TrackPopupMenu(g.ctx_event, TPM_RIGHTBUTTON | TPM_RETURNCMD | TPM_NONOTIFY,
+                                    screen.x, screen.y, 0, g.main, nullptr);
+    if (!cmd || epoch != g.map_epoch || project != g.project_epoch || g.data_prompt_active || g.props_dlg) return;
+    // Marker-Aktionen prüfen das Ziel nach der Menü-Auswahl erneut (die Karte
+    // kann sich während des Menüs geändert haben).
+    if (cmd == ID_CTX_EDIT || cmd == ID_CTX_COPY || cmd == ID_CTX_DEL) {
+        if (!marker || !map_marker_same(sel, g.map_root, marker->kind, marker->index, g.map_epoch)) return;
+    }
+    if (cmd == ID_CTX_EDIT) {
+        open_marker_editor(marker->kind == MapMarkerKind::Npc ? EventNpcKind::Npc : EventNpcKind::Event,
+                           marker->index);
+    } else if (cmd == ID_CTX_COPY) {
+        const JsonValue* item = map_marker_item(g.map_root, marker->kind, marker->index);
+        if (item && event_clipboard_copy(g.event_clipboard, *item)) {
+            g.area_clipboard.clear();
+            status_mode(L"Event kopiert — Rechtsklick auf freien Boden zum Einfügen");
+        }
+    } else if (cmd == ID_CTX_DEL) {
+        context_delete_marker(marker->kind, marker->index);
+    } else if (cmd == ID_CTX_NEW && ground) {
+        context_new_event_at(hit);
+    } else if (cmd >= ID_CTX_TEMPLATE_BASE && cmd < ID_CTX_TEMPLATE_BASE + 4 && ground) {
+        context_new_event_from_template_at(hit,
+            static_cast<EventTemplateKind>(static_cast<int>(cmd - ID_CTX_TEMPLATE_BASE) + 1));
+    } else if (cmd == ID_CTX_PASTE && ground) {
+        context_paste_event_at(hit);
+    } else if (cmd == ID_CTX_PLAYER_START && ground) {
+        set_project_start_at(hit);
+    }
+}
+
 // RGSS-/Ruby-Projektscripts, Zeilennummern und sichere Dateitransaktionen.
 #include "editor/script_dialog_win.h"
+// B6: Trefferliste der globalen Suche — braucht g_sc und sc_jump_to_hit.
+#include "editor/script_search_win.h"
+// B8: Backtrace-Fenster — braucht g_sc, sc_show_script, sc_mark_error_line.
+#include "editor/script_backtrace_win.h"
 
 // ============================================================================
 //  Etappe 17f: Materialbase + Import-Dialog (moduslos)
@@ -10472,7 +13826,7 @@ void ma_set_object_material(std::string material) {
             L"Objekt-Material", MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2) != IDYES) return;
     if (edit.changed) {
         cancel_object_drag();
-        push_undo();
+        push_undo("Objekt-Material geändert");
         g.objects->arr[static_cast<size_t>(g.sel_obj)] = std::move(edit.value);
         g.dirty = true;
         sync_object_list();
@@ -10683,6 +14037,7 @@ void open_material_dialog() {
     if (g_md.sel.empty() && !g.tex_names.empty()) g_md.sel = g.tex_names.front();
     ma_refresh_list();
     if (!g_material_error.empty()) ma_status(g_material_error);
+    tooltip_attach(g_md.win);   // B9
     ShowWindow(g_md.win, SW_SHOW);
     SetForegroundWindow(g_md.win);
 }
@@ -10698,119 +14053,66 @@ bool material_editor_focused() {
 }
 
 // ============================================================================
-//  Etappe 17g, 19k.1: Datenbank-Dialog (Helden / Items / Gegner / Truppen)
+//  Etappe 17g, 19k.1, 41: Datenbank-Dialog (F9) wie RPG Maker XP
 //
-//  Bearbeitet projekte/<name>/data/database.json
-//  ({"gold","actors","items","enemies","troops"}).
-//  Das Spiel liest sie via Database.database und baut daraus die Party
-//  (Party.setup) und die Kämpfe (Battle.start, Etappe 19i); Gold/Inventar
-//  wandern mit den Spielständen.
-//  Vier Reiter-Umschalter oben + eine Liste links + Formular rechts.
-//  Das Formular ist feldgesteuert (DB_FIELDS_*): pro Reiter eine Tabelle aus
-//  JSON-Schlüssel, Beschriftung, Zahlen-Flag und Präzision. Neue Felder
-//  brauchen nur einen Tabellen-Eintrag (Platz: DB_MAX_ROWS Zeilen).
-//  tools/sync_test.rb prüft die Tabellen gegen die echte database.json.
+//  Bearbeitet projekte/<name>/data/database.json. Das Spiel liest sie via
+//  Database.database und baut daraus die Party (Party.setup) und die Kämpfe
+//  (Battle.start); Gold/Inventar wandern mit den Spielständen.
+//
+//  Seit Etappe 41 hat der Dialog alle 13 XP-Register in XP-Reihenfolge als
+//  echte Registerkarten (SysTabControl32, mehrzeilig bei wenig Platz):
+//  Helden, Klassen, Fertigkeiten, Items, Waffen, Rüstungen, Gegner, Truppen,
+//  Zustände, Animationen, Tilesets, Gem. Events, System.
+//  Felder, Auswahlwerte und Vorgaben stehen portabel in database_catalog.h,
+//  die Geometrie in database_layout.h. "System" ist wie in XP ein einzelner
+//  Datensatz statt einer Liste. Register ohne Engine-Wirkung sagen das in
+//  der Hinweiszeile; ihre Daten bleiben trotzdem vollständig erhalten.
+//  tools/sync_test.rb prüft den Katalog gegen die echte database.json.
 // ============================================================================
 enum {
-    IDDB_LIST     = 8001,   // Eintrags-Liste (alle Reiter)
-    IDDB_TAB_H    = 8010,   // Umschalter: Helden
-    IDDB_TAB_I    = 8011,   // Umschalter: Items
-    IDDB_GOLD     = 8012,   // Gold-Edit
-    IDDB_TAB_E    = 8013,   // Umschalter: Gegner (19k.1)
-    IDDB_TAB_T    = 8014,   // Umschalter: Truppen (19k.1)
-    IDDB_F1       = 8020,   // Formularfelder 1..13 (IDDB_F1 + Zeile)
+    IDDB_LIST     = 8001,   // Eintrags-Liste (alle Register außer System)
+    IDDB_TABS     = 8002,   // Registerkarten (13 Bereiche)
+    IDDB_GOLD     = 8012,   // Startgold (Wurzelfeld, unabhängig vom Register)
+    IDDB_F1       = 8020,   // Formularfelder (IDDB_F1 + Zeile)
     IDDB_NEW      = 8050,
     IDDB_DEL      = 8051,
     IDDB_SAVE     = 8052,
     IDDB_RELOAD   = 8053,
     IDDB_CLOSE    = 8054,
     IDDB_STATUS   = 8055,
-    IDDB_L1       = 8060,   // Labels 1..13 (IDDB_L1 + Zeile)
+    IDDB_MAX      = 8056,   // B5: „Change Maximum" (Listenlänge setzen)
+    IDDB_CTX_NEW  = 8057,   // B5: Kontextmenü der Eintrags-Liste (Neu)
+    IDDB_CTX_DEL  = 8058,   // B5: Kontextmenü (Löschen)
+    IDDB_CTX_COPY = 8059,   // B5: Kontextmenü (Kopieren/Duplizieren)
+    IDDB_L1       = 8060,   // Labels (IDDB_L1 + Zeile)
+    IDDB_INFO     = 8080,   // Registerkopf (Name, Anzahl, Engine-Stand)
+    IDDB_HINT     = 8081,   // Hinweis zum Register
+    IDDB_BIG      = 8082,   // großes JSON-Feld (Befehle gemeinsamer Events)
+    IDDB_BIGLBL   = 8083,
 };
 
-constexpr int DB_MAX_ROWS = 13;   // Gegner brauchen 12 Felder, eine Zeile Luft
-
-// Ein Formularfeld: JSON-Schlüssel, Beschriftung, Zahl (sonst Text),
-// Nachkommastellen. Sonderfall Truppen-"enemies": Array aus Gegner-IDs,
-// im Edit komma-getrennt (siehe database_form.h).
-struct DbField {
-    const char*    key;
-    const wchar_t* label;
-    bool           num;
-    int            prec;
-};
-
-const DbField DB_FIELDS_ACTOR[9] = {
-    { "id",    L"ID",       false, 0 },
-    { "name",  L"Name",     false, 0 },
-    { "class", L"Klasse",   false, 0 },
-    { "hp",    L"HP (max)", true,  0 },
-    { "mp",    L"MP (max)", true,  0 },
-    { "atk",   L"ATK",      true,  0 },
-    { "def",   L"DEF",      true,  0 },
-    { "spi",   L"SPI",      true,  0 },
-    { "agi",   L"AGI",      true,  0 },
-};
-const DbField DB_FIELDS_ITEM[7] = {
-    { "id",    L"ID",                          false, 0 },
-    { "name",  L"Name",                        false, 0 },
-    { "kind",  L"Art (heal/mana/quest/money)", false, 0 },
-    { "power", L"Stärke",                      true,  0 },
-    { "price", L"Preis",                       true,  0 },
-    { "start", L"Startmenge",                  true,  0 },
-    { "desc",  L"Beschreibung",                false, 0 },
-};
-const DbField DB_FIELDS_ENEMY[12] = {
-    { "id",        L"ID",                           false, 0 },
-    { "name",      L"Name",                         false, 0 },
-    { "hp",        L"HP",                           true,  0 },
-    { "mp",        L"MP",                           true,  0 },
-    { "atk",       L"ATK",                          true,  0 },
-    { "def",       L"DEF",                          true,  0 },
-    { "spi",       L"SPI",                          true,  0 },
-    { "agi",       L"AGI",                          true,  0 },
-    { "exp",       L"Exp (Belohnung)",              true,  0 },
-    { "gold",      L"Gold (Beute)",                 true,  0 },
-    { "drop",      L"Drop (Item-ID, leer = keins)", false, 0 },
-    { "drop_rate", L"Drop-Chance (0..1)",           true,  2 },
-};
-const DbField DB_FIELDS_TROOP[4] = {
-    { "id",      L"ID",                           false, 0 },
-    { "name",    L"Name",                         false, 0 },
-    { "enemies", L"Gegner (IDs, komma-getrennt)", false, 0 },
-    { "desc",    L"Beschreibung",                 false, 0 },
-};
-
-// Reiter -> Feldtabelle. 0 = Helden, 1 = Items, 2 = Gegner, 3 = Truppen.
-const DbField* db_fields(int tab, int& count) {
-    switch (tab) {
-        case 1:  count = 7;  return DB_FIELDS_ITEM;
-        case 2:  count = 12; return DB_FIELDS_ENEMY;
-        case 3:  count = 4;  return DB_FIELDS_TROOP;
-        default: count = 9;  return DB_FIELDS_ACTOR;
-    }
-}
-
-// Reiter -> Schlüssel des JSON-Arrays in database.json.
-const char* db_tab_key(int tab) {
-    switch (tab) {
-        case 1:  return "items";
-        case 2:  return "enemies";
-        case 3:  return "troops";
-        default: return "actors";
-    }
-}
+constexpr int DB_MAX_ROWS = DATABASE_FORM_FIELDS;   // 16 Felder in zwei Spalten
 
 struct DatabaseDlgState {
     HWND win = nullptr;
+    HWND tabs = nullptr;
     HWND list = nullptr;
     HWND ed_gold = nullptr;
-    HWND ed[DB_MAX_ROWS] = {};    // Formularfelder
+    HWND ed[DB_MAX_ROWS] = {};    // Formularfelder (Text/Zahl/IDs)
+    HWND cb[DB_MAX_ROWS] = {};    // B5: Dropdown für Auswahlfelder (Choice)
+    bool field_choice[DB_MAX_ROWS] = {};   // Zeile ist ein Auswahlfeld -> cb statt ed
     HWND lbl[DB_MAX_ROWS] = {};   // zugehörige Labels
+    HWND big = nullptr;           // JSON-Mehrzeiler
+    HWND lbl_big = nullptr;
+    HWND lbl_info = nullptr;
+    HWND lbl_hint = nullptr;
     HWND lbl_status = nullptr;
     JsonValue root;      // komplette database.json
-    int  tab = 0;        // 0 Helden, 1 Items, 2 Gegner, 3 Truppen
+    // B5: Zusatzregister Schalter/Variablen (999 Nummern, nur Namen).
+    NumberedRegistry switches, variables;
+    int  tab = 0;        // Registerindex (Reihenfolge wie XP, dann Schalter/Variablen)
     int  sel = -1;
+    int  big_row = -1;   // Zeile des JSON-Felds im aktuellen Register
     bool dirty = false;
     bool syncing = false;
     DatabaseForm before;
@@ -10819,6 +14121,11 @@ struct DatabaseDlgState {
     bool hint_active = false;
     bool disk_present = false;
     std::string disk_text;   // Originalbytes für Konfliktprüfung beim Speichern
+    // B9: Undo/Redo im Dialog. Der Schnappschuss hält auch die Schalter- und
+    // Variablen-Namen, die erst beim Speichern ins JSON wandern.
+    UndoHistory undo;
+    // B5: Scroll-/Resize-Ausschnitt wie beim F6-Fenster (event_view_win.h).
+    rune::editor::EventViewState view;
 };
 
 static DatabaseDlgState g_db;
@@ -10827,7 +14134,25 @@ std::string db_path() {
     return g.project_dir + "\\database.json";
 }
 
-// Das bloße Öffnen/Wechseln eines Reiters darf fehlende oder fehlerhafte
+// Register -> Schlüssel in database.json (Liste oder beim System ein Objekt).
+const char* db_tab_key(int tab) {
+    if (database_numbered_tab(tab)) return database_numbered_key(tab);
+    return database_area(tab).key;
+}
+
+bool db_is_object_area() {
+    return database_area(g_db.tab).kind == DatabaseAreaKind::Object;
+}
+
+// B5: Schalter/Variablen haben eine feste Nummernliste (1..999) und pflegen nur
+// Namen. Sie nutzen nicht den Eintrags-/ID-Pfad der zwölf XP-Listen.
+bool db_is_numbered_area() { return database_numbered_tab(g_db.tab); }
+
+NumberedRegistry& db_numbered() {
+    return g_db.tab == DB_TAB_VARIABLES ? g_db.variables : g_db.switches;
+}
+
+// Das bloße Öffnen/Wechseln eines Registers darf fehlende oder fehlerhafte
 // Sammlungen nicht durch leere Listen ersetzen.
 JsonValue* db_array(const char* key) {
     JsonValue* a = g_db.root.find(key);
@@ -10835,23 +14160,26 @@ JsonValue* db_array(const char* key) {
 }
 
 JsonValue* db_entry() {
+    // B5: Schalter/Variablen haben keinen JSON-Eintrag; sie pflegen nur Namen.
+    if (db_is_numbered_area()) return nullptr;
+    // System ist ein einzelnes Objekt; es gibt keine Auswahl und keine Liste.
+    if (db_is_object_area()) return g_db.root.find(db_tab_key(g_db.tab));
     JsonValue* a = db_array(db_tab_key(g_db.tab));
     if (!a || g_db.sel < 0 || static_cast<size_t>(g_db.sel) >= a->arr.size()) return nullptr;
     return &a->arr[static_cast<size_t>(g_db.sel)];
 }
 
 std::vector<DatabaseFieldSpec> db_specs() {
-    int count = 0;
-    const DbField* fields = db_fields(g_db.tab, count);
-    std::vector<DatabaseFieldSpec> result;
-    for (int i = 0; i < count; ++i) {
-        const DbField& f = fields[i];
-        const DatabaseFieldKind kind = std::strcmp(f.key, "enemies") == 0 ? DatabaseFieldKind::IdList
-            : !f.num ? DatabaseFieldKind::Text
-            : f.prec == 0 ? DatabaseFieldKind::Integer : DatabaseFieldKind::Decimal;
-        result.push_back({f.key, kind});
-    }
-    return result;
+    // B5: nummerierte Register haben genau ein Feld — den Namen der Nummer.
+    if (db_is_numbered_area()) return { database_text("name", "Name") };
+    return database_area_fields(g_db.tab);
+}
+
+// Zeile des großen JSON-Felds (-1, wenn das Register keines hat).
+int db_big_row(const std::vector<DatabaseFieldSpec>& specs) {
+    for (size_t i = 0; i < specs.size(); ++i)
+        if (specs[i].kind == DatabaseFieldKind::Json) return static_cast<int>(i);
+    return -1;
 }
 
 std::string db_text(HWND control) { return control_text(control); }
@@ -10891,56 +14219,192 @@ bool db_load() {
     }
     // Eine noch nicht vorhandene Datei entsteht erst durch explizites Speichern.
     g_db.root = std::move(loaded);
+    // B5: Schalter/Variablen-Namen mitladen (fehlende Schlüssel => leer).
+    g_db.switches = NumberedRegistry::from_json(g_db.root.find("switches"));
+    g_db.variables = NumberedRegistry::from_json(g_db.root.find("variables"));
     g_db.disk_present = snapshot.present;
     g_db.disk_text = std::move(snapshot.bytes);
     g_db.dirty = false;
+    undo_history_clear(g_db.undo);   // B9: neuer Stand, neuer Verlauf
     return true;
 }
 
-// Formular je Reiter beschriften (Feldanzahl sichtbar, Rest versteckt).
-void db_form_layout() {
-    int count = 0;
-    const DbField* fields = db_fields(g_db.tab, count);
-    for (int i = 0; i < DB_MAX_ROWS; ++i) {
-        const bool used = i < count;
-        ShowWindow(g_db.lbl[i], used ? SW_SHOW : SW_HIDE);
-        ShowWindow(g_db.ed[i], used ? SW_SHOW : SW_HIDE);
-        EnableWindow(g_db.ed[i], used ? TRUE : FALSE);
-        if (used) SetWindowTextW(g_db.lbl[i], fields[i].label);
+// Ein Steuerelement an seine 96-DPI-Position setzen (Layout ist portabel).
+// B5: Die Position wird im Ausschnitt gemerkt; db_form_layout wendet sie am
+// Ende gesammelt an (ein Rutsch statt vieler einzelner SetWindowPos-Aufrufe).
+void db_place(HWND control, const DatabaseRect& rect) {
+    if (!control) return;
+    for (EventViewControl& eintrag : g_db.view.controls) {
+        if (eintrag.window != control) continue;
+        eintrag.x = rect.x;
+        eintrag.y = rect.y;
+        eintrag.width = rect.w;
+        eintrag.height = rect.h;
+        return;
     }
+}
+
+// Alle Kinder an ihre gemerkte Position bringen und die Scrollleisten stellen.
+void db_layout_apply() {
+    if (!g_db.win) return;
+    event_view_update(g_db.view, g_db.win, true);
+}
+
+void db_show(HWND control, bool visible) {
+    if (control) ShowWindow(control, visible ? SW_SHOW : SW_HIDE);
+}
+
+// B5: Auswahlfelder (Choice) nutzen ein editierbares Dropdown (CBS_DROPDOWN).
+// Der Edit-Teil bleibt wie ein Edit-Feld lesbar/schreibbar, deshalb läuft der
+// gesamte Textfluss (db_text/ev_set_text/field_editable) unverändert weiter.
+HWND db_field_ctl(int i) {
+    return g_db.field_choice[i] && g_db.cb[i] ? g_db.cb[i] : g_db.ed[i];
+}
+
+// Dropdown-Liste mit den erlaubten Werten füllen. Der aktuelle Text steht im
+// Edit-Teil (auch ein unbekannter Altwert bleibt so erhalten); die Liste bietet
+// nur gültige Werte zur Auswahl.
+void db_combo_fill(HWND cb, const std::vector<std::string>& choices) {
+    if (!cb) return;
+    SendMessageW(cb, CB_RESETCONTENT, 0, 0);
+    for (const std::string& c : choices) {
+        const std::wstring w = utf8_to_wide(c);
+        SendMessageW(cb, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(w.c_str()));
+    }
+}
+
+// Formular je Register beschriften und platzieren. Das JSON-Feld bekommt
+// die große Fläche unter den Spalten, alle anderen Felder zwei Spalten.
+void db_form_layout() {
+    const std::vector<DatabaseFieldSpec> specs = db_specs();
+    g_db.big_row = db_big_row(specs);
+    const bool object_area = db_is_object_area();
+    const int small_count = static_cast<int>(specs.size()) - (g_db.big_row >= 0 ? 1 : 0);
+    const DatabaseLayout layout = database_layout(small_count, g_db.big_row >= 0, !object_area);
+
+    int slot = 0;
+    for (int i = 0; i < DB_MAX_ROWS; ++i) {
+        const bool used = static_cast<size_t>(i) < specs.size() && i != g_db.big_row;
+        if (!used) {
+            db_show(g_db.lbl[i], false);
+            db_show(g_db.ed[i], false);
+            db_show(g_db.cb[i], false);
+            EnableWindow(g_db.ed[i], FALSE);
+            EnableWindow(g_db.cb[i], FALSE);
+            g_db.field_choice[i] = false;
+            continue;
+        }
+        const DatabaseFieldSpec& spec = specs[static_cast<size_t>(i)];
+        const bool choice = spec.kind == DatabaseFieldKind::Choice && !spec.choices.empty();
+        g_db.field_choice[i] = choice;
+        const DatabaseRect& label_rect = layout.label[slot];
+        const DatabaseRect& field_rect = layout.field[slot];
+        db_place(g_db.lbl[i], label_rect);
+        // B5: Auswahlfelder als Dropdown. Die aufgeklappte Liste braucht mehr
+        // Höhe; der Edit-Teil bleibt oben an der Feldposition.
+        const DatabaseRect combo_rect{ field_rect.x, field_rect.y, field_rect.w, field_rect.h + 132 };
+        db_place(g_db.ed[i], field_rect);
+        db_place(g_db.cb[i], combo_rect);
+        db_show(g_db.lbl[i], true);
+        db_show(g_db.ed[i], !choice);
+        db_show(g_db.cb[i], choice);
+        if (choice) db_combo_fill(g_db.cb[i], spec.choices);
+        // Die Werteliste steckt jetzt im Dropdown, nicht mehr in der Beschriftung.
+        SetWindowTextW(g_db.lbl[i], utf8_to_wide(spec.label ? spec.label : spec.key).c_str());
+        ++slot;
+    }
+
+    // Großes JSON-Feld: nur ein Register hat es (Befehle gemeinsamer Events).
+    const bool big_used = g_db.big_row >= 0;
+    db_show(g_db.lbl_big, big_used);
+    db_show(g_db.big, big_used);
+    if (big_used) {
+        const DatabaseFieldSpec& spec = specs[static_cast<size_t>(g_db.big_row)];
+        SetWindowTextW(g_db.lbl_big, utf8_to_wide(spec.label ? spec.label : spec.key).c_str());
+        db_place(g_db.lbl_big, layout.big_label);
+        db_place(g_db.big, layout.big);
+    }
+
+    db_place(g_db.lbl_hint, layout.hint);
+    const bool numbered = db_is_numbered_area();
+    std::wstring hint;
+    if (numbered) {
+        // B5: Schalter/Variablen — feste Nummernliste, der Name ist die Adresse.
+        hint = utf8_to_wide(database_numbered_hint(g_db.tab));
+        hint += L"\r\nEngine: Das Spiel liest diese Namen.";
+        hint += L"\r\nFeste Nummern 1..999: kein Neu/Löschen/Kopieren. Leerer Name = unbenannt.";
+    } else {
+        const DatabaseArea& area = database_area(g_db.tab);
+        hint = utf8_to_wide(area.hint);
+        hint += L"\r\n";
+        hint += area.engine == DatabaseEngineState::Wired
+            ? L"Engine: Das Spiel liest diese Daten."
+            : L"Engine: noch ohne Wirkung - Daten werden vorbereitet und vollständig gespeichert.";
+        if (object_area)
+            hint += L"\r\nSystem ist ein einzelner Datensatz: keine Liste, kein Neu/Löschen.";
+    }
+    SetWindowTextW(g_db.lbl_hint, hint.c_str());
+
+    // System hat keine Liste; die Knöpfe bleiben sichtbar, aber gesperrt.
+    // B5: nummerierte Register haben eine feste Größe — Neu/Löschen/Anzahl gesperrt.
+    const BOOL list_ok = object_area ? FALSE : TRUE;
+    const BOOL size_ok = (object_area || numbered) ? FALSE : TRUE;
+    db_show(g_db.list, !object_area);
+    EnableWindow(g_db.list, list_ok);
+    EnableWindow(GetDlgItem(g_db.win, IDDB_NEW), size_ok);
+    EnableWindow(GetDlgItem(g_db.win, IDDB_DEL), size_ok);
+    EnableWindow(GetDlgItem(g_db.win, IDDB_MAX), size_ok);
+    db_layout_apply();   // B5: neue Positionen setzen und Scrollleisten stellen
+}
+
+// Kopfzeile: Registername, Anzahl Einträge, Speicherstand.
+void db_refresh_info() {
+    if (!g_db.lbl_info) return;
+    // B5: Schalter/Variablen — feste 999 Nummern, davon N benannt.
+    if (db_is_numbered_area()) {
+        std::wstring text = utf8_to_wide(database_numbered_label(g_db.tab));
+        text += L" - " + std::to_wstring(EC_NUMBERED_MAX) + L" Nummern, " +
+                std::to_wstring(database_numbered_named_count(db_numbered())) + L" benannt";
+        SetWindowTextW(g_db.lbl_info, text.c_str());
+        return;
+    }
+    const DatabaseArea& area = database_area(g_db.tab);
+    std::wstring text = utf8_to_wide(area.label);
+    if (db_is_object_area()) {
+        const JsonValue* entry = g_db.root.find(area.key);
+        text += entry && entry->is_obj() ? L" - ein Datensatz"
+              : entry ? L" - ungültiger Datensatz" : L" - noch nicht angelegt";
+    } else {
+        const JsonValue* array = db_array(area.key);
+        text += L" - " + std::to_wstring(array ? array->arr.size() : 0) + L" Einträge";
+        if (!array && g_db.root.find(area.key)) text += L" (keine Liste!)";
+    }
+    SetWindowTextW(g_db.lbl_info, text.c_str());
 }
 
 void db_refresh_lists() {
     if (!g_db.win) return;
     SendMessageW(g_db.list, LB_RESETCONTENT, 0, 0);
+    // B5: Schalter/Variablen — alle 999 Nummern, Auswahl ist die Nummer-1.
+    if (db_is_numbered_area()) {
+        const NumberedRegistry& reg = db_numbered();
+        if (g_db.sel < 0 || g_db.sel >= EC_NUMBERED_MAX) g_db.sel = 0;
+        for (int n = 1; n <= EC_NUMBERED_MAX; ++n) {
+            const std::wstring label = utf8_to_wide(reg.label(n));
+            const int idx = static_cast<int>(SendMessageW(
+                g_db.list, LB_ADDSTRING, 0, reinterpret_cast<LPARAM>(label.c_str())));
+            if (idx >= 0) SendMessageW(g_db.list, LB_SETITEMDATA, idx, static_cast<LPARAM>(n - 1));
+        }
+        SendMessageW(g_db.list, LB_SETCURSEL, static_cast<WPARAM>(g_db.sel), 0);
+        return;
+    }
+    if (db_is_object_area()) { g_db.sel = -1; return; }
     const JsonValue* arr = db_array(db_tab_key(g_db.tab));
     if (!arr) { g_db.sel = -1; return; }
     int selected_row = -1;
     for (int i = 0; i < static_cast<int>(arr->arr.size()); ++i) {
-        const JsonValue& e = arr->arr[static_cast<size_t>(i)];
-        std::wstring label = std::to_wstring(i + 1) + L". ";
-        if (!e.is_obj()) {
-            label += L"[ungültiger Eintrag]";
-        } else {
-            label += utf8_to_wide(ev_str_of(e, "name", "?"));
-            switch (g_db.tab) {
-                case 1:
-                    label += L"  [" + utf8_to_wide(ev_str_of(e, "kind", "-")) + L"]";
-                    break;
-                case 2:
-                    label += L"  (HP " + utf8_to_wide(database_number_text(e.find("hp"))) + L")";
-                    break;
-                case 3: {
-                    const JsonValue* en = e.find("enemies");
-                    const size_t n = en && en->is_arr() ? en->arr.size() : 0;
-                    label += L"  (" + std::to_wstring(n) + L" Gegner)";
-                    break;
-                }
-                default:
-                    label += L" (" + utf8_to_wide(ev_str_of(e, "class", "-")) + L")";
-                    break;
-            }
-        }
+        const std::wstring label = utf8_to_wide(
+            database_list_label(g_db.tab, i, arr->arr[static_cast<size_t>(i)]));
         const int idx = static_cast<int>(SendMessageW(
             g_db.list, LB_ADDSTRING, 0, reinterpret_cast<LPARAM>(label.c_str())));
         if (idx >= 0) {
@@ -10953,24 +14417,51 @@ void db_refresh_lists() {
     else g_db.sel = -1;
 }
 
+// Ein Mehrzeiler zeigt CRLF; zurück gelesen wird wieder LF. Nur wenn die
+// Anzeige den Wert verlustfrei wiedergibt, darf das Feld bearbeitet werden.
+void db_set_big_text(const std::string& text) {
+    SetWindowTextW(g_db.big, utf8_to_wide(event_multiline_view(text)).c_str());
+}
+
+std::string db_big_text() {
+    return database_lines_lf(control_text(g_db.big));
+}
+
 void db_refresh_fields() {
     if (!g_db.win) return;
     const bool was_syncing = g_db.syncing;
     g_db.syncing = true;
     const std::vector<DatabaseFieldSpec> specs = db_specs();
     const JsonValue* entry = db_entry();
-    const bool valid = entry && entry->is_obj();
+    // Beim System darf ein fehlendes oder kaputtes Objekt neu gefüllt werden;
+    // database_system_prepare fragt vorher, ob Altdaten ersetzt werden.
+    // B5: Schalter/Variablen haben keinen JSON-Eintrag — ihr Name kommt aus dem
+    // Nummernregister und ist immer bearbeitbar.
+    const bool numbered = db_is_numbered_area();
+    const bool valid = numbered || db_is_object_area() || (entry && entry->is_obj());
     g_db.before = database_form_read(g_db.root, entry, specs);
+    if (numbered && !g_db.before.fields.empty())
+        g_db.before.fields[0] = db_numbered().name_of(g_db.sel + 1);
     bool protected_field = false;
     for (int i = 0; i < DB_MAX_ROWS; ++i) {
         const bool used = static_cast<size_t>(i) < specs.size();
         const std::string text = used ? g_db.before.fields[static_cast<size_t>(i)] : std::string();
-        ev_set_text(g_db.ed[i], text);
-        g_db.field_editable[i] = valid && used && database_single_line(text) && db_text(g_db.ed[i]) == text;
+        if (used && i == g_db.big_row) {
+            db_set_big_text(text);
+            const JsonValue* value = entry && entry->is_obj() ? entry->find(specs[static_cast<size_t>(i)].key) : nullptr;
+            g_db.field_editable[i] = database_json_representable(value) && db_big_text() == text;
+            if (!g_db.field_editable[i]) protected_field = true;
+            EnableWindow(g_db.big, g_db.field_editable[i] ? TRUE : FALSE);
+            continue;
+        }
+        HWND field = db_field_ctl(i);   // B5: Dropdown für Choice, sonst Edit
+        ev_set_text(field, text);
+        g_db.field_editable[i] = valid && used && database_single_line(text) && db_text(field) == text;
         if (valid && used && !g_db.field_editable[i]) protected_field = true;
-        EnableWindow(g_db.ed[i], g_db.field_editable[i] ? TRUE : FALSE);
+        EnableWindow(field, g_db.field_editable[i] ? TRUE : FALSE);
     }
-    EnableWindow(GetDlgItem(g_db.win, IDDB_DEL), entry ? TRUE : FALSE);
+    EnableWindow(GetDlgItem(g_db.win, IDDB_DEL),
+                 !db_is_object_area() && entry ? TRUE : FALSE);
     ev_set_text(g_db.ed_gold, g_db.before.gold);
     g_db.gold_editable = database_single_line(g_db.before.gold) && db_text(g_db.ed_gold) == g_db.before.gold;
     EnableWindow(g_db.ed_gold, g_db.gold_editable ? TRUE : FALSE);
@@ -10992,6 +14483,7 @@ void db_refresh() {
     g_db.syncing = true;
     db_form_layout();
     db_refresh_lists();
+    db_refresh_info();
     db_refresh_fields();
     g_db.syncing = was_syncing;
 }
@@ -10999,8 +14491,10 @@ void db_refresh() {
 DatabaseForm db_current_form() {
     DatabaseForm current = g_db.before;
     if (g_db.gold_editable) current.gold = db_text(g_db.ed_gold);
-    for (size_t i = 0; i < current.fields.size(); ++i)
-        if (g_db.field_editable[i]) current.fields[i] = db_text(g_db.ed[i]);
+    for (size_t i = 0; i < current.fields.size(); ++i) {
+        if (!g_db.field_editable[i]) continue;
+        current.fields[i] = static_cast<int>(i) == g_db.big_row ? db_big_text() : db_text(db_field_ctl(static_cast<int>(i)));
+    }
     return current;
 }
 
@@ -11012,18 +14506,120 @@ bool db_pending() {
 // Validiert Gold und Eintrag gemeinsam auf Kopien; erst nach Bestätigung
 // werden nur die geänderten Felder übernommen. Beim Löschen eines Eintrags
 // kann das Eintragsformular übersprungen werden, Gold bleibt aber erhalten.
+// ---- B9: Undo/Redo in der Datenbank (Strg+Z / Strg+Y) -------------------
+// Schnappschuss = database.json plus die beiden Nummernregister. Das JSON
+// bleibt dabei unverändert (document_snapshot.h mischt nichts hinein).
+std::string db_snapshot() {
+    std::vector<DocumentPart> parts;
+    parts.push_back({"switches", g_db.switches.to_json()});
+    parts.push_back({"variables", g_db.variables.to_json()});
+    return document_snapshot_write(g_db.root, parts);
+}
+
+void db_push_undo(const std::string& label, const std::string& before) {
+    undo_history_push(g_db.undo, label, before);
+}
+
+void db_restore_snapshot(const std::string& text) {
+    JsonValue root;
+    std::vector<JsonValue> parts;
+    if (!document_snapshot_read(text, root, {"switches", "variables"}, parts)) {
+        db_status("Rückgängig fehlgeschlagen - Schnappschuss unbrauchbar");
+        return;
+    }
+    g_db.root = std::move(root);
+    g_db.switches = NumberedRegistry::from_json(&parts[0]);
+    g_db.variables = NumberedRegistry::from_json(&parts[1]);
+    // Die Auswahl kann verschwunden sein (gelöschter Eintrag kommt zurück,
+    // angelegter verschwindet) - auf einen gültigen Platz klemmen.
+    if (db_is_numbered_area()) {
+        if (g_db.sel < 0 || g_db.sel >= EC_NUMBERED_MAX) g_db.sel = 0;
+    } else if (db_is_object_area()) {
+        g_db.sel = -1;
+    } else {
+        const JsonValue* arr = db_array(db_tab_key(g_db.tab));
+        const int anzahl = arr && arr->is_arr() ? static_cast<int>(arr->arr.size()) : 0;
+        if (g_db.sel >= anzahl) g_db.sel = anzahl - 1;
+        if (g_db.sel < 0 && anzahl > 0) g_db.sel = 0;
+    }
+    g_db.dirty = true;
+    db_refresh();
+    g_db.before = db_current_form();
+}
+
+void db_undo_action() {
+    if (g_db.undo.undo.empty()) { db_status("Nichts rückgängig"); return; }
+    std::string text, label;
+    if (!undo_history_undo(g_db.undo, db_snapshot(), text, label)) return;
+    db_restore_snapshot(text);
+    db_status("Rückgängig: " + label);
+}
+
+void db_redo_action() {
+    if (g_db.undo.redo.empty()) { db_status("Nichts wiederholen"); return; }
+    std::string text, label;
+    if (!undo_history_redo(g_db.undo, db_snapshot(), text, label)) return;
+    db_restore_snapshot(text);
+    db_status("Wiederholt: " + label);
+}
+
 bool db_apply(bool include_entry = true) {
+    // B9: Stand vor der Änderung merken; abgelegt wird erst nach Erfolg.
+    const std::string undo_before = db_snapshot();
+    // B5: Schalter/Variablen pflegen nur den Namen einer Nummer. Gold bleibt ein
+    // unabhängiges Wurzelfeld und wird wie sonst geprüft und übernommen.
+    if (db_is_numbered_area()) {
+        bool renamed = false;
+        DatabaseForm gold_before, gold_after;
+        gold_before.gold = g_db.before.gold;
+        gold_after.gold = g_db.gold_editable ? db_text(g_db.ed_gold) : g_db.before.gold;
+        // Leere Feldliste => es wird ausschließlich Gold geprüft/geschrieben.
+        const DatabaseEdit gedit = database_form_prepare(g_db.root, nullptr, {}, gold_before, gold_after);
+        if (!gedit.ok) {
+            data_prompt(g_db.win, utf8_to_wide(gedit.error).c_str(), L"Ungültige Eingabe", MB_OK | MB_ICONWARNING);
+            SetFocus(g_db.ed_gold);
+            return false;
+        }
+        if (gedit.replaces_invalid && data_prompt(
+                g_db.win,
+                L"Diese Änderung ersetzt fehlerhafte oder nicht eindeutig darstellbare Altdaten. Fortfahren?",
+                L"Datenbank", MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2) != IDYES) return false;
+        if (include_entry && !g_db.before.fields.empty() && g_db.field_editable[0]) {
+            const NumberedRenameResult r = database_numbered_rename(
+                db_numbered(), g_db.sel + 1, db_text(db_field_ctl(0)));
+            if (!r.ok) {
+                data_prompt(g_db.win, utf8_to_wide(r.error).c_str(), L"Ungültiger Name", MB_OK | MB_ICONWARNING);
+                SetFocus(db_field_ctl(0));
+                return false;
+            }
+            if (r.changed) g_db.dirty = true;
+            renamed = r.changed;
+        }
+        // Nur Gold wird geschrieben; entry_changed ist bei leerer Feldliste nie gesetzt.
+        if (!database_system_commit(g_db.root, db_tab_key(g_db.tab), gedit)) return false;
+        if (gedit.changed) g_db.dirty = true;
+        if (gedit.changed || renamed) db_push_undo("Schalter/Variablen bzw. Startgold", undo_before);
+        if (g_db.dirty) db_status("Geändert - noch nicht gespeichert");
+        g_db.before = db_current_form();
+        return true;
+    }
     const std::vector<DatabaseFieldSpec> specs = db_specs();
+    const bool object_area = db_is_object_area();
     DatabaseForm after = db_current_form();
     if (!include_entry) after.fields = g_db.before.fields;
-    const DatabaseEdit edit = database_form_prepare(g_db.root, db_entry(), specs, g_db.before, after);
+    const DatabaseEdit edit = object_area
+        ? database_system_prepare(g_db.root, db_entry(), specs, g_db.before, after)
+        : database_form_prepare(g_db.root, db_entry(), specs, g_db.before, after);
     if (!edit.ok) {
         const std::string message = (edit.field.empty() ? std::string() : edit.field + ": ") + edit.error;
         data_prompt(g_db.win, utf8_to_wide(message).c_str(), L"Ungültige Eingabe", MB_OK | MB_ICONWARNING);
         if (edit.gold_error) SetFocus(g_db.ed_gold);
         else {
-            for (size_t i = 0; i < specs.size(); ++i)
-                if (edit.field == specs[i].key) { SetFocus(g_db.ed[i]); break; }
+            for (size_t i = 0; i < specs.size(); ++i) {
+                if (edit.field != specs[i].key) continue;
+                SetFocus(static_cast<int>(i) == g_db.big_row ? g_db.big : db_field_ctl(static_cast<int>(i)));
+                break;
+            }
         }
         return false;
     }
@@ -11031,13 +14627,17 @@ bool db_apply(bool include_entry = true) {
             g_db.win,
             L"Diese Änderung ersetzt fehlerhafte oder nicht eindeutig darstellbare Altdaten. Fortfahren?",
             L"Datenbank", MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2) != IDYES) return false;
-    if (!database_form_commit(g_db.root, db_tab_key(g_db.tab), g_db.sel, edit)) {
+    const bool committed = object_area
+        ? database_system_commit(g_db.root, db_tab_key(g_db.tab), edit)
+        : database_form_commit(g_db.root, db_tab_key(g_db.tab), g_db.sel, edit);
+    if (!committed) {
         data_prompt(g_db.win, L"Der Eintrag ist nicht mehr verfügbar. Es wurde nichts übernommen.",
                     L"Datenbank", MB_OK | MB_ICONERROR);
         return false;
     }
     if (edit.changed) {
         g_db.dirty = true;
+        db_push_undo(std::string("Datenbank: ") + database_area(g_db.tab).label, undo_before);
         db_status("Geändert - noch nicht gespeichert");
     }
     g_db.before = std::move(after);
@@ -11045,7 +14645,9 @@ bool db_apply(bool include_entry = true) {
 }
 
 void db_add() {
+    if (db_is_object_area() || db_is_numbered_area()) return;   // System / feste Nummernliste
     if (!db_apply()) return;
+    const std::string undo_before = db_snapshot();   // B9
     const char* key = db_tab_key(g_db.tab);
     JsonValue* arr = db_array(key);
     if (!arr) {
@@ -11054,73 +14656,24 @@ void db_add() {
                 L"Datenbank", MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2) != IDYES) return;
         arr = &g_db.root.set(key, JsonValue::make_arr());
     }
-    const char* prefix = "held";
-    if (g_db.tab == 1) prefix = "item";
-    if (g_db.tab == 2) prefix = "gegner";
-    if (g_db.tab == 3) prefix = "trupp";
-    int n = 1;
-    std::string id;
-    for (;;) {
-        id = std::string(prefix) + "_" + std::to_string(n);
-        bool used = false;
-        for (const JsonValue& e : arr->arr) {
-            if (ev_str_of(e, "id") == id) { used = true; break; }
-        }
-        if (!used) break;
-        ++n;
-    }
-    JsonValue e = JsonValue::make_obj();
-    e.set("id", JsonValue::make_str(id));
-    e.set("name", JsonValue::make_str(id));
-    switch (g_db.tab) {
-        case 1:
-            e.set("kind", JsonValue::make_str("heal"));
-            e.set("power", JsonValue::make_num(20, true));
-            e.set("price", JsonValue::make_num(10, true));
-            e.set("start", JsonValue::make_num(0, true));
-            e.set("desc", JsonValue::make_str(""));
-            break;
-        case 2:   // Gegner (19i-Felder; color/desc bleiben optional im JSON)
-            e.set("hp", JsonValue::make_num(30, true));
-            e.set("mp", JsonValue::make_num(0, true));
-            e.set("atk", JsonValue::make_num(10, true));
-            e.set("def", JsonValue::make_num(8, true));
-            e.set("spi", JsonValue::make_num(5, true));
-            e.set("agi", JsonValue::make_num(8, true));
-            e.set("exp", JsonValue::make_num(10, true));
-            e.set("gold", JsonValue::make_num(0, true));
-            e.set("drop", JsonValue::make_str(""));
-            e.set("drop_rate", JsonValue::make_num(0.0, false));
-            break;
-        case 3:   // Truppen
-            e.set("enemies", JsonValue::make_arr());
-            e.set("desc", JsonValue::make_str(""));
-            break;
-        default:  // Helden
-            e.set("class", JsonValue::make_str("Krieger"));
-            e.set("level", JsonValue::make_num(1, true));
-            e.set("hp", JsonValue::make_num(100, true));
-            e.set("mp", JsonValue::make_num(20, true));
-            e.set("atk", JsonValue::make_num(10, true));
-            e.set("def", JsonValue::make_num(8, true));
-            e.set("spi", JsonValue::make_num(6, true));
-            e.set("agi", JsonValue::make_num(8, true));
-            e.set("exp", JsonValue::make_num(0, true));
-            break;
-    }
+    // Vorgaben und freie ID kommen aus dem portablen Katalog (Etappe 41).
+    JsonValue e = database_default_entry(g_db.tab, arr);
     arr->arr.push_back(std::move(e));
     g_db.sel = static_cast<int>(arr->arr.size()) - 1;
     g_db.dirty = true;
+    db_push_undo(std::string("Eintrag angelegt: ") + database_area(g_db.tab).label, undo_before);
     db_refresh();
     if (!g_db.hint_active) db_status("Neuen Eintrag angelegt - Speichern nicht vergessen");
 }
 
 void db_delete() {
+    if (db_is_object_area() || db_is_numbered_area()) return;   // System / feste Nummernliste
     JsonValue* arr = db_array(db_tab_key(g_db.tab));
     if (!arr || g_db.sel < 0 || static_cast<size_t>(g_db.sel) >= arr->arr.size()) return;
     if (data_prompt(g_db.win, L"Diesen Eintrag und seine Zusatzdaten wirklich löschen?",
                     L"Datenbank", MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2) != IDYES) return;
     if (!db_apply(false)) return;
+    const std::string undo_before = db_snapshot();   // B9
     // Gold kann beim Setzen die Wurzel-Paarliste und damit arr verschieben.
     arr = db_array(db_tab_key(g_db.tab));
     arr->arr.erase(arr->arr.begin() + g_db.sel);
@@ -11128,12 +14681,86 @@ void db_delete() {
         g_db.sel = static_cast<int>(arr->arr.size()) - 1;
     }
     g_db.dirty = true;
+    db_push_undo(std::string("Eintrag gelöscht: ") + database_area(g_db.tab).label, undo_before);
     db_refresh();
     if (!g_db.hint_active) db_status("Eintrag gelöscht - Speichern nicht vergessen");
 }
 
+// B5: Kopieren — dupliziert den gewählten Eintrag mit neuer freier ID (XP-artig).
+void db_copy() {
+    if (db_is_object_area() || db_is_numbered_area()) return;   // System / feste Nummernliste
+    if (!db_apply()) return;
+    const std::string undo_before = db_snapshot();   // B9
+    JsonValue* arr = db_array(db_tab_key(g_db.tab));
+    JsonValue copy;
+    if (!database_duplicate_entry(g_db.tab, arr, g_db.sel, copy)) return;
+    arr->arr.push_back(std::move(copy));
+    g_db.sel = static_cast<int>(arr->arr.size()) - 1;
+    g_db.dirty = true;
+    db_push_undo(std::string("Eintrag kopiert: ") + database_area(g_db.tab).label, undo_before);
+    db_refresh();
+    if (!g_db.hint_active) db_status("Eintrag kopiert - Speichern nicht vergessen");
+}
+
+// B5: Doppelklick auf einen Eintrag stellt den Fokus ins erste bearbeitbare Feld.
+void db_focus_first_field() {
+    for (int i = 0; i < DB_MAX_ROWS; ++i) {
+        HWND c = db_field_ctl(i);
+        if (c && IsWindowVisible(c) && IsWindowEnabled(c)) { SetFocus(c); return; }
+    }
+    if (g_db.big && IsWindowVisible(g_db.big) && IsWindowEnabled(g_db.big)) SetFocus(g_db.big);
+}
+
+// B5: „Change Maximum" — setzt die Liste auf eine feste Anzahl (XP-Verhalten).
+// Wachsen legt Vorgaben-Einträge an, Schrumpfen entfernt die letzten (mit Rückfrage).
+void db_change_maximum() {
+    if (db_is_object_area() || db_is_numbered_area()) return;
+    if (!db_apply()) return;
+    const std::string undo_before = db_snapshot();   // B9
+    const char* key = db_tab_key(g_db.tab);
+    JsonValue* arr = db_array(key);
+    if (!arr) {
+        if (g_db.root.find(key) && data_prompt(
+                g_db.win, L"Die Sammlung ist keine Liste. Sie wird durch eine neue Liste ersetzt. Fortfahren?",
+                L"Datenbank", MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2) != IDYES) return;
+        arr = &g_db.root.set(key, JsonValue::make_arr());
+    }
+    const int current = static_cast<int>(arr->arr.size());
+    int target = current;
+    if (!editor_prompt_int(g_db.win, L"Change Maximum", L"Anzahl Einträge (0–9999):", current, target)) return;
+    if (target < 0) target = 0;
+    if (target > DB_LIST_MAX) target = DB_LIST_MAX;
+    if (target < current && data_prompt(g_db.win,
+            L"Die letzten Einträge und ihre Zusatzdaten werden entfernt. Fortfahren?",
+            L"Datenbank", MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2) != IDYES) return;
+    // Gold aus db_apply kann die Wurzel-Paarliste verschieben -> arr neu holen.
+    arr = db_array(key);
+    if (!arr) arr = &g_db.root.set(key, JsonValue::make_arr());
+    const DatabaseResizePlan plan = database_resize_list(g_db.tab, *arr, target);
+    if (g_db.sel >= static_cast<int>(arr->arr.size()))
+        g_db.sel = static_cast<int>(arr->arr.size()) - 1;
+    g_db.dirty = true;
+    if (plan.added > 0 || plan.removed > 0)
+        db_push_undo(std::string("Anzahl geändert: ") + database_area(g_db.tab).label, undo_before);
+    db_refresh();
+    if (!g_db.hint_active)
+        db_status("Anzahl gesetzt: " + std::to_string(plan.new_count) + " (" +
+                  std::to_string(plan.added) + " neu, " + std::to_string(plan.removed) +
+                  " entfernt) - Speichern nicht vergessen");
+}
+
 bool db_save() {
     if (!db_apply()) return false;
+    // B5: Schalter/Variablen-Namen zurückschreiben. Ein unbenanntes Register
+    // erzeugt keinen neuen Schlüssel; nicht darstellbare Altdaten bleiben stehen.
+    const auto write_numbered = [](const char* key, const NumberedRegistry& reg) {
+        const JsonValue* old = g_db.root.find(key);
+        if (old && !old->is_obj() && !old->is_arr()) return;
+        if (!old && database_numbered_named_count(reg) == 0) return;
+        g_db.root.set(key, reg.to_json());
+    };
+    write_numbered("switches", g_db.switches);
+    write_numbered("variables", g_db.variables);
     if (!database_document_utf8(g_db.root) || !database_document_serializable(g_db.root) ||
         database_document_duplicates(g_db.root)) {
         data_prompt(g_db.win, L"Die Datenbank enthält ungültiges Unicode, doppelte Schlüssel "
@@ -11183,35 +14810,60 @@ bool database_request_close() {
 
 HWND db_control(const wchar_t* cls, const wchar_t* text, DWORD style,
                 int x, int y, int w, int h, int id) {
-    HWND c = CreateWindowExW(0, cls, text, WS_CHILD | WS_VISIBLE | style,
-                             ui_px(x), ui_px(y), ui_px(w), ui_px(h), g_db.win,
-                             reinterpret_cast<HMENU>(static_cast<INT_PTR>(id)),
-                             GetModuleHandleW(nullptr), nullptr);
-    SendMessageW(c, WM_SETFONT, reinterpret_cast<WPARAM>(ui_dialog_font()), TRUE);
-    return c;
+    // B5: event_view_add legt das Kind an UND merkt seine 96-DPI-Position,
+    // damit Scrollen, Rand-Resize und DPI-Wechsel alle Kinder mitnehmen.
+    return event_view_add(g_db.view, g_db.win, cls, text, style, x, y, w, h, id);
 }
 
 LRESULT CALLBACK database_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
     if (g.data_prompt_active || (g.props_dlg && g.dlg_mode != 1)) {
         if (msg == WM_CLOSE) return 0;
+        // Eine Registerwahl, die schon vor der Sperre ankam, zurücksetzen.
+        if (msg == WM_NOTIFY && g_db.tabs) {
+            const NMHDR* nm = reinterpret_cast<const NMHDR*>(lp);
+            if (nm && nm->idFrom == IDDB_TABS && nm->code == TCN_SELCHANGE)
+                TabCtrl_SetCurSel(g_db.tabs, g_db.tab);
+            return 0;
+        }
         if (msg == WM_COMMAND) {
             const int id = LOWORD(wp), code = HIWORD(wp);
-            // Falls eine Listen-/Reiterauswahl schon vor der Sperre im nativen
+            // Falls eine Listenauswahl schon vor der Sperre im nativen
             // Control ankam, auf den noch gültigen Modellzustand zurücksetzen.
             if (id == IDDB_LIST && code == LBN_SELCHANGE && g_db.list)
                 listbox_select_data(g_db.list, static_cast<LPARAM>(g_db.sel));
-            if (code == BN_CLICKED && (id == IDDB_TAB_H || id == IDDB_TAB_I ||
-                                       id == IDDB_TAB_E || id == IDDB_TAB_T)) {
-                const int current = g_db.tab == 1 ? IDDB_TAB_I : g_db.tab == 2 ? IDDB_TAB_E
-                                  : g_db.tab == 3 ? IDDB_TAB_T : IDDB_TAB_H;
-                for (const int button : {IDDB_TAB_H, IDDB_TAB_I, IDDB_TAB_E, IDDB_TAB_T})
-                    SendMessageW(GetDlgItem(g_db.win, button), BM_SETCHECK,
-                                 button == current ? BST_CHECKED : BST_UNCHECKED, 0);
-            }
             return 0;
         }
     }
+    // B5: Scrollleisten, Mausrad (Shift = waagerecht), Rand-Resize, DPI-Wechsel
+    // und Mindestgröße macht dasselbe Framework wie beim F6-Fenster.
+    if (event_view_message(g_db.view, h, msg, wp, lp)) return 0;
     switch (msg) {
+        case WM_NOTIFY: {
+            const NMHDR* nm = reinterpret_cast<const NMHDR*>(lp);
+            if (nm && nm->idFrom == IDDB_TABS && nm->code == TCN_SELCHANGE && g_db.tabs) {
+                if (g_db.syncing) return 0;
+                const int wanted = TabCtrl_GetCurSel(g_db.tabs);
+                if (wanted < 0 || wanted >= DB_TAB_COUNT || wanted == g_db.tab) return 0;
+                // Erst das offene Formular übernehmen; scheitert es, bleibt
+                // das alte Register sichtbar und die Eingaben stehen weiter da.
+                if (!db_apply()) {
+                    g_db.syncing = true;
+                    TabCtrl_SetCurSel(g_db.tabs, g_db.tab);
+                    g_db.syncing = false;
+                    return 0;
+                }
+                g_db.tab = wanted;
+                if (db_is_numbered_area()) {
+                    g_db.sel = 0;   // B5: die 999 Nummern sind immer vorhanden
+                } else {
+                    const JsonValue* array = db_is_object_area() ? nullptr : db_array(db_tab_key(wanted));
+                    g_db.sel = array && !array->arr.empty() ? 0 : -1;
+                }
+                db_refresh();
+                return 0;
+            }
+            break;
+        }
         case WM_COMMAND: {
             const int id = LOWORD(wp);
             const int code = HIWORD(wp);
@@ -11230,30 +14882,24 @@ LRESULT CALLBACK database_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
                 db_refresh();
                 return 0;
             }
-            if (code == BN_CLICKED && (id == IDDB_TAB_H || id == IDDB_TAB_I ||
-                                       id == IDDB_TAB_E || id == IDDB_TAB_T)) {
-                if (!db_apply()) {
-                    const int old_id = g_db.tab == 1 ? IDDB_TAB_I : g_db.tab == 2 ? IDDB_TAB_E
-                                     : g_db.tab == 3 ? IDDB_TAB_T : IDDB_TAB_H;
-                    for (const int button : {IDDB_TAB_H, IDDB_TAB_I, IDDB_TAB_E, IDDB_TAB_T})
-                        SendMessageW(GetDlgItem(g_db.win, button), BM_SETCHECK,
-                                     button == old_id ? BST_CHECKED : BST_UNCHECKED, 0);
-                    return 0;
-                }
-                g_db.tab = (id == IDDB_TAB_I) ? 1
-                         : (id == IDDB_TAB_E) ? 2
-                         : (id == IDDB_TAB_T) ? 3 : 0;
-                g_db.sel = -1;
-                db_refresh();
+            // B5: Doppelklick auf einen Eintrag -> Fokus ins erste Formularfeld.
+            if (code == LBN_DBLCLK && id == IDDB_LIST) {
+                db_focus_first_field();
                 return 0;
             }
-            if (code == EN_CHANGE && (id == IDDB_GOLD || (id >= IDDB_F1 && id < IDDB_F1 + DB_MAX_ROWS))) {
-                db_status("Eingabe geändert - noch nicht gespeichert");
+            if ((code == EN_CHANGE || code == CBN_SELCHANGE || code == CBN_EDITCHANGE) &&
+                (id == IDDB_GOLD || id == IDDB_BIG ||
+                 (id >= IDDB_F1 && id < IDDB_F1 + DB_MAX_ROWS))) {
+                if (!g_db.syncing) db_status("Eingabe geändert - noch nicht gespeichert");
                 return 0;
             }
             if (code != BN_CLICKED) return 0;
             if (id == IDDB_NEW)    { db_add(); return 0; }
             if (id == IDDB_DEL)    { db_delete(); return 0; }
+            if (id == IDDB_CTX_NEW)  { db_add(); return 0; }
+            if (id == IDDB_CTX_DEL)  { db_delete(); return 0; }
+            if (id == IDDB_CTX_COPY) { db_copy(); return 0; }
+            if (id == IDDB_MAX)    { db_change_maximum(); return 0; }
             if (id == IDDB_SAVE)   { db_save(); return 0; }
             if (id == IDDB_RELOAD) {
                 if ((g_db.dirty || db_pending()) && data_prompt(
@@ -11269,20 +14915,57 @@ LRESULT CALLBACK database_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
             if (id == IDDB_CLOSE)  { database_request_close(); return 0; }
             return 0;
         }
+        case WM_CONTEXTMENU: {
+            // B5: Rechtsklick auf die Eintrags-Liste => Neu/Kopieren/Löschen.
+            if (g.data_prompt_active || (g.props_dlg && g.dlg_mode != 1)) return 0;
+            if (reinterpret_cast<HWND>(wp) == g_db.list && g_db.list &&
+                !db_is_object_area() && !db_is_numbered_area()) {
+                POINT pt{ GET_X_LPARAM(lp), GET_Y_LPARAM(lp) };
+                POINT cp = pt; ScreenToClient(g_db.list, &cp);
+                const LRESULT hit = SendMessageW(g_db.list, LB_ITEMFROMPOINT, 0, MAKELPARAM(cp.x, cp.y));
+                if (HIWORD(hit) == 0) {
+                    const LRESULT item = SendMessageW(g_db.list, LB_GETITEMDATA, static_cast<WPARAM>(LOWORD(hit)), 0);
+                    // Erst das offene Formular übernehmen, dann den getroffenen
+                    // Eintrag wählen — Kopieren/Löschen wirken auf die Auswahl.
+                    if (db_apply()) {
+                        g_db.sel = item == LB_ERR ? -1 : static_cast<int>(item);
+                        db_refresh();
+                    }
+                }
+                const bool has_sel = g_db.sel >= 0;
+                HMENU menu = CreatePopupMenu();
+                AppendMenuW(menu, MF_STRING, IDDB_CTX_NEW, L"Neu");
+                AppendMenuW(menu, MF_STRING | (has_sel ? 0 : MF_GRAYED), IDDB_CTX_COPY, L"Kopieren");
+                AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+                AppendMenuW(menu, MF_STRING | (has_sel ? 0 : MF_GRAYED), IDDB_CTX_DEL, L"Löschen");
+                TrackPopupMenu(menu, TPM_RIGHTBUTTON, pt.x, pt.y, 0, h, nullptr);
+                DestroyMenu(menu);
+                return 0;
+            }
+            break;
+        }
         case WM_CLOSE:
             database_request_close();
             return 0;
         case WM_DESTROY:
             if (g_db.win == h) {
                 g_db.win = nullptr;
+                g_db.tabs = nullptr;
                 g_db.list = nullptr;
                 g_db.ed_gold = nullptr;
+                g_db.big = nullptr;
+                g_db.lbl_big = nullptr;
+                g_db.lbl_info = nullptr;
+                g_db.lbl_hint = nullptr;
                 for (int i = 0; i < DB_MAX_ROWS; ++i) {
                     g_db.ed[i] = nullptr;
+                    g_db.cb[i] = nullptr;
+                    g_db.field_choice[i] = false;
                     g_db.lbl[i] = nullptr;
                 }
                 g_db.lbl_status = nullptr;
                 g_db.sel = -1;
+                g_db.big_row = -1;
                 g_db.before = DatabaseForm{};
                 g_db.gold_editable = false;
                 for (bool& editable : g_db.field_editable) editable = false;
@@ -11291,8 +14974,14 @@ LRESULT CALLBACK database_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
                 g_db.hint_active = false;
                 g_db.disk_present = false;
                 g_db.disk_text.clear();
+                g_db.view.ready = false;
+                g_db.view.controls.clear();
             }
             return 0;
+        case WM_NCDESTROY:
+            // Erst jetzt nutzt kein Kind die eigene Schrift mehr (wie F6).
+            event_view_dispose(g_db.view);
+            break;
     }
     return DefWindowProcW(h, msg, wp, lp);
 }
@@ -11312,56 +15001,121 @@ void open_database_dialog() {
     wc.hbrBackground = GetSysColorBrush(COLOR_BTNFACE);
     RegisterClassW(&wc);
 
+    // Größe auf die Arbeitsfläche des aktuellen Monitors begrenzen und am
+    // Hauptfenster zentrieren (dieselbe portable Rechnung wie beim F6-Fenster).
+    EventLayoutRect work{};
+    EventLayoutRect owner{};
     RECT mr;
     GetWindowRect(g.main, &mr);
+    owner = { mr.left, mr.top, mr.right, mr.bottom };
+    HMONITOR monitor = MonitorFromWindow(g.main, MONITOR_DEFAULTTONEAREST);
+    MONITORINFO mi{ sizeof(mi), {}, {}, 0 };
+    if (monitor && GetMonitorInfoW(monitor, &mi))
+        work = { mi.rcWork.left, mi.rcWork.top, mi.rcWork.right, mi.rcWork.bottom };
+    else
+        work = owner;
+    // B5: Rand-Resize und Fenster-Scrollleisten. Die Leisten kosten Platz,
+    // den AdjustWindowRectEx nicht mitrechnet - sonst fehlen unten rechts
+    // genau die Knöpfe, die man erreichen will.
+    const DWORD db_style = WS_POPUP | WS_CAPTION | WS_SYSMENU | WS_THICKFRAME |
+                           WS_MAXIMIZEBOX | WS_VSCROLL | WS_HSCROLL;
+    const unsigned dpi = ui_dpi();
+    const int scroll_w = GetSystemMetricsForDpi(SM_CXVSCROLL, dpi);
+    const int scroll_h = GetSystemMetricsForDpi(SM_CYHSCROLL, dpi);
+    const EventLayoutRect fit = event_layout_center(work, owner,
+        ui_px(DATABASE_WINDOW_WIDTH) + scroll_w, ui_px(DATABASE_WINDOW_HEIGHT) + scroll_h);
+
     g_db.win = CreateWindowExW(WS_EX_DLGMODALFRAME, L"RuneEditorDbDlg",
-                               L"Datenbank (Helden / Items / Gegner / Truppen)",
-                               WS_POPUP | WS_CAPTION | WS_SYSMENU,
-                               mr.left + ui_px(140), mr.top + ui_px(40), ui_px(716), ui_px(768),
+                               L"Datenbank - Rune3D (13 Register wie RPG Maker XP)",
+                               db_style,
+                               fit.left, fit.top, fit.right - fit.left, fit.bottom - fit.top,
                                g.main, nullptr, GetModuleHandleW(nullptr), nullptr);
 
     if (!g_db.win) return;
+    // Der Ausschnitt kennt die feste Inhaltsfläche (96-DPI) und trägt alle
+    // Kinder; damit funktionieren Scrollen, Rad, Resize und DPI-Wechsel.
+    event_view_init(g_db.view, dpi, ui_dialog_font());
+    g_db.view.content_width = DATABASE_CLIENT_WIDTH;
+    g_db.view.content_height = DATABASE_CLIENT_HEIGHT;
+    g_db.view.ready = true;
     if (!db_load()) { DestroyWindow(g_db.win); return; }
 
-    // Reiter + Gold
-    db_control(L"Button", L"Helden", BS_AUTORADIOBUTTON | WS_GROUP,
-               12, 10, 90, 24, IDDB_TAB_H);
-    db_control(L"Button", L"Items", BS_AUTORADIOBUTTON,
-               104, 10, 80, 24, IDDB_TAB_I);
-    db_control(L"Button", L"Gegner", BS_AUTORADIOBUTTON,
-               186, 10, 90, 24, IDDB_TAB_E);
-    db_control(L"Button", L"Truppen", BS_AUTORADIOBUTTON,
-               278, 10, 90, 24, IDDB_TAB_T);
-    db_control(L"Static", L"Gold:", 0, 396, 13, 40, 20, 0);
+    const DatabaseLayout layout = database_layout(DB_MAX_ROWS, false);
+
+    // Registerkarten: 13 Bereiche in XP-Reihenfolge. TCS_MULTILINE bricht bei
+    // wenig Breite (oder hoher DPI) in mehrere Zeilen um statt zu schneiden.
+    g_db.tabs = db_control(WC_TABCONTROLW, nullptr, WS_CLIPSIBLINGS | TCS_MULTILINE | TCS_FOCUSNEVER,
+                           layout.tabs.x, layout.tabs.y, layout.tabs.w, layout.tabs.h, IDDB_TABS);
+    // B5: hinter den 13 XP-Bereichen folgen Schalter und Variablen (999 Nummern).
+    for (int i = 0; i < DB_TAB_COUNT; ++i) {
+        const std::wstring label = utf8_to_wide(database_numbered_tab(i)
+            ? database_numbered_label(i) : database_area(i).label);
+        TCITEMW item{};
+        item.mask = TCIF_TEXT;
+        item.pszText = const_cast<wchar_t*>(label.c_str());
+        TabCtrl_InsertItem(g_db.tabs, i, &item);
+    }
+
+    g_db.lbl_info = db_control(L"Static", L"", 0, layout.info.x, layout.info.y,
+                               layout.info.w, layout.info.h, IDDB_INFO);
+    db_control(L"Static", L"Startgold:", 0, layout.gold_label.x, layout.gold_label.y,
+               layout.gold_label.w, layout.gold_label.h, 0);
     g_db.ed_gold = db_control(L"Edit", L"0", WS_BORDER | ES_RIGHT | ES_AUTOHSCROLL,
-                              438, 10, 80, 24, IDDB_GOLD);
-    SendMessageW(GetDlgItem(g_db.win, IDDB_TAB_H), BM_SETCHECK, BST_CHECKED, 0);
+                              layout.gold.x, layout.gold.y, layout.gold.w, layout.gold.h, IDDB_GOLD);
 
     // Liste links
     g_db.list = db_control(L"ListBox", nullptr,
                            WS_VSCROLL | WS_BORDER | LBS_NOTIFY | LBS_HASSTRINGS,
-                           12, 44, 260, 560, IDDB_LIST);
-    db_control(L"Button", L"Neu", BS_PUSHBUTTON, 12, 612, 80, 28, IDDB_NEW);
-    db_control(L"Button", L"Löschen", BS_PUSHBUTTON, 96, 612, 90, 28, IDDB_DEL);
-    db_control(L"Button", L"Schließen", BS_PUSHBUTTON, 192, 612, 80, 28, IDDB_CLOSE);
+                           layout.list.x, layout.list.y, layout.list.w, layout.list.h, IDDB_LIST);
+    db_control(L"Button", L"Neu", BS_PUSHBUTTON, layout.button_new.x, layout.button_new.y,
+               layout.button_new.w, layout.button_new.h, IDDB_NEW);
+    db_control(L"Button", L"Löschen", BS_PUSHBUTTON, layout.button_delete.x, layout.button_delete.y,
+               layout.button_delete.w, layout.button_delete.h, IDDB_DEL);
+    db_control(L"Button", L"Anzahl…", BS_PUSHBUTTON, layout.button_max.x, layout.button_max.y,
+               layout.button_max.w, layout.button_max.h, IDDB_MAX);
+    db_control(L"Button", L"Schließen", BS_PUSHBUTTON, layout.button_close.x, layout.button_close.y,
+               layout.button_close.w, layout.button_close.h, IDDB_CLOSE);
 
-    // Formular rechts: DB_MAX_ROWS Zeilen Label + Edit (Tabelle je Reiter)
+    // Formular rechts: zwei Spalten mit je acht Zeilen (Position setzt
+    // db_form_layout je Register, weil das JSON-Feld herausgerechnet wird).
     for (int i = 0; i < DB_MAX_ROWS; ++i) {
-        const int y = 44 + i * 46;
-        g_db.lbl[i] = db_control(L"Static", L"", 0, 292, y, 250, 18, IDDB_L1 + i);
+        const DatabaseRect& l = layout.label[i];
+        const DatabaseRect& f = layout.field[i];
+        g_db.lbl[i] = db_control(L"Static", L"", 0, l.x, l.y, l.w, l.h, IDDB_L1 + i);
         g_db.ed[i] = db_control(L"Edit", nullptr, WS_BORDER | ES_LEFT | ES_AUTOHSCROLL,
-                                292, y + 18, 380, 24, IDDB_F1 + i);
+                                f.x, f.y, f.w, f.h, IDDB_F1 + i);
+        // B5: Dropdown für Auswahlfelder (gleiche ID wie das Edit-Feld; nur eines
+        // ist je Register sichtbar). Editierbarer Typ erhält den Textfluss.
+        g_db.cb[i] = db_control(L"ComboBox", nullptr,
+                                CBS_DROPDOWN | WS_VSCROLL | WS_BORDER | WS_TABSTOP,
+                                f.x, f.y, f.w, f.h + 132, IDDB_F1 + i);
     }
 
-    g_db.lbl_status = db_control(L"Static", L"", 0, 292, 648, 396, 20, IDDB_STATUS);
-    db_control(L"Button", L"Speichern", BS_PUSHBUTTON, 292, 674, 120, 30, IDDB_SAVE);
-    db_control(L"Button", L"Neu laden", BS_PUSHBUTTON, 420, 674, 120, 30, IDDB_RELOAD);
+    // Großes JSON-Feld für verschachtelte Daten (Befehle gemeinsamer Events).
+    g_db.lbl_big = db_control(L"Static", L"", 0, layout.big_label.x, layout.big_label.y,
+                              layout.big_label.w, layout.big_label.h, IDDB_BIGLBL);
+    g_db.big = db_control(L"Edit", nullptr,
+                          WS_BORDER | WS_VSCROLL | WS_HSCROLL | ES_LEFT | ES_MULTILINE |
+                          ES_AUTOVSCROLL | ES_AUTOHSCROLL | ES_WANTRETURN,
+                          layout.big.x, layout.big.y, layout.big.w, layout.big.h, IDDB_BIG);
+
+    g_db.lbl_hint = db_control(L"Static", L"", 0, layout.hint.x, layout.hint.y,
+                               layout.hint.w, layout.hint.h, IDDB_HINT);
+    g_db.lbl_status = db_control(L"Static", L"", 0, layout.status.x, layout.status.y,
+                                 layout.status.w, layout.status.h, IDDB_STATUS);
+    db_control(L"Button", L"Speichern", BS_PUSHBUTTON, layout.button_save.x, layout.button_save.y,
+               layout.button_save.w, layout.button_save.h, IDDB_SAVE);
+    db_control(L"Button", L"Neu laden", BS_PUSHBUTTON, layout.button_reload.x, layout.button_reload.y,
+               layout.button_reload.w, layout.button_reload.h, IDDB_RELOAD);
 
     g_db.tab = 0;
+    g_db.big_row = -1;
     const JsonValue* actors = db_array("actors");
     g_db.sel = actors && !actors->arr.empty() ? 0 : -1;
+    TabCtrl_SetCurSel(g_db.tabs, 0);
     db_refresh();
 
+    tooltip_attach(g_db.win);   // B9
     ShowWindow(g_db.win, SW_SHOW);
     SetForegroundWindow(g_db.win);
 }
@@ -11375,6 +15129,28 @@ bool database_editor_focused() {
     HWND fg = GetForegroundWindow();
     return fg == g_db.win || (fg && IsChild(g_db.win, fg));
 }
+
+// ============================================================================
+//  Etappe 44: XP-Befehlsauswahl (drei Registerkarten) — Implementation.
+//  Eingebunden nach ui_px/utf8_to_wide/g_ev/event_layout_center; der Dialog
+//  nutzt dieselbe portable Fensterrechnung wie der Datenbank-Dialog.
+// ============================================================================
+#include "editor/event_command_dialog_win.h"
+#include "editor/event_command_settings_win.h"
+// B8: Playtest-Optionen. Braucht g/ui_px/control_text/map_props_number und die
+// portablen playtest_options.h/playtest_layout.h (oben auf Dateiebene).
+#include "editor/playtest_dialog_win.h"
+// B9: Hilfe mit Kürzel-Übersicht und sichtbarer Undo-Verlauf. Brauchen g,
+// ui_px, control_text, status_mode, undo_action/redo_action; die portablen
+// Kerne (help_text/shortcut_catalog/help_layout/undo_history) liegen oben.
+#include "editor/help_dialog_win.h"
+#include "editor/undo_history_win.h"
+// B9: Farben der 3D-Marker. Braucht g.settings, settings_save, ui_px;
+// editor_colors.h/colors_layout.h liegen oben auf Dateiebene.
+#include "editor/colors_dialog_win.h"
+// B9: geführter Erststart. Braucht g.project_dir/map_files/map_root und die
+// Menü-Kennungen; first_run.h/first_run_layout.h liegen oben auf Dateiebene.
+#include "editor/first_run_dialog_win.h"
 
 // ============================================================================
 //  Etappe 17h: Sound-Test + Playtest
@@ -11497,9 +15273,14 @@ void open_soundtest_dialog() {
 
     RECT mr;
     GetWindowRect(g.main, &mr);
+    const DWORD snd_style = WS_POPUP | WS_CAPTION | WS_SYSMENU;
+    int snd_w = 0, snd_h = 0;
+    dialog_client_to_outer(snd_style, WS_EX_DLGMODALFRAME, ui_dpi(),
+                           dialog_scale(360, ui_dpi()), dialog_scale(380, ui_dpi()),
+                           snd_w, snd_h);
     g_snd.win = CreateWindowExW(WS_EX_DLGMODALFRAME, L"RuneEditorSoundDlg",
-                                L"Sound-Test", WS_POPUP | WS_CAPTION | WS_SYSMENU,
-                                mr.left + ui_px(260), mr.top + ui_px(120), ui_px(360), ui_px(380),
+                                L"Sound-Test", snd_style,
+                                mr.left + ui_px(260), mr.top + ui_px(120), snd_w, snd_h,
                                 g.main, nullptr, GetModuleHandleW(nullptr), nullptr);
 
     auto ctl = [&](const wchar_t* cls, const wchar_t* text, DWORD style,
@@ -11534,6 +15315,7 @@ void open_soundtest_dialog() {
     snd_status("Sound-Engine: " +
                std::string(core::sound::ready() ? "bereit" : "NICHT verfügbar"));
 
+    tooltip_attach(g_snd.win);   // B9
     ShowWindow(g_snd.win, SW_SHOW);
     SetForegroundWindow(g_snd.win);
 }
@@ -11544,12 +15326,212 @@ bool soundtest_focused() {
     return fg == g_snd.win || (fg && IsChild(g_snd.win, fg));
 }
 
+// ============================================================================
+//  Etappe 49: Playtest-Wächter
+//
+//  "Playtest starten" (F4) speichert die Karte und startet Rune3D.exe als
+//  eigenen Prozess. Solange dieser läuft, zeigt ein eigenes Fenster
+//  "Playtest läuft" und der Editor ist gesperrt (Hauptfenster und alle offenen
+//  moduslosen Dialoge). Erst wenn der Prozess endet - oder der Nutzer "Playtest
+//  beenden" drückt - wird der Editor wieder freigegeben. Die reine Zustands-
+//  logik liegt in playtest_guard.h (kopflos getestet, tools/playtest_guard_test).
+// ============================================================================
+enum {
+    IDPLAY_STOP  = 8121,   // Schaltfläche "Playtest beenden"
+    IDPLAY_TIME  = 8122,   // Laufzeit-Anzeige
+    IDT_PLAYTEST = 8123,   // Timer: Prozess beobachten + Laufzeit anzeigen
+};
+
+struct PlaytestState {
+    PlaytestGuard guard;
+    HWND win = nullptr;
+    HWND lbl_time = nullptr;
+    HANDLE process = nullptr;
+    ULONGLONG start_tick = 0;
+    std::vector<HWND> locked;   // zuvor aktive Editorfenster (zum Entsperren)
+};
+static PlaytestState g_play;
+
+bool playtest_running() { return g_play.guard.running(); }
+
+void playtest_update_time() {
+    if (!g_play.lbl_time) return;
+    const long long secs = static_cast<long long>((GetTickCount64() - g_play.start_tick) / 1000);
+    const std::wstring line = L"Laufzeit: " + utf8_to_wide(playtest_elapsed_text(secs));
+    SetWindowTextW(g_play.lbl_time, line.c_str());
+}
+
+// Editor entsperren, Fenster schließen, Prozesshandle freigeben. Idempotent:
+// nur aktiv, solange der Wächter einen Lauf meldet.
+void playtest_finish() {
+    if (!g_play.guard.running()) return;
+    DWORD exit_code = 0;
+    if (g_play.process) {
+        GetExitCodeProcess(g_play.process, &exit_code);
+        CloseHandle(g_play.process);
+        g_play.process = nullptr;
+    }
+    // Erst freigeben, dann das Statusfenster zerstören. Umgekehrt entsteht ein
+    // Zeitfenster, in dem das Fenster schon weg, der Editor aber noch gesperrt
+    // ist — wer (wie der UI-Smoke) prozessübergreifend auf das Fensterende
+    // wartet, sieht dann einen gesperrten Editor. Diese Reihenfolge macht das
+    // Fensterende zu einem verlässlichen Zeichen für „Editor ist bedienbar“.
+    for (HWND win : g_play.locked) if (IsWindow(win)) EnableWindow(win, TRUE);
+    g_play.locked.clear();
+    g_play.guard.finish();
+    EnableWindow(g.main, TRUE);
+    if (g_play.win) {
+        HWND win = g_play.win;
+        g_play.win = nullptr;
+        g_play.lbl_time = nullptr;
+        KillTimer(win, IDT_PLAYTEST);
+        DestroyWindow(win);
+    }
+    SetForegroundWindow(g.main);
+    core::log_info("Playtest beendet (Exit-Code " + std::to_string(exit_code) + ")");
+    status_mode(L"Playtest beendet - Editor wieder bedienbar");
+}
+
+// "Playtest beenden": Spielprozess hart beenden und den Editor freigeben.
+void playtest_stop() {
+    if (!g_play.guard.running()) return;
+    if (g_play.process) TerminateProcess(g_play.process, 0);
+    playtest_finish();
+}
+
+LRESULT CALLBACK playtest_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
+    switch (msg) {
+        case WM_COMMAND:
+            if (LOWORD(wp) == IDPLAY_STOP) { playtest_stop(); return 0; }
+            break;
+        case WM_TIMER:
+            if (wp == IDT_PLAYTEST) {
+                playtest_update_time();
+                if (g_play.process && WaitForSingleObject(g_play.process, 0) == WAIT_OBJECT_0)
+                    playtest_finish();
+                return 0;
+            }
+            break;
+        case WM_CLOSE:
+            // Schließen beendet den Playtest; sonst bliebe der Editor gesperrt.
+            playtest_stop();
+            return 0;
+        case WM_DESTROY:
+            if (g_play.win == h) { g_play.win = nullptr; g_play.lbl_time = nullptr; }
+            return 0;
+    }
+    return DefWindowProcW(h, msg, wp, lp);
+}
+
+// Sperrfenster öffnen und den Editor sperren. Übernimmt das Prozesshandle bei
+// Erfolg; bei Misserfolg bleibt es beim Aufrufer (der es schließen muss).
+bool open_playtest_window(HANDLE process, const std::string& project, const std::string& map) {
+    if (!g_play.guard.start()) return false;
+    g_play.process = process;
+    g_play.start_tick = GetTickCount64();
+
+    // Hauptfenster und alle offenen moduslosen Editorfenster sperren. Der
+    // Statusdialog wird erst danach erzeugt und bleibt als einziges bedienbar.
+    DataPromptWindows lock{};
+    lock.owner = nullptr;   // auch das Hauptfenster selbst sammeln
+    if (EnumThreadWindows(GetCurrentThreadId(), collect_data_prompt_windows,
+                          reinterpret_cast<LPARAM>(&lock)) && !lock.failed) {
+        try { g_play.locked = lock.disabled; }
+        catch (...) { g_play.locked.clear(); }
+    }
+    for (HWND win : g_play.locked) EnableWindow(win, FALSE);
+    EnableWindow(g.main, FALSE);
+
+    WNDCLASSW wc{};
+    wc.lpfnWndProc = playtest_proc;
+    wc.hInstance = GetModuleHandleW(nullptr);
+    wc.lpszClassName = L"RuneEditorPlaytestDlg";
+    wc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
+    wc.hbrBackground = GetSysColorBrush(COLOR_BTNFACE);
+    RegisterClassW(&wc);
+
+    RECT mr{};
+    GetWindowRect(g.main, &mr);
+    const int width = ui_px(400), height = ui_px(226);
+    g_play.win = CreateWindowExW(WS_EX_DLGMODALFRAME, L"RuneEditorPlaytestDlg",
+                                 L"Playtest läuft", WS_POPUP | WS_CAPTION | WS_SYSMENU,
+                                 mr.left + (mr.right - mr.left - width) / 2,
+                                 mr.top + ui_px(140), width, height,
+                                 g.main, nullptr, GetModuleHandleW(nullptr), nullptr);
+    if (!g_play.win) {
+        // Fenster fehlt: Editor nicht gesperrt lassen, Lauf zurücknehmen.
+        for (HWND win : g_play.locked) if (IsWindow(win)) EnableWindow(win, TRUE);
+        g_play.locked.clear();
+        EnableWindow(g.main, TRUE);
+        g_play.process = nullptr;
+        g_play.guard.finish();
+        core::log_warn("Playtest-Fenster konnte nicht erzeugt werden");
+        return false;
+    }
+
+    auto ctl = [&](const wchar_t* cls, const wchar_t* text, DWORD style,
+                   int x, int y, int w, int hh, int id) {
+        HWND c = CreateWindowExW(0, cls, text, WS_CHILD | WS_VISIBLE | style,
+                                 ui_px(x), ui_px(y), ui_px(w), ui_px(hh), g_play.win,
+                                 reinterpret_cast<HMENU>(static_cast<INT_PTR>(id)),
+                                 GetModuleHandleW(nullptr), nullptr);
+        SendMessageW(c, WM_SETFONT, reinterpret_cast<WPARAM>(ui_dialog_font()), TRUE);
+        return c;
+    };
+
+    ctl(L"Static", L"Rune3D.exe läuft als eigener Prozess.", 0, 12, 10, 376, 18, 0);
+    const std::wstring proj = L"Projekt: " + utf8_to_wide(project);
+    ctl(L"Static", proj.c_str(), 0, 12, 30, 376, 18, 0);
+    const std::wstring karte = L"Karte: " + utf8_to_wide(playtest_map_label(map));
+    ctl(L"Static", karte.c_str(), 0, 12, 50, 376, 18, 0);
+    g_play.lbl_time = ctl(L"Static", L"Laufzeit: 0:00", 0, 12, 70, 376, 18, IDPLAY_TIME);
+    // B8: Die aktiven Optionen stehen sichtbar im Fenster - sonst ist beim
+    // Kampf-Test ohne Titelbild unklar, warum das Spiel anders startet.
+    const std::wstring optionen = L"Optionen: " +
+        utf8_to_wide(playtest_options_summary(g.settings.playtest, map));
+    ctl(L"Static", optionen.c_str(), 0, 12, 94, 376, 34, 0);
+    ctl(L"Static", L"Der Editor ist gesperrt, bis der Playtest endet.", 0, 12, 130, 376, 18, 0);
+    ctl(L"Button", L"Playtest beenden", BS_PUSHBUTTON, 12, 156, 170, 30, IDPLAY_STOP);
+
+    tooltip_attach(g_play.win);   // B9
+    ShowWindow(g_play.win, SW_SHOW);
+    SetForegroundWindow(g_play.win);
+    SetTimer(g_play.win, IDT_PLAYTEST, 250, nullptr);
+    playtest_update_time();
+    return true;
+}
+
 // Ausgewählte Karte speichern und im eigenen Spielprozess testen.
 void start_playtest() {
+    // Etappe 49: läuft bereits ein Playtest, nur dessen Fenster nach vorn holen.
+    if (playtest_running()) {
+        if (g_play.win) SetForegroundWindow(g_play.win);
+        return;
+    }
+    // B8: Die Optionen entscheiden, welche Karte geprüft/gespeichert wird.
+    // CurrentMap ist der bisherige Weg (aktuelle Editor-Karte speichern).
+    const PlaytestOptions options = g.settings.playtest;
+    const PlaytestCheck option_check = playtest_options_check(options);
+    if (!option_check.ok) {
+        data_prompt(g.main, utf8_to_wide(option_check.error).c_str(),
+                    L"Playtest-Optionen", MB_OK | MB_ICONWARNING);
+        return;
+    }
+    // Die aktuelle Editor-Karte wird gespeichert, wenn sie die Zielkarte ist -
+    // auch bei ausdrücklich gewählter Karte. Nur eine FREMDE Karte wird nicht
+    // gespeichert: sie hat keine ungesicherten Änderungen im Editor.
+    std::string current_id;
+    if (g.cur_map >= 0 && static_cast<std::size_t>(g.cur_map) < g.map_files.size())
+        playtest_map_id(g.map_files[static_cast<std::size_t>(g.cur_map)], current_id);
     std::string map_id;
-    if (g.cur_map >= 0) {
+    if (options.map_choice == PlaytestMapChoice::Named) map_id = options.map;
+    else if (options.map_choice == PlaytestMapChoice::ProjectStart) map_id.clear();
+    else map_id = current_id;
+    const bool ziel_ist_geladen = options.map_choice != PlaytestMapChoice::ProjectStart &&
+                                  !current_id.empty() && map_id == current_id;
+    if (ziel_ist_geladen) {
         const int map_index = g.cur_map;
-        if (map_index >= static_cast<int>(g.map_files.size()) ||
+        if (map_index < 0 || map_index >= static_cast<int>(g.map_files.size()) ||
             !playtest_map_id(g.map_files[map_index], map_id)) {
             data_prompt(g.main, L"Die ausgewählte Karte hat keine gültige Karten-ID. "
                                 L"Playtest abgebrochen.",
@@ -11577,7 +15559,7 @@ void start_playtest() {
     }
 
     std::wstring exe, args, cwd;
-    if (!playtest_command(g.root, g.project_name, map_id, exe, args, cwd)) {
+    if (!playtest_command_options(g.root, g.project_name, map_id, options, exe, args, cwd)) {
         data_prompt(g.main, L"Rune3D.exe wurde nicht gefunden oder Projekt-/Kartenname ist ungültig. "
                             L"Bitte den Build und die Auswahl prüfen.",
                     L"RuneEditor", MB_OK | MB_ICONERROR);
@@ -11594,10 +15576,40 @@ void start_playtest() {
                     L"RuneEditor", MB_OK | MB_ICONERROR);
         return;
     }
-    CloseHandle(pi.hProcess);
     CloseHandle(pi.hThread);
+    // Etappe 49: Prozesshandle behalten und den Editor sperren, bis das Spiel
+    // endet. Schlägt das Fenster fehl, läuft das Spiel unbetreut weiter.
+    if (!open_playtest_window(pi.hProcess, g.project_name, map_id))
+        CloseHandle(pi.hProcess);
+    // B9: Der Playtest-Schritt ist nicht aus Dateien ableitbar - merken.
+    if (!g.settings.first_run.playtest_done) {
+        g.settings.first_run.playtest_done = true;
+        settings_save();
+        first_run_refresh();
+    }
     core::log_info("Playtest gestartet: Projekt " + g.project_name +
-                   (map_id.empty() ? " (Projekt-Startkarte)" : ", Karte " + map_id));
+                   (map_id.empty() ? " (Projekt-Startkarte)" : ", Karte " + map_id) +
+                   " | " + playtest_options_summary(options, map_id));
+}
+
+// B8: Optionen einstellen (Umschalt+F4). "Starten" übernimmt und startet,
+// "Nur speichern" übernimmt ohne Start. Gespeichert wird in editor_settings.json.
+void open_playtest_options() {
+    if (playtest_running()) {
+        if (g_play.win) SetForegroundWindow(g_play.win);
+        return;
+    }
+    std::string current_map;
+    if (g.cur_map >= 0 && static_cast<std::size_t>(g.cur_map) < g.map_files.size())
+        playtest_map_id(g.map_files[static_cast<std::size_t>(g.cur_map)], current_map);
+    PlaytestOptions options = g.settings.playtest;
+    bool start = false;
+    if (!open_playtest_options_dialog(options, start, current_map)) return;
+    g.settings.playtest = options;
+    settings_save();
+    status_mode(utf8_to_wide("Playtest-Optionen: " +
+                             playtest_options_summary(options, current_map)).c_str());
+    if (start) start_playtest();
 }
 
 } // namespace rune::editor
@@ -11629,6 +15641,8 @@ int main(int argc, char** argv) {
     core::log_open("log\\editor.log");
     core::log_info("=== RuneEditor startet ===");
     core::log_info("Wurzel: " + g.root);
+    // B1/B9: gemerkte Aufteilung/Fensterplatz/Projektverlauf laden.
+    settings_load();
 
     // Etappe 19f: Daten-Check mit klarem Hinweis (siehe main.cpp). Ohne
     // game/-Ordner fehlt dem Editor boot.rb (Ruby-Szene), prefabs.json und
@@ -11685,7 +15699,7 @@ int main(int argc, char** argv) {
 
     // Gemeinsame Steuerelemente (Win32-Design)
     INITCOMMONCONTROLSEX icc{ sizeof(icc), ICC_STANDARD_CLASSES | ICC_BAR_CLASSES |
-                                             ICC_TREEVIEW_CLASSES |
+                                             ICC_TREEVIEW_CLASSES | ICC_TAB_CLASSES |
                                              ICC_LISTVIEW_CLASSES };
     InitCommonControlsEx(&icc);
 
@@ -11699,6 +15713,11 @@ int main(int argc, char** argv) {
     AppendMenuW(file_menu, MF_STRING, ID_MENU_SAVE, L"Karte speichern\tStrg+S");
     AppendMenuW(file_menu, MF_SEPARATOR, 0, nullptr);
     AppendMenuW(file_menu, MF_STRING, ID_MENU_PROJECT, L"Projekt wechseln...");
+    AppendMenuW(file_menu, MF_SEPARATOR, 0, nullptr);
+    // B8: F4 war nur in der Werkzeugleiste; im Menü steht es jetzt samt Optionen.
+    AppendMenuW(file_menu, MF_STRING, ID_MENU_PLAYTEST, L"Playtest starten\tF4");
+    AppendMenuW(file_menu, MF_STRING, ID_MENU_PLAYTEST_OPTIONS,
+                L"Playtest-Optionen...\tUmschalt+F4");
     AppendMenuW(file_menu, MF_SEPARATOR, 0, nullptr);
     AppendMenuW(file_menu, MF_STRING, ID_MENU_EXIT, L"Beenden");
     HMENU map_menu = CreatePopupMenu();     // Karten werden dynamisch angehängt
@@ -11715,11 +15734,25 @@ int main(int argc, char** argv) {
     AppendMenuW(tex_menu, MF_STRING, ID_MENU_TILESET, L"Tileset-Editor...\tF7");
     AppendMenuW(tex_menu, MF_STRING, ID_MENU_MATERIALS, L"Materialbase...\tF3");
     HMENU view_menu = CreatePopupMenu();
+    AppendMenuW(view_menu, MF_STRING, ID_MENU_TOP_DOWN, L"Orthografische Draufsicht\tStrg+0");
+    AppendMenuW(view_menu, MF_STRING, ID_MENU_FOCUS_SELECTION, L"Auswahl zentrieren\tF");
     AppendMenuW(view_menu, MF_STRING, ID_MENU_RESETCAM, L"Kamera zurücksetzen");
+    sync_top_down_menu();
     AppendMenuW(view_menu, MF_SEPARATOR, 0, nullptr);
     AppendMenuW(view_menu, MF_STRING, ID_MENU_MAPS_MORE, L"Kartenbereich vergrößern");
     AppendMenuW(view_menu, MF_STRING, ID_MENU_PALETTE_MORE, L"Palette vergrößern");
     AppendMenuW(view_menu, MF_STRING, ID_MENU_LAYOUT_RESET, L"Aufteilung zurücksetzen");
+    AppendMenuW(view_menu, MF_STRING, ID_MENU_SIDE_WIDER, L"Seitenleisten breiter");
+    AppendMenuW(view_menu, MF_STRING, ID_MENU_SIDE_NARROWER, L"Seitenleisten schmaler");
+    AppendMenuW(view_menu, MF_SEPARATOR, 0, nullptr);
+    AppendMenuW(view_menu, MF_STRING, ID_MENU_INSPECTOR, L"Inspektor anzeigen");
+    CheckMenuItem(view_menu, ID_MENU_INSPECTOR,
+                  g.settings.inspector_visible ? MF_CHECKED : MF_UNCHECKED);
+    AppendMenuW(view_menu, MF_SEPARATOR, 0, nullptr);
+    AppendMenuW(view_menu, MF_STRING, ID_MENU_LOG, L"Log anzeigen...");   // B8
+    AppendMenuW(view_menu, MF_STRING, ID_MENU_UNDO_HISTORY,
+                L"Verlauf (Rückgängig)...\tStrg+Umschalt+H");   // B9
+    AppendMenuW(view_menu, MF_STRING, ID_MENU_COLORS, L"Farben...");   // B9
     // Etappe 30: Bedienhinweise stehen in Hilfe > Bedienung (F1), nicht als
     // ausgegraute Pseudo-Menüeinträge.
     // Etappe 30: „Modus“ und „Maßstab“ wie im RPG Maker XP (Ebenen 1-3 +
@@ -11730,6 +15763,15 @@ int main(int argc, char** argv) {
     AppendMenuW(layer_menu, MF_STRING, ID_MENU_LAYER_TERRAIN, L"&Gelände (XP: Ebene 1 – Boden/Höhe)");
     AppendMenuW(layer_menu, MF_STRING, ID_MENU_LAYER_OBJECTS, L"&Objekte (XP: Ebene 2/3)");
     AppendMenuW(layer_menu, MF_STRING, ID_MENU_LAYER_EVENTS, L"&Events (XP: Ereignisebene)");
+    // B2: Menü „Zeichnen" wie XP (Stift/Rechteck/Ellipse), synchron zur Toolbar.
+    HMENU draw_menu = CreatePopupMenu();
+    g.menu_draw = draw_menu;
+    AppendMenuW(draw_menu, MF_STRING, IDC_BTN_SHAPE_PEN, L"&Stift (freier Strich)");
+    AppendMenuW(draw_menu, MF_STRING, IDC_BTN_SHAPE_RECT, L"&Rechteck aufziehen");
+    AppendMenuW(draw_menu, MF_STRING, IDC_BTN_SHAPE_ELLIPSE, L"&Ellipse aufziehen");
+    AppendMenuW(draw_menu, MF_STRING, IDC_BTN_SHAPE_FILL, L"&Füllen (Boden ganze Karte)");
+    CheckMenuRadioItem(draw_menu, IDC_BTN_SHAPE_PEN, IDC_BTN_SHAPE_FILL,
+                       IDC_BTN_SHAPE_PEN + static_cast<int>(g.brush_shape), MF_BYCOMMAND);
     HMENU scale_menu = CreatePopupMenu();
     g.menu_scale = scale_menu;
     AppendMenuW(scale_menu, MF_STRING, ID_MENU_SCALE_NEAR, L"1/1 &nah");
@@ -11740,9 +15782,26 @@ int main(int argc, char** argv) {
     CheckMenuRadioItem(scale_menu, ID_MENU_SCALE_NEAR, ID_MENU_SCALE_FAR, ID_MENU_SCALE_MID, MF_BYCOMMAND);
     HMENU help_menu = CreatePopupMenu();
     AppendMenuW(help_menu, MF_STRING, ID_MENU_HELP, L"Bedienung...\tF1");
+    AppendMenuW(help_menu, MF_STRING, ID_MENU_SHORTCUTS, L"Tastenkürzel...\tUmschalt+F1");
+    AppendMenuW(help_menu, MF_STRING, ID_MENU_HELP_CONTEXT, L"Dialoge...");   // B9
+    AppendMenuW(help_menu, MF_SEPARATOR, 0, nullptr);
+    AppendMenuW(help_menu, MF_STRING, ID_MENU_FIRST_RUN, L"Erste Schritte...");   // B9
+    // B2: Menü „Bearbeiten" (Undo/Redo + Cut/Copy/Paste/Delete auf Karten-Marker).
+    HMENU edit_menu = CreatePopupMenu();
+    g.menu_edit = edit_menu;
+    AppendMenuW(edit_menu, MF_STRING, ID_MENU_EDIT_UNDO, L"&Rückgängig\tStrg+Z");
+    AppendMenuW(edit_menu, MF_STRING, ID_MENU_EDIT_REDO, L"&Wiederholen\tStrg+Y");
+    AppendMenuW(edit_menu, MF_SEPARATOR, 0, nullptr);
+    AppendMenuW(edit_menu, MF_STRING, ID_MENU_EDIT_CUT, L"&Ausschneiden\tStrg+X");
+    AppendMenuW(edit_menu, MF_STRING, ID_MENU_EDIT_COPY, L"&Kopieren\tStrg+C");
+    AppendMenuW(edit_menu, MF_STRING, ID_MENU_EDIT_PASTE, L"&Einfügen\tStrg+V");
+    AppendMenuW(edit_menu, MF_SEPARATOR, 0, nullptr);
+    AppendMenuW(edit_menu, MF_STRING, ID_MENU_EDIT_DELETE, L"&Löschen\tEntf");
     AppendMenuW(g.menu, MF_POPUP, reinterpret_cast<UINT_PTR>(file_menu), L"&Datei");
+    AppendMenuW(g.menu, MF_POPUP, reinterpret_cast<UINT_PTR>(edit_menu), L"&Bearbeiten");
     AppendMenuW(g.menu, MF_POPUP, reinterpret_cast<UINT_PTR>(map_menu), L"&Karte");
     AppendMenuW(g.menu, MF_POPUP, reinterpret_cast<UINT_PTR>(layer_menu), L"&Modus");
+    AppendMenuW(g.menu, MF_POPUP, reinterpret_cast<UINT_PTR>(draw_menu), L"&Zeichnen");
     AppendMenuW(g.menu, MF_POPUP, reinterpret_cast<UINT_PTR>(scale_menu), L"Maßs&tab");
     AppendMenuW(g.menu, MF_POPUP, reinterpret_cast<UINT_PTR>(tex_menu), L"&Grafik");
     AppendMenuW(g.menu, MF_POPUP, reinterpret_cast<UINT_PTR>(view_menu), L"&Ansicht");
@@ -11751,17 +15810,34 @@ int main(int argc, char** argv) {
     // Etappe 19c: Kontextmenü für Viewport und Objektliste (Rechtsklick).
     g.ctx_obj = CreatePopupMenu();
     AppendMenuW(g.ctx_obj, MF_STRING, ID_CTX_PLACE, L"Objekt hier setzen");
-    AppendMenuW(g.ctx_obj, MF_STRING, ID_CTX_FOCUS, L"Kamera darauf richten");
+    AppendMenuW(g.ctx_obj, MF_STRING, ID_CTX_FOCUS, L"Kamera darauf richten\tF");
     AppendMenuW(g.ctx_obj, MF_SEPARATOR, 0, nullptr);
-    AppendMenuW(g.ctx_obj, MF_STRING, ID_CTX_DUP, L"Objekt duplizieren");
-    AppendMenuW(g.ctx_obj, MF_STRING, ID_CTX_DEL, L"Objekt löschen");
+    AppendMenuW(g.ctx_obj, MF_STRING, ID_CTX_DUP, L"Objekt duplizieren\tStrg+D");
+    AppendMenuW(g.ctx_obj, MF_STRING, ID_CTX_DROP_TERRAIN, L"Auf Gelände absetzen (Y-Versatz entfernen)");
+    AppendMenuW(g.ctx_obj, MF_STRING, ID_CTX_DEL, L"Objekt löschen\tEntf");
     g.ctx_view = CreatePopupMenu();
     AppendMenuW(g.ctx_view, MF_STRING, ID_CTX_PLAYER_START, L"Spieler-Startposition hier setzen");
     AppendMenuW(g.ctx_view, MF_SEPARATOR, 0, nullptr);
     AppendMenuW(g.ctx_view, MF_STRING, ID_CTX_PLACE, L"Objekt hier setzen");
-    AppendMenuW(g.ctx_view, MF_STRING, ID_CTX_FOCUS, L"Kamera auf ausgewähltes Objekt richten");
-    AppendMenuW(g.ctx_view, MF_STRING, ID_CTX_DUP, L"Objekt duplizieren");
-    AppendMenuW(g.ctx_view, MF_STRING, ID_CTX_DEL, L"Objekt löschen");
+    AppendMenuW(g.ctx_view, MF_STRING, ID_CTX_FOCUS, L"Kamera auf ausgewähltes Objekt richten\tF");
+    AppendMenuW(g.ctx_view, MF_STRING, ID_CTX_DUP, L"Objekt duplizieren\tStrg+D");
+    AppendMenuW(g.ctx_view, MF_STRING, ID_CTX_DROP_TERRAIN, L"Auf Gelände absetzen (Y-Versatz entfernen)");
+    AppendMenuW(g.ctx_view, MF_STRING, ID_CTX_DEL, L"Objekt löschen\tEntf");
+    // B4: Event-/NPC-Kontextmenü. Die aktiven Einträge entscheidet zur Laufzeit
+    // map_context_actions; Kopieren/Einfügen nutzen die Event-Zwischenablage.
+    g.ctx_event = CreatePopupMenu();
+    AppendMenuW(g.ctx_event, MF_STRING, ID_CTX_EDIT, L"Bearbeiten");
+    AppendMenuW(g.ctx_event, MF_STRING, ID_CTX_COPY, L"Event kopieren");
+    AppendMenuW(g.ctx_event, MF_STRING, ID_CTX_DEL, L"Löschen");
+    AppendMenuW(g.ctx_event, MF_SEPARATOR, 0, nullptr);
+    AppendMenuW(g.ctx_event, MF_STRING, ID_CTX_NEW, L"Neues leeres Event hier");
+    AppendMenuW(g.ctx_event, MF_STRING, ID_CTX_TEMPLATE_BASE + 0, L"Vorlage: Text-NPC");
+    AppendMenuW(g.ctx_event, MF_STRING, ID_CTX_TEMPLATE_BASE + 1, L"Vorlage: Truhe (Item + Self-Switch)");
+    AppendMenuW(g.ctx_event, MF_STRING, ID_CTX_TEMPLATE_BASE + 2, L"Vorlage: Tür (Self-Switch)");
+    AppendMenuW(g.ctx_event, MF_STRING, ID_CTX_TEMPLATE_BASE + 3, L"Vorlage: Schalter (Self-Switch)");
+    AppendMenuW(g.ctx_event, MF_STRING, ID_CTX_PASTE, L"Event hier einfügen");
+    AppendMenuW(g.ctx_event, MF_SEPARATOR, 0, nullptr);
+    AppendMenuW(g.ctx_event, MF_STRING, ID_CTX_PLAYER_START, L"Spieler-Startposition hier setzen");
 
     // Hauptfenster
     WNDCLASSW wc{};
@@ -11811,6 +15887,8 @@ int main(int argc, char** argv) {
     if (event_view_work_area(g.main, nullptr, work)) wanted = event_layout_fit(work, wanted);
     SetWindowPos(g.main, nullptr, wanted.left, wanted.top, wanted.right - wanted.left,
                  wanted.bottom - wanted.top, SWP_NOZORDER | SWP_NOACTIVATE);
+    // B1: gespeicherter Platz schlägt die Startgröße, wenn er noch passt.
+    settings_apply_window();
 
     // Etappe 18a: eigenes Fenster-Icon (Runenstein, prozedural gezeichnet).
     set_window_icons(g.main, draw_icon_editor);
@@ -11931,7 +16009,7 @@ int main(int argc, char** argv) {
     make_control(L"Static", L"Objekt auswählen.", 0,
                  0, 0, 1, 1, IDC_LBL_PROPS_HINT, inspector);
     // Etappe 27b: keine eigenen Dialoge, nur Wegweiser auf F5/F6.
-    make_control(L"Button", L"NPCs/Objekte (F5)", BS_PUSHBUTTON | WS_TABSTOP,
+    make_control(L"Button", L"Objekte (F5)", BS_PUSHBUTTON | WS_TABSTOP,
                  0, 0, 1, 1, IDC_BTN_INSP_PLACEMENT, inspector);
     make_control(L"Button", L"Events (F6)", BS_PUSHBUTTON | WS_TABSTOP,
                  0, 0, 1, 1, IDC_BTN_INSP_EVENTS, inspector);
@@ -12022,6 +16100,9 @@ int main(int argc, char** argv) {
                 if (!last.empty() && core::win_path::to_wide(last, checked)) startup = last;
                 else if (!last.empty())
                     core::log_warn("Alter Projektmerker ist kein UTF-8; Projekt erneut auswählen");
+            } else if (!g.settings.last_project.empty()) {
+                // B9: neuer Merker in editor_settings.json (alter log-Merker fehlt).
+                startup = rune::editor::editor_settings_project_name(g.settings.last_project);
             }
         }
         if (!switch_project(startup)) {
@@ -12037,8 +16118,24 @@ int main(int argc, char** argv) {
 
     // Prefab-Liste füllen (Etappe 37: gemeinsam mit „Neuer Typ“)
     refresh_prefab_list();
-    set_mode(1);   // Etappe 19c: Startmodus Setzen (Radio-Haken zentral)
-    status_mode(L"Setzen-Modus");
+    // B9: gemerktes Werkzeug statt immer "Setzen". Der Weg über WM_COMMAND ist
+    // derselbe wie ein Klick auf den Toolbar-Knopf - Statuszeile, Pinseltextur
+    // und Ebenenwahl bleiben dadurch identisch.
+    {
+        const int tool_ids[6] = { 0, IDC_BTN_PLACE, IDC_BTN_SELECT, IDC_BTN_MOVE,
+                                  IDC_BTN_PAINT, IDC_BTN_HEIGHT };
+        const int tool = std::clamp(g.settings.tool, 1, 5);
+        SendMessageW(g.main, WM_COMMAND, static_cast<WPARAM>(tool_ids[tool]), 0);
+        if (tool == 2) {
+            // Auswahl ist neutral und verlässt die Ebene nicht: gemerkte Ebene
+            // wiederherstellen, damit der Neustart mitten im Eventbau weitergeht.
+            g.layer = static_cast<EditorLayer>(std::clamp(g.settings.layer, 0, 2));
+            if (g.menu_layer)
+                CheckMenuRadioItem(g.menu_layer, ID_MENU_LAYER_TERRAIN, ID_MENU_LAYER_EVENTS,
+                                   ID_MENU_LAYER_TERRAIN + static_cast<int>(g.layer), MF_BYCOMMAND);
+            toolbar_sync_layer();
+        }
+    }
     sync_object_list();
     sync_property_fields();
     update_title();
@@ -12046,9 +16143,15 @@ int main(int argc, char** argv) {
     // Etappe 18a: Drag&Drop von PNG/BMP erlauben (Import als Textur).
     DragAcceptFiles(g.main, TRUE);
 
+    // B9: Tooltips an Palette, Inspektor und Kartenbaum (die Werkzeugleiste
+    // bringt ihre Texte selbst mit).
+    tooltip_attach(g.main);
     ShowWindow(g.main, SW_SHOWDEFAULT);
     UpdateWindow(g.main);
     core::log_info("Editor-Hauptschleife läuft");
+    // B9: Ein neuer Nutzer bekommt die vier ersten Schritte gezeigt - nur
+    // solange etwas offen ist und er es nicht abgestellt hat.
+    first_run_auto_open();
 
     // ------------------------------------------------------ Hauptschleife
     double last = qpc_now();
@@ -12061,18 +16164,82 @@ int main(int argc, char** argv) {
             if (msg.message == WM_QUIT) { running = false; break; }
             // Auch moduslose Dialoge brauchen Tab/Esc/Enter; Mehrzeiler
             // behalten Enter dank ES_WANTRETURN als Zeilenumbruch.
-            if (g.props_dlg && IsDialogMessageW(g.props_dlg, &msg)) continue;
+            if (g.props_dlg && IsDialogMessageW(g.props_dlg, &msg)) {
+                // B5: Fokus im Scrollausschnitt nachführen (F2 / Neue Karte).
+                event_view_reveal_new_focus(g_dlg_view, g.props_dlg);
+                continue;
+            }
             if (event_editor_open() && IsDialogMessageW(g_ev.win, &msg)) {
                 event_view_reveal_new_focus(g_ev.view, g_ev.win);
                 continue;
             }
+            // B9: Strg+Z/Y in der Datenbank. WM_KEYDOWN geht an das fokussierte
+            // Control, nicht an den Dialog - darum steht es hier in der
+            // Schleife (wie Strg+S im Script-Editor). In Eingabefeldern bleibt
+            // das native Undo des Controls zuständig.
+            if (g_db.win && !g.data_prompt_active && msg.message == WM_KEYDOWN &&
+                (msg.wParam == 'Z' || msg.wParam == 'Y') &&
+                (GetKeyState(VK_CONTROL) & 0x8000) &&
+                (msg.hwnd == g_db.win || IsChild(g_db.win, msg.hwnd))) {
+                bool im_text = msg.hwnd == g_db.big || msg.hwnd == g_db.ed_gold;
+                for (int i = 0; !im_text && i < DB_MAX_ROWS; ++i)
+                    if (msg.hwnd == g_db.ed[i] || msg.hwnd == g_db.cb[i]) im_text = true;
+                if (!im_text && !g_db.syncing) {
+                    if (msg.wParam == 'Z') db_undo_action(); else db_redo_action();
+                    continue;
+                }
+            }
+            // B5/B9: Auch F9 bekommt Tabulator-Navigation und führt den Fokus
+            // im Scrollausschnitt nach - sonst liegt das nächste Feld im Verborgenen.
+            if (g_db.win && !g.data_prompt_active && IsDialogMessageW(g_db.win, &msg)) {
+                event_view_reveal_new_focus(g_db.view, g_db.win);
+                continue;
+            }
+            // B9: Hilfe und Verlauf sind moduslos, sollen sich aber wie
+            // Dialoge bedienen lassen (Tabulator, Enter auf dem Knopf).
+            if (g_help.win && !g.data_prompt_active &&
+                (msg.hwnd == g_help.win || IsChild(g_help.win, msg.hwnd)) &&
+                IsDialogMessageW(g_help.win, &msg)) continue;
+            if (g_uh.win && !g.data_prompt_active &&
+                (msg.hwnd == g_uh.win || IsChild(g_uh.win, msg.hwnd)) &&
+                IsDialogMessageW(g_uh.win, &msg)) continue;
+            if (g_clr.win && !g.data_prompt_active &&
+                (msg.hwnd == g_clr.win || IsChild(g_clr.win, msg.hwnd)) &&
+                IsDialogMessageW(g_clr.win, &msg)) continue;
+            if (g_fr.win && !g.data_prompt_active &&
+                (msg.hwnd == g_fr.win || IsChild(g_fr.win, msg.hwnd)) &&
+                IsDialogMessageW(g_fr.win, &msg)) continue;
+            // B5: F7 (Tileset) ebenso — Tabulator und Fokus-Nachführung im Ausschnitt.
+            if (g_ts.win && !g.data_prompt_active && IsDialogMessageW(g_ts.win, &msg)) {
+                event_view_reveal_new_focus(g_ts.view, g_ts.win);
+                continue;
+            }
             if (g_sc.win && (msg.hwnd == g_sc.win || IsChild(g_sc.win, msg.hwnd))) {
+                // B9: Strg+Z/Y stellt Scriptlisten-Operationen zurück (Neu,
+                // Löschen, Einfügen, Duplikat, Verschieben). Im Codefeld bleibt
+                // das native Undo des Controls - Tippen ist kein Listen-Schritt.
+                if (!g.data_prompt_active && msg.message == WM_KEYDOWN &&
+                    (msg.wParam == 'Z' || msg.wParam == 'Y') &&
+                    (GetKeyState(VK_CONTROL) & 0x8000) &&
+                    msg.hwnd != g_sc.code && msg.hwnd != g_sc.name) {
+                    if (msg.wParam == 'Z') sc_undo_action(); else sc_redo_action();
+                    continue;
+                }
                 if (!g.data_prompt_active && msg.message == WM_KEYDOWN && msg.wParam == 'S' &&
                     (GetKeyState(VK_CONTROL) & 0x8000)) {
                     PostMessageW(g_sc.win, WM_COMMAND, MAKEWPARAM(IDSC_SAVE, BN_CLICKED), 0);
                     continue;
                 }
                 if (IsDialogMessageW(g_sc.win, &msg)) continue;
+            }
+            // B6: Trefferfenster der globalen Suche — Tabulator und Enter
+            // (Springen) sollen wie in einem Dialog wirken.
+            if (g_srch.win && (msg.hwnd == g_srch.win || IsChild(g_srch.win, msg.hwnd))) {
+                if (!g.data_prompt_active && msg.message == WM_KEYDOWN && msg.wParam == VK_ESCAPE) {
+                    DestroyWindow(g_srch.win);
+                    continue;
+                }
+                if (IsDialogMessageW(g_srch.win, &msg)) continue;
             }
             const HWND old_focus = GetFocus();
             const bool main_child = msg.hwnd == g.main || IsChild(g.main, msg.hwnd);
@@ -12097,6 +16264,7 @@ int main(int argc, char** argv) {
                 main_panel_reveal(g.inspector, GetFocus());
             }
             if (event_editor_open()) event_view_reveal_new_focus(g_ev.view, g_ev.win);
+            if (database_editor_open()) event_view_reveal_new_focus(g_db.view, g_db.win);
         }
         if (!running) break;
 

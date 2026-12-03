@@ -48,6 +48,15 @@ void set_volume(const std::string& name, float volume);
 // Aktuelle Lautstärke eines Namens (0, wenn keine Stimme läuft) - für Tests/Skripte.
 float volume_of(const std::string& name);
 
+// A4 (RGSS Audio.bgm_pos/bgs_pos/se_pos): Abspielposition der ersten Stimme
+// dieses Namens in SAMPLES (44100 Hz, mono). 0, wenn keine Stimme läuft.
+// Loops zählen ab dem letzten Durchlauf, wie RGSS es für WAV tut.
+size_t position_of(const std::string& name);
+
+// A4: Länge eines angemeldeten Klangs in Samples (0 = unbekannt). Damit kann
+// ein Script die Position ins Verhältnis setzen (Audio.bgm_pos / bgm_laenge).
+size_t length_of(const std::string& name);
+
 // Einmal pro Frame aufrufen: füllt freigewordene Puffer neu.
 void update();
 

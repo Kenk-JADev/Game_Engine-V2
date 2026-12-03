@@ -13,7 +13,7 @@ class Window_PartyCommand < Window_Selectable
     super(0, 0, 640, 64)
     self.contents = Bitmap.new(width - 32, height - 32)
     self.back_opacity = 160
-    @commands = ["Fight", "Escape"]
+    @commands = [$data_system.words.fight, $data_system.words.escape]
     @item_max = 2
     @column_max = 2
     draw_item(0, normal_color)

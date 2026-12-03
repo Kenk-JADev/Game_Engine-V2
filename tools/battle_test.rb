@@ -140,6 +140,15 @@ def druck(*keys)
   Rune::Input.pressed = []
 end
 
+# A6: Cursor namebasiert auf einen Befehl bewegen (unabhängig von der
+# COMMANDS-Reihenfolge, die seit A6 "Wache" zwischen Fertigkeit/Item führt).
+def befehl(name)
+  Battle::COMMANDS.size.times do
+    break if Battle::COMMANDS[Battle.command_index] == name
+    druck(:down)
+  end
+end
+
 def druck_ui(interp, *keys)
   Rune::Input.pressed = keys
   interp.update(0.016)
@@ -192,7 +201,7 @@ check('Schaden zieht HP ab') { goblin.hp < hp0 && goblin.hp >= 0 }
 puts '== Flucht =='
 Battle.abort!
 Battle.start('waldweg', can_escape: false)
-3.times { druck(:down) }
+befehl('Flucht')
 check('Cursor auf Flucht') { Battle::COMMANDS[Battle.command_index] == 'Flucht' }
 druck(:enter)
 check('Flucht ohne can_escape: kein Abbruch, weiter Befehle') do
@@ -203,7 +212,7 @@ Battle.abort!
 # Battle.attempt_escape ohne Receiver aufgerufen -> Singleton-Stub gewinnt).
 Battle.singleton_class.send(:define_method, :rand) { 0.9 }
 Battle.start('waldweg')
-3.times { druck(:down) }
+befehl('Flucht')
 druck(:enter)
 check('Flucht fehlschlagen: Runde beendet (Phase execute)') do
   Battle.active? && Battle.phase == :execute
@@ -215,7 +224,7 @@ end
 Battle.abort!
 Battle.singleton_class.send(:define_method, :rand) { 0.1 }
 Battle.start('waldweg')
-3.times { druck(:down) }
+befehl('Flucht')
 druck(:enter)
 check('Flucht gelungen -> Kampf vorbei (Ergebnis flucht)') do
   !Battle.active? && Battle.result == :flucht
@@ -230,7 +239,7 @@ menge0 = Party.item_count('heiltrank') + 1
 Party.add_item('heiltrank', 1)
 Battle.actors[0].damage(20)
 check('usable_items enthält heiltrank') { Battle.usable_items.include?('heiltrank') }
-2.times { druck(:down) }
+befehl('Item')
 check('Cursor auf Item') { Battle::COMMANDS[Battle.command_index] == 'Item' }
 druck(:enter)
 check('Item-Auswahl offen') { Battle.phase == :item }
@@ -448,8 +457,8 @@ interp6 = Interpreter.new
 interp6.start([{ 'cmd' => 'input_number', 'name' => 'klemme', 'digits' => 99,
                  'initial' => 12345678 }])
 interp6.update(0.016)
-check('digits clamp 1..6, initial clamp') do
-  interp6.num_input[:digits] == 6 && interp6.num_input[:ziffern] == [9, 9, 9, 9, 9, 9]
+check('digits clamp 1..8, initial clamp') do
+  interp6.num_input[:digits] == 8 && interp6.num_input[:ziffern] == [1, 2, 3, 4, 5, 6, 7, 8]
 end
 interp6.instance_variable_set(:@num_input, nil)
 

@@ -23,14 +23,25 @@
 #  der Datenbank; das Inventar speichert nur Mengen.
 # ============================================================================
 
+require 'system_settings' # B5: F9-Register System (Startparty, Musik, Klänge)
+
 class Party
   Actor = Struct.new(:id, :name, :klass, :level, :max_hp, :max_mp, :hp, :mp,
-                     :atk, :def, :spi, :agi, :exp, :states, keyword_init: true) do
+                     :atk, :def, :spi, :agi, :exp, :states,
+                     :equipment, :class_id, :character_key, :battler_key, :face_key,
+                     keyword_init: true) do
     # Etappe 24 (XP 313): Zustände hängen wie im Kampf am Helden
     # ([{ id:, turns: }]); außerhalb des Kampfes läuft `turns` nicht ab.
+    # Etappe 48: Ausrüstung/Klasse/Grafik sind additive Felder; alte Spielstände
+    # ohne sie behalten die Datenbank-Defaults.
     def initialize(**felder)
       super
       self.states ||= []
+      self.equipment ||= { 'weapon' => nil, 'armor' => nil, 'accessory' => nil }
+      self.class_id ||= klass.to_s
+      self.character_key ||= ''
+      self.battler_key ||= ''
+      self.face_key ||= ''
     end
 
     def damaged? = hp < max_hp
@@ -47,8 +58,9 @@ class Party
     end
 
     # Gesamt-Exp, die die nächste Stufe braucht (XP: Game_Actor#next_exp).
+    # Eigene `exp_list` des Helden hat Vorrang vor der globalen Kurve.
     def next_exp
-      Party.exp_for_level(level.to_i + 1)
+      Party.exp_fuer(self, level.to_i + 1)
     end
 
     # Gelernte Fertigkeiten (XP: Game_Actor#skills) - IDs aus database.json.
@@ -71,10 +83,12 @@ class Party
 
   @actors = []
   @items = {}
+  @weapons = {}
+  @armors = {}
   @gold = 0
 
   class << self
-    attr_reader :actors, :items, :gold
+    attr_reader :actors, :items, :weapons, :armors, :gold
   end
 
   # Höchste Stufe (XP: final_level = 99) und Kurven-Exponent.
@@ -98,11 +112,76 @@ class Party
   # Erfahrung hebt mehrere Stufen auf einmal. Rückgabe: neue Stufe.
   def self.set_exp(actor, value)
     return actor.level if actor.nil?
-    gesamtziel = actor[:exp] = [[value.to_i, 0].max, exp_for_level(MAX_LEVEL)].min
-    while actor.level.to_i < MAX_LEVEL && gesamtziel >= exp_for_level(actor.level.to_i + 1)
+    gesamtziel = actor[:exp] = [[value.to_i, 0].max, exp_fuer(actor, MAX_LEVEL)].min
+    while actor.level.to_i < MAX_LEVEL && gesamtziel >= exp_fuer(actor, actor.level.to_i + 1)
       level_up!(actor)
     end
     actor.level
+  end
+
+  # A6: Datenbank-Definition eines Helden (für Kurven aus RPG::Actor).
+  def self.actor_def(id)
+    return nil unless defined?(::Database) && ::Database.respond_to?(:database)
+    db = ::Database.database
+    return nil unless db.is_a?(Hash)
+
+    Array(db['actors']).find { |h| h.is_a?(Hash) && h['id'].to_s == id.to_s }
+  end
+
+  # A6: eigene EXP-Kurve des Helden (XP: Game_Actor#exp_list). Ohne Angabe
+  # gilt die globale Kurve. `exp_list` ist eine Liste je Stufe (Index 0 =
+  # Stufe 1) oder ein Hash {stufe => exp}.
+  def self.exp_kurve(actor)
+    defi = actor_def(actor.respond_to?(:id) ? actor.id : actor)
+    liste = defi.is_a?(Hash) ? defi['exp_list'] : nil
+    return nil if liste.nil?
+    if liste.is_a?(Hash)
+      liste.each_with_object({}) { |(k, v), h| h[k.to_i] = v.to_i }
+    elsif liste.is_a?(Array)
+      liste.each_with_index.each_with_object({}) { |(v, i), h| h[i + 1] = v.to_i }
+    end
+  end
+
+  # EXP-Schwelle für einen Helden auf einer Stufe (eigene Kurve zuerst).
+  def self.exp_fuer(actor, level)
+    kurve = exp_kurve(actor)
+    return exp_for_level(level) unless kurve
+
+    stufe = [[level.to_i, 1].max, MAX_LEVEL].min
+    return kurve[stufe].to_i if kurve.key?(stufe)
+    # Oberhalb der Kurve: letzte Schwelle weiterschreiben (kein Absturz).
+    letzte = kurve.keys.max || 1
+    return kurve[letzte].to_i if stufe <= letzte
+    exp_for_level(stufe)
+  end
+
+  # A6: Parameterkurve des Helden (XP: RPG::Actor#parameters, Table 6x100).
+  # Zeilen: 0 maxhp, 1 maxsp, 2 str, 3 dex, 4 agi, 5 int. Die JSON-Form darf
+  # auch benannte Listen führen ({"max_hp" => [...], "str" => [...]}).
+  # Rückgabe: Hash mit Listen (Index 0 = Stufe 1) oder nil.
+  PARAMETER_ZEILEN = %w[max_hp max_mp str dex agi int].freeze
+
+  def self.parameter_kurve(actor)
+    defi = actor_def(actor.respond_to?(:id) ? actor.id : actor)
+    werte = defi.is_a?(Hash) ? defi['parameters'] : nil
+    return nil if werte.nil?
+    if werte.is_a?(Array)
+      return nil unless werte.size >= 6
+      PARAMETER_ZEILEN.each_with_index.each_with_object({}) do |(name, i), h|
+        h[name] = Array(werte[i]).map(&:to_i)
+      end
+    elsif werte.is_a?(Hash)
+      werte.each_with_object({}) do |(name, liste), h|
+        h[name.to_s] = Array(liste).map(&:to_i)
+      end
+    end
+  end
+
+  # Wert einer Kurve auf einer Stufe; fehlt die Stufe, gilt der letzte Wert.
+  def self.kurven_wert(kurve, name, level)
+    liste = kurve[name.to_s]
+    return nil if !liste.is_a?(Array) || liste.empty?
+    liste[[[level.to_i, 1].max, liste.size].min - 1]
   end
 
   # Erfahrung gutschreiben (Kampfsieg). Rückgabe: Anzahl Stufen, die der
@@ -118,9 +197,14 @@ class Party
   # wächst jeder Wert prozentual. HP/MP bleiben wie in XP stehen (nur das
   # Maximum steigt) - geheilt wird beim Aufstieg nicht.
   def self.level_up!(actor)
+    neue_stufe = actor.level.to_i + 1
+    kurve = parameter_kurve(actor)
+    return level_up_aus_kurve(actor, neue_stufe, kurve) if kurve
+
     hp_plus = [(actor.max_hp.to_i * 0.08).round, 1].max
     mp_plus = actor.max_mp.to_i.positive? ? [(actor.max_mp.to_i * 0.08).round, 1].max : 0
-    actor.level = actor.level.to_i + 1
+    actor.level = neue_stufe
+    lernen_bei_stufe(actor, neue_stufe)   # XP: Klassen-Fertigkeiten dieser Stufe
     actor.max_hp = actor.max_hp.to_i + hp_plus
     actor.max_mp = actor.max_mp.to_i + mp_plus
     %i[atk def spi agi].each do |wert|
@@ -128,6 +212,34 @@ class Party
     end
     Rune::Log.info("Party: #{actor.name} erreicht Stufe #{actor.level}")
     actor.level
+  end
+
+  # A6: Stufenaufstieg aus der Parameterkurve (XP: RPG::Actor#parameters).
+  # Die Kurve setzt die Werte, statt sie prozentual zu erhöhen. XP-Grundwerte
+  # werden auf das Rune3D-Modell abgebildet (str->atk, dex->def, int->spi);
+  # benennt die Kurve atk/def/spi/agi direkt, haben diese Vorrang.
+  KURVEN_MAPPING = { 'atk' => 'str', 'def' => 'dex', 'spi' => 'int', 'agi' => 'agi' }.freeze
+
+  def self.level_up_aus_kurve(actor, stufe, kurve)
+    actor.level = stufe
+    lernen_bei_stufe(actor, stufe)        # XP: Klassen-Fertigkeiten dieser Stufe
+    hp = kurven_wert(kurve, 'max_hp', stufe)
+    mp = kurven_wert(kurve, 'max_mp', stufe)
+    actor.max_hp = [hp.to_i, 1].max if hp
+    actor.max_mp = [mp.to_i, 0].max if mp
+    # HP/MP bleiben wie in XP stehen (nur das Maximum steigt), werden aber
+    # auf das neue Maximum geklemmt.
+    actor.hp = [[actor.hp.to_i, 0].max, actor.max_hp.to_i].min
+    actor.mp = [[actor.mp.to_i, 0].max, actor.max_mp.to_i].min
+    KURVEN_MAPPING.each do |ziel, quelle|
+      wert = kurven_wert(kurve, ziel, stufe)
+      wert = kurven_wert(kurve, quelle, stufe) if wert.nil?
+      next if wert.nil?
+
+      actor[ziel.to_sym] = [wert.to_i, ziel == 'spi' ? 0 : 1].max
+    end
+    Rune::Log.info("Party: #{actor.name} erreicht Stufe #{stufe} (Kurve)")
+    stufe
   end
 
   # Aus der Datenbank (Hash) neu aufsetzen; HP/MP starten voll.
@@ -156,6 +268,33 @@ class Party
       next if id.empty?
       @items[id] = (h['start'] || 0).to_i if (h['start'] || 0).to_i.positive?
     end
+    # Etappe 48: getrennte Bestände für Waffen/Rüstungen (XP 127/128).
+    @weapons = {}
+    (db['weapons'] || []).each do |h|
+      next unless h.is_a?(Hash)
+      id = h['id'].to_s
+      next if id.empty?
+      @weapons[id] = (h['start'] || 0).to_i if (h['start'] || 0).to_i.positive?
+    end
+    @armors = {}
+    (db['armors'] || []).each do |h|
+      next unless h.is_a?(Hash)
+      id = h['id'].to_s
+      next if id.empty?
+      @armors[id] = (h['start'] || 0).to_i if (h['start'] || 0).to_i.positive?
+    end
+    # Startausrüstung/Klasse/Grafik aus der Datenbank (optional, kompatibel).
+    @katalog.each do |a|
+      eintrag = (db['actors'] || []).find { |h| h.is_a?(Hash) && h['id'].to_s == a.id }
+      next unless eintrag
+      a.class_id = (eintrag['class_id'] || eintrag['class'] || a.klass).to_s
+      a.character_key = eintrag['character_key'].to_s
+      a.battler_key = eintrag['battler_key'].to_s
+      a.face_key = eintrag['face_key'].to_s
+      if eintrag['equipment'].is_a?(Hash)
+        %w[weapon armor accessory].each { |slot| a.equipment[slot] = eintrag['equipment'][slot]&.to_s }
+      end
+    end
     # Fertigkeiten je Held (20a): Liste von Skill-IDs aus der Datenbank.
     @skills = {}
     (db['actors'] || []).each do |h|
@@ -164,9 +303,16 @@ class Party
       next if id.empty?
       @skills[id] = Array(h['skills']).map(&:to_s).reject(&:empty?).uniq
     end
+    # XP Game_Actor#setup: dazu die Klassen-Fertigkeiten BIS zur Startstufe.
+    @katalog.each { |a| lernen_bei_stufe(a, a.level, bis: true) }
     @gold = (db['gold'] || 0).to_i
     @steps = 0   # F3: XP Game_Party#steps - zählt die Schritte des Helden
-    @actors = @katalog.dup
+    # B5: Startparty aus dem System-Register (F9 `party`, XP `party_members`).
+    # Ohne gepflegte Liste - oder wenn sie auf niemanden trifft - gilt weiter
+    # der ganze Katalog, damit kein Spiel mit leerer Gruppe startet.
+    start = SystemSettings.startparty(db)
+    @actors = start.filter_map { |id| @katalog.find { |a| a.id == id } }
+    @actors = @katalog.dup if @actors.empty?
     Rune::Log.info("Party: #{@actors.size} Helden, #{@items.size} Item-Sorten, " \
                    "#{@gold} Gold")
     @actors
@@ -270,6 +416,31 @@ class Party
     skill = skill_id.to_s
     return false if id.nil? || id.empty? || skill.empty?
     skills(actor).delete(skill) ? true : false
+  end
+
+  # XP Game_Actor: Fertigkeiten der Klasse lernen. Die Lernliste steht in
+  # database.json (classes[].learnings: [{level, skill_id}]); skill_id darf
+  # eine Skill-ID oder ein Name sein. `bis: true` (Setup) lernt alle Lernungen
+  # BIS zur Startstufe, sonst (Aufstieg) genau die der erreichten Stufe.
+  # Ohne Klasse/Lernliste passiert nichts - Altdaten wirken unverändert.
+  def self.lernen_bei_stufe(actor, stufe, bis: false)
+    key = actor.respond_to?(:class_id) ? actor.class_id.to_s : ''
+    key = actor.klass.to_s if key.empty? && actor.respond_to?(:klass)
+    klasse = class_def(key)
+    return unless klasse.is_a?(Hash)
+
+    Array(klasse['learnings']).each do |lernung|
+      next unless lernung.is_a?(Hash)
+
+      lern_stufe = lernung['level'].to_i
+      next unless bis ? lern_stufe <= stufe.to_i : lern_stufe == stufe.to_i
+
+      skill = lernung['skill_id'] || lernung['skill']
+      next if skill.nil? || skill.to_s.empty?
+
+      defi = skill_def(skill)
+      learn_skill(actor, defi ? defi['id'] : skill)
+    end
   end
 
   # Definition aus database.json auflösen; Events dürfen ID oder Namen nennen.
@@ -637,6 +808,156 @@ class Party
     actors.size
   end
 
+  # ------------------------------------ Ausrüstung/Klasse/Grafik (Etappe 48)
+  # XP 127/128: Waffen/Rüstungen sind eigene Inventarsammlungen. `include_equipment`
+  # zählt beim Entnehmen auch angelegte Stücke mit (XP: Game_Party#weapon_number).
+  EQUIPMENT_SLOTS = %w[weapon armor accessory].freeze
+
+  def self.equipment_def(kind, id)
+    key = id.to_s.strip
+    return nil if key.empty?
+    collection = kind.to_s == 'weapons' ? 'weapons' : 'armors'
+    liste = (defined?(::Database) && ::Database.respond_to?(:database) &&
+             ::Database.database.is_a?(Hash) ? ::Database.database[collection] : nil) || []
+    liste.find { |h| h.is_a?(Hash) && h['id'].to_s.casecmp?(key) } ||
+      liste.find { |h| h.is_a?(Hash) && h['name'].to_s.casecmp?(key) }
+  end
+
+  # B5: Klassendefinition aus database.json. Wie bei equipment_def zählen ID
+  # und Name, weil F9 die ID frei vergibt.
+  def self.class_def(class_id)
+    key = class_id.to_s.strip
+    return nil if key.empty?
+    liste = (defined?(::Database) && ::Database.respond_to?(:database) &&
+             ::Database.database.is_a?(Hash) ? ::Database.database['classes'] : nil) || []
+    liste.find { |h| h.is_a?(Hash) && h['id'].to_s.casecmp?(key) } ||
+      liste.find { |h| h.is_a?(Hash) && h['name'].to_s.casecmp?(key) }
+  end
+
+  # B5: Erlaubte Ausrüstung der Klasse. Eine fehlende oder LEERE Liste schränkt
+  # nicht ein — Altdaten ohne Klassen wirken unverändert weiter.
+  def self.equipment_allowed?(held, kind, defi)
+    return true unless defi.is_a?(Hash)
+    key = held.respond_to?(:class_id) ? held.class_id.to_s : ''
+    key = held.klass.to_s if key.empty? && held.respond_to?(:klass)
+    klasse = class_def(key)
+    return true unless klasse.is_a?(Hash)
+    liste = klasse[kind.to_s == 'weapons' ? 'weapons' : 'armors']
+    return true unless liste.is_a?(Array) && !liste.empty?
+    id = defi['id'].to_s
+    name = defi['name'].to_s
+    liste.any? { |e| e.to_s.casecmp?(id) || (!name.empty? && e.to_s.casecmp?(name)) }
+  end
+
+  # B5: Rüstungsplatz aus dem Datenfeld slot (F9: shield/head/body/accessory).
+  # Die Engine hat drei Plätze; Schild/Kopf/Körper teilen sich "armor".
+  # nil = kein Platz gepflegt, also keine Einschränkung.
+  def self.armor_slot(defi)
+    return nil unless defi.is_a?(Hash)
+    case defi['slot'].to_s.strip.downcase
+    when 'accessory' then 'accessory'
+    when 'shield', 'head', 'body' then 'armor'
+    end
+  end
+
+  # A2: Bestand als Hash {id => Anzahl} (Kopie) - RGSS liest
+  # $game_party.weapons/armors so. Schreiben geht über gain/lose_weapon.
+  def self.equipment_stock(kind)
+    (kind.to_s == 'weapons' ? @weapons : @armors).dup
+  end
+
+  # A2: include_equipment zählt angelegte Stücke mit. XP armor_number
+  # berücksichtigt alle Rüstungsplätze; Rune3D fasst Schild/Helm/Körper im
+  # Platz 'armor' zusammen (armor_slot) und kennt dazu 'accessory' - beide
+  # werden gezählt, nicht nur der erste.
+  ARMOR_SLOTS = %w[armor accessory].freeze
+
+  def self.equipment_count(kind, id, include_equipment: false)
+    store = kind.to_s == 'weapons' ? @weapons : @armors
+    n = store[id.to_s].to_i
+    return n unless include_equipment
+
+    key = id.to_s
+    if kind.to_s == 'weapons'
+      n + @actors.count { |a| a.equipment['weapon'].to_s == key }
+    else
+      @actors.sum do |a|
+        ARMOR_SLOTS.count { |slot| a.equipment[slot].to_s == key }
+      end
+    end
+  end
+
+  def self.change_equipment_stock(kind, id, amount, include_equipment: false, operation: 'add')
+    store = kind.to_s == 'weapons' ? @weapons : @armors
+    key = id.to_s
+    return :unbekannt if key.empty?
+    delta = amount.to_i
+    delta = -delta if operation.to_s == 'subtract'
+    if delta.negative? && include_equipment
+      # Angelegte Stücke zuerst ausziehen, dann aus dem Lager nehmen.
+      slot = kind.to_s == 'weapons' ? 'weapon' : 'armor'
+      fehlend = -delta
+      @actors.each do |a|
+        break if fehlend <= 0
+        next unless a.equipment[slot].to_s == key
+        a.equipment[slot] = nil
+        fehlend -= 1
+      end
+    end
+    n = [store[key].to_i + delta, 0].max
+    n.zero? ? store.delete(key) : store[key] = n
+    Rune::Log.info("Party: #{kind} '#{key}' #{delta >= 0 ? '+' : ''}#{delta} (jetzt #{n})")
+    n
+  end
+
+  # XP 319: Ausrüstung wechseln. item_id nil/0/"" zieht den Slot aus.
+  def self.change_equipment(actor_id, slot, item_id)
+    held = held(actor_id) || find(actor_id)
+    return :ziel_unbekannt unless held
+    schluessel = slot.to_s
+    return :slot_unbekannt unless EQUIPMENT_SLOTS.include?(schluessel)
+    if item_id.nil? || item_id.to_s.strip.empty? || item_id.to_s == '0'
+      held.equipment[schluessel] = nil
+      return :ok
+    end
+    kind = schluessel == 'weapon' ? 'weapons' : 'armors'
+    defi = equipment_def(kind, item_id)
+    return :unbekannt unless defi
+    # B5: Klasse und gepflegter Rüstungsplatz werden jetzt eingehalten.
+    return :klasse_verboten unless equipment_allowed?(held, kind, defi)
+    if kind == 'armors'
+      erwartet = armor_slot(defi)
+      return :slot_passt_nicht if erwartet && erwartet != schluessel
+    end
+    held.equipment[schluessel] = defi['id'].to_s
+    Rune::Log.info("Party: #{held.name} trägt #{defi['name'] || defi['id']} (#{schluessel})")
+    :ok
+  end
+
+  # XP 321: Klasse ändern. Rune3D führt die Klasse als Namen/ID; Parameter
+  # wachsen weiter über die bestehende Kurve (keine Klassentabellen).
+  def self.change_class(actor_id, class_id)
+    held = held(actor_id) || find(actor_id)
+    return :ziel_unbekannt unless held
+    key = class_id.to_s.strip
+    return :unbekannt if key.empty?
+    held.class_id = key
+    held.klass = key
+    Rune::Log.info("Party: #{held.name} Klasse -> #{key}")
+    :ok
+  end
+
+  # XP 322: Grafik ändern. Die Keys werden geführt und von der Darstellung
+  # genutzt, sobald ein Projekt passende Assets hat.
+  def self.change_graphic(actor_id, character_key: nil, battler_key: nil, face_key: nil)
+    held = held(actor_id) || find(actor_id)
+    return :ziel_unbekannt unless held
+    held.character_key = character_key.to_s unless character_key.nil?
+    held.battler_key = battler_key.to_s unless battler_key.nil?
+    held.face_key = face_key.to_s unless face_key.nil?
+    :ok
+  end
+
   # ------------------------------------------------------- Speichern/Laden
 
   def self.snapshot
@@ -644,6 +965,8 @@ class Party
       'gold' => @gold,
       'steps' => steps,
       'items' => @items.dup,
+      'weapons' => (@weapons || {}).dup,
+      'armors' => (@armors || {}).dup,
       'skills' => (@skills || {}).transform_values(&:dup),
       # Seit dem Level-Up (D4) wachsen auch max_hp/max_mp und die
       # Angriffswerte - sie gehören damit in den Spielstand, sonst steht ein
@@ -655,7 +978,13 @@ class Party
           'atk' => a.atk, 'def' => a.def, 'spi' => a.spi, 'agi' => a.agi,
           # Etappe 24 (XP 313): Zustände gehören in den Spielstand; `turns`
           # bleibt erhalten und läuft erst im Kampf ab.
-          'states' => states(a).map { |s| { 'id' => s[:id], 'turns' => s[:turns] } } }
+          'states' => states(a).map { |s| { 'id' => s[:id], 'turns' => s[:turns] } },
+          # Etappe 48: additive Felder; alte Spielstände ohne sie laden weiter.
+          'equipment' => (a.equipment || {}).dup,
+          'class_id' => a.class_id.to_s,
+          'character_key' => a.character_key.to_s,
+          'battler_key' => a.battler_key.to_s,
+          'face_key' => a.face_key.to_s }
       end
     }
   end
@@ -665,6 +994,9 @@ class Party
     @gold = (snap['gold'] || 0).to_i
     @steps = (snap['steps'] || 0).to_i   # alte Spielstände ohne 'steps' = 0
     @items = (snap['items'] || {}).map { |k, v| [k.to_s, v.to_i] }.reject { |_, v| v <= 0 }.to_h
+    # Etappe 48: alte Spielstände ohne weapons/armors behalten die Setup-Bestände.
+    @weapons = (snap['weapons'] || @weapons || {}).map { |k, v| [k.to_s, v.to_i] }.reject { |_, v| v <= 0 }.to_h
+    @armors = (snap['armors'] || @armors || {}).map { |k, v| [k.to_s, v.to_i] }.reject { |_, v| v <= 0 }.to_h
     # Fertigkeiten (20a): alte Spielstände ohne 'skills' behalten die
     # Datenbank-Liste aus Party.setup.
     if snap['skills'].is_a?(Hash)
@@ -706,6 +1038,15 @@ class Party
         next if id.empty?
         { id: id, turns: eintrag['turns'].nil? ? nil : eintrag['turns'].to_i }
       end.first(MAX_STATES)
+      # Etappe 48: additive Felder nur übernehmen, wenn der Spielstand sie hat.
+      if h['equipment'].is_a?(Hash)
+        EQUIPMENT_SLOTS.each { |slot| a.equipment[slot] = h['equipment'][slot]&.to_s }
+      end
+      a.class_id = h['class_id'].to_s if h.key?('class_id') && !h['class_id'].to_s.empty?
+      a.klass = a.class_id unless a.class_id.to_s.empty?
+      a.character_key = h['character_key'].to_s if h.key?('character_key')
+      a.battler_key = h['battler_key'].to_s if h.key?('battler_key')
+      a.face_key = h['face_key'].to_s if h.key?('face_key')
     end
     Rune::Log.info("Party wiederhergestellt: #{@gold} Gold, #{@items.size} Item-Sorten")
     true

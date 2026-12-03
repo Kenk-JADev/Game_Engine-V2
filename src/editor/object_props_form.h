@@ -91,18 +91,21 @@ inline ObjectDragEdit object_drag_prepare(const JsonValue& current, const JsonVa
     ObjectDragEdit result;
     result.value = current;
     if (!object_props_viewable(current) || !object_props_viewable(original) ||
-        !std::isfinite(dx) || !std::isfinite(dz) || !std::isfinite(grid) || grid <= 0.0)
+        !std::isfinite(dx) || !std::isfinite(dz) || !std::isfinite(grid) || grid < 0.0)
         return result;
 
+    // grid == 0 bedeutet „wirklich aus": freie Koordinaten ohne Rasterfang.
     auto axis = [&](const char* key, double delta) {
         const JsonValue* start = original.find(key);
         const double start_number = start ? start->number(0.0) : 0.0;
-        const double cells = delta / grid;
+        const bool free = grid == 0.0;
+        const double cells = free ? 0.0 : delta / grid;
         if (!std::isfinite(cells)) return false;
-        const bool restore = std::round(cells) == 0.0;
+        const bool restore = free ? std::fabs(delta) < 1e-9 : std::round(cells) == 0.0;
         double target = start_number;
         if (!restore) {
-            target = std::round((start_number + delta) / grid) * grid;
+            target = free ? start_number + delta
+                          : std::round((start_number + delta) / grid) * grid;
             if (!std::isfinite(target) || std::fabs(target) > 1000000.0) return false;
         }
         const JsonValue* previous = result.value.find(key);
@@ -130,6 +133,55 @@ inline ObjectDragEdit object_drag_prepare(const JsonValue& current, const JsonVa
         return result;
     }
     result.ok = true;
+    return result;
+}
+
+// Tiefe Kopie fuer Strg+D. Beide Koordinaten werden angelegt, auch wenn ein
+// optionales Feld fehlte oder null war: Ein Duplikat darf nie exakt auf dem
+// Original liegen. Der Versatz folgt dem aktuellen Raster, nicht einem festen
+// Meter. Fremde Felder und ihre Reihenfolge bleiben unveraendert.
+inline ObjectDragEdit object_duplicate_prepare(const JsonValue& original, double offset) {
+    ObjectDragEdit result;
+    result.value = original;
+    if (!object_props_viewable(original) || !std::isfinite(offset) || offset <= 0.0 ||
+        offset > 1000000.0) return result;
+    double target[2] = {};
+    const char* keys[2] = {"x", "z"};
+    for (int i = 0; i < 2; ++i) {
+        const JsonValue* value = original.find(keys[i]);
+        target[i] = (value ? value->number(0.0) : 0.0) + offset;
+        if (!std::isfinite(target[i]) || std::fabs(target[i]) > 1000000.0) {
+            result.value = original;
+            return result;
+        }
+    }
+    for (int i = 0; i < 2; ++i)
+        result.value.set(keys[i], JsonValue::make_num(target[i], false));
+    result.ok = true;
+    result.changed = true;
+    return result;
+}
+
+// Y ist ein Versatz UEBER dem bilinear interpolierten Gelände. Absetzen heisst
+// daher, einen vorhandenen Nicht-null-Versatz zu entfernen — nicht die absolute
+// Terrainhöhe in Y zu schreiben. Fehlendes/null/0 ist bereits abgesetzt.
+inline ObjectDragEdit object_drop_to_terrain_prepare(const JsonValue& original) {
+    ObjectDragEdit result;
+    result.value = original;
+    if (!object_props_viewable(original)) return result;
+    const JsonValue* y = original.find("y");
+    if (!y || y->is_null() || y->number() == 0.0) {
+        result.ok = true;
+        return result;
+    }
+    for (auto it = result.value.obj.begin(); it != result.value.obj.end(); ++it) {
+        if (it->first == "y") {
+            result.value.obj.erase(it);
+            break;
+        }
+    }
+    result.ok = true;
+    result.changed = true;
     return result;
 }
 

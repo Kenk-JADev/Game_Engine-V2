@@ -12,8 +12,17 @@ enum {
     IDSC_NAME_LABEL = 6022, IDSC_CODE_LABEL = 6023,
     IDSC_FIND = 6024, IDSC_FIND_NEXT = 6025, IDSC_FIND_LABEL = 6026,
     IDSC_REPLACE = 6027, IDSC_REPLACE_ONE = 6028, IDSC_REPLACE_ALL = 6029,
-    IDSC_REPLACE_LABEL = 6030   // Etappe 36: Suchen/Ersetzen wie XP
+    IDSC_REPLACE_LABEL = 6030,  // Etappe 36: Suchen/Ersetzen wie XP
+    IDSC_FIND_ALL = 6031,       // B6: Suche über alle Scripts (Trefferliste)
+    IDSC_COPY = 6032, IDSC_PASTE = 6033, IDSC_DUP = 6034,
+    IDSC_UP = 6035, IDSC_DOWN = 6036   // B6: Scriptliste bearbeiten
 };
+
+// B6: steht in script_search_win.h (braucht g_sc und sc_jump_to_hit).
+void sc_open_search();
+// B8: steht in script_backtrace_win.h (braucht g_sc, sc_show_script,
+// sc_mark_error_line). Listet alle Frames einer Meldung zur Auswahl.
+void sc_open_backtrace(const std::vector<ScriptBacktraceFrame>& frames);
 constexpr UINT WM_SCRIPT_SELECT = WM_APP + 54;
 constexpr UINT WM_SCRIPT_CURSOR = WM_APP + 55;
 constexpr std::size_t SC_TEXT_LIMIT = 8u * 1024u * 1024u;
@@ -30,6 +39,18 @@ struct ScriptDlgState {
     int sel = -1, last_gutter_width = 0;
     bool loaded = false, baseline_present = false, dirty = false, touched = false;
     bool syncing = false, ready = false, select_queued = false, select_delayed = false;
+    bool rich = false;   // B6: Codebereich ist ein RichEdit (Syntaxfarben möglich)
+    int error_line = 0;  // B6: markierte Fehlerzeile des aktuellen Scripts (0 = keine)
+    // B6: Scriptliste kopieren/einfügen und per Drag umhängen.
+    ScriptClipboard clipboard;
+    // B9: Undo/Redo für Struktur-Operationen (Neu/Löschen/Einfügen/Duplikat/
+    // Verschieben). Tippen im Code bleibt beim nativen Undo des Controls.
+    UndoHistory undo;
+    // Quelle ist immer die aktuelle Auswahl (nicht eine gemerkte Zeile): nach
+    // dem Klick lädt der Editor das Script nach und baut die Liste neu auf.
+    bool drag_armed = false, dragging = false;
+    int drag_to = -1;
+    POINT drag_start{};
 };
 static ScriptDlgState g_sc;
 
@@ -44,6 +65,12 @@ void sc_cursor_update();
 bool sc_apply();
 bool sc_save();
 bool sc_reconcile_selection();
+// B9: Die Undo-Helfer stehen weiter unten bei den Struktur-Operationen, werden
+// aber schon von sc_paste/sc_duplicate/sc_move_to benutzt. C++ verlangt die
+// Deklaration VOR dem ersten Aufruf - ohne diese beiden Zeilen baut der
+// Windows-Editor nicht (kopflos geprüft in tools/editor_linkage_test.cpp).
+std::string sc_snapshot();
+void sc_push_undo(const std::string& label, const std::string& before);
 
 void sc_status(const std::string& text) {
     if (g_sc.status) ev_set_text(g_sc.status, text);
@@ -96,6 +123,7 @@ bool sc_load_file() {
     g_sc.loaded = true;
     g_sc.dirty = false;
     g_sc.touched = false;
+    undo_history_clear(g_sc.undo);   // B9: neues Dokument, neuer Verlauf
     const JsonValue* list = sc_list();
     g_sc.sel = list && !list->arr.empty() ? 0 : -1;
     return true;
@@ -155,6 +183,88 @@ bool sc_display_text(HWND control, const std::string& original, bool editable, b
     return editable;
 }
 
+// B6: RichEdit-Klasse laden. Fehlt Msftedit.dll, bleibt der Codebereich ein
+// schlichtes Edit: dann gibt es keine Farben, aber der Editor arbeitet normal.
+bool sc_richedit_available() {
+    static int state = 0;   // 0 = unversucht, 1 = verfügbar, -1 = nicht
+    if (state == 0) state = LoadLibraryW(L"Msftedit.dll") ? 1 : -1;
+    return state == 1;
+}
+
+const wchar_t* sc_code_class() {
+    return sc_richedit_available() ? MSFTEDIT_CLASS : L"Edit";
+}
+
+// B6: Syntaxfarben setzen. Rein darstellend — der Text wird nicht verändert.
+// Bewusst nur beim Laden/Wechseln/Neuladen eines Scripts: das Einfärben erzeugt
+// in RichEdit Undo-Schritte, und ein Undo darf nie eine Farbe statt der eigenen
+// Eingabe zurücknehmen. Beim Laden ist der Undo-Puffer ohnehin frisch.
+void sc_highlight() {
+    if (!g_sc.code || !g_sc.rich) return;
+    const int length = GetWindowTextLengthW(g_sc.code);
+    if (length <= 0) return;
+    if (!script_highlight_worthwhile(static_cast<std::size_t>(length) * 3u)) return;
+    std::wstring text(static_cast<std::size_t>(length) + 1, L'\0');
+    const int copied = GetWindowTextW(g_sc.code, text.data(), length + 1);
+    if (copied <= 0) return;
+    text.resize(static_cast<std::size_t>(copied));
+
+    // RichEdit zählt UTF-16-Einheiten, der Tokenizer UTF-8-Bytes.
+    std::u16string units(text.begin(), text.end());
+    const std::string utf8 = wide_to_utf8(text);
+    if (!script_highlight_worthwhile(utf8.size())) return;
+    const std::vector<ScriptToken> tokens = script_tokens_utf16(units, script_tokenize(utf8));
+
+    DWORD start = 0, end = 0;
+    SendMessageW(g_sc.code, EM_GETSEL, reinterpret_cast<WPARAM>(&start), reinterpret_cast<LPARAM>(&end));
+    const LRESULT first_line = SendMessageW(g_sc.code, EM_GETFIRSTVISIBLELINE, 0, 0);
+    SendMessageW(g_sc.code, WM_SETREDRAW, FALSE, 0);
+
+    // Grundfarbe für alles: schlichte Bereiche brauchen danach keinen eigenen
+    // Aufruf mehr — das spart bei grossen Scripts die meisten Nachrichten.
+    CHARFORMAT2W base{};
+    base.cbSize = sizeof(base);
+    base.dwMask = CFM_COLOR | CFM_BOLD | CFM_ITALIC;
+    base.dwEffects = 0;
+    base.crTextColor = static_cast<COLORREF>(script_colorref(ScriptTokenKind::Plain));
+    SendMessageW(g_sc.code, EM_SETCHARFORMAT, SCF_ALL, reinterpret_cast<LPARAM>(&base));
+
+    CHARFORMAT2W fmt{};
+    fmt.cbSize = sizeof(fmt);
+    fmt.dwMask = CFM_COLOR | CFM_BOLD | CFM_ITALIC;
+    for (std::size_t i = 0; i < tokens.size(); ++i) {
+        const ScriptToken& token = tokens[i];
+        if (token.length == 0 || token.kind == ScriptTokenKind::Plain) continue;
+        // Gleichartige, direkt anschliessende Bereiche in einem Rutsch färben.
+        std::size_t stop = token.start + token.length;
+        while (i + 1 < tokens.size() && tokens[i + 1].kind == token.kind &&
+               tokens[i + 1].start == stop) {
+            stop = tokens[i + 1].start + tokens[i + 1].length;
+            ++i;
+        }
+        CHARRANGE range{ static_cast<LONG>(token.start), static_cast<LONG>(stop) };
+        SendMessageW(g_sc.code, EM_EXSETSEL, 0, reinterpret_cast<LPARAM>(&range));
+        fmt.dwEffects = 0;
+        // Fett für Begriffe, die den Code tragen; kursiv für Kommentare.
+        // So bleiben Schlüsselwörter auch neben langen grünen Kommentarzeilen
+        // sofort erkennbar.
+        if (token.kind == ScriptTokenKind::Keyword || token.kind == ScriptTokenKind::Constant)
+            fmt.dwEffects |= CFE_BOLD;
+        if (token.kind == ScriptTokenKind::Comment)
+            fmt.dwEffects |= CFE_ITALIC;
+        fmt.crTextColor = static_cast<COLORREF>(script_colorref(token.kind));
+        SendMessageW(g_sc.code, EM_SETCHARFORMAT, SCF_SELECTION, reinterpret_cast<LPARAM>(&fmt));
+    }
+    SendMessageW(g_sc.code, EM_SETSEL, static_cast<WPARAM>(start), static_cast<LPARAM>(end));
+    // Die Auswahl wandert beim Färben mit; Ausgangszeile wiederherstellen.
+    const LRESULT now_line = SendMessageW(g_sc.code, EM_GETFIRSTVISIBLELINE, 0, 0);
+    if (now_line != first_line)
+        SendMessageW(g_sc.code, EM_LINESCROLL, 0, static_cast<LPARAM>(first_line - now_line));
+    SendMessageW(g_sc.code, EM_EMPTYUNDOBUFFER, 0, 0);
+    SendMessageW(g_sc.code, WM_SETREDRAW, TRUE, 0);
+    InvalidateRect(g_sc.code, nullptr, TRUE);
+}
+
 void sc_refresh_fields() {
     if (!g_sc.name || !g_sc.code) return;
     ScriptSyncGuard guard;
@@ -175,9 +285,11 @@ void sc_refresh_fields() {
     EnableWindow(GetDlgItem(g_sc.win, IDSC_APPLY), valid);
     EnableWindow(GetDlgItem(g_sc.win, IDSC_CHECK), valid && g_sc.before.code_editable);
     g_sc.touched = false;
+    g_sc.error_line = 0;   // B6: Fehlermarkierung gilt nur für das geladene Script
     sc_title();
     sc_layout();
     sc_cursor_update();
+    sc_highlight();   // B6: Farben frisch setzen (Text wurde gerade geladen)
 }
 
 bool sc_read_form(ScriptForm& result) {
@@ -257,6 +369,188 @@ bool sc_flush_selection() {
     return !(g_sc.select_queued || g_sc.select_delayed) || sc_reconcile_selection();
 }
 
+// B6: Sprung aus der Trefferliste. Offene Änderungen werden zuerst übernommen
+// (wie beim Klick in die Scriptliste), damit nichts verloren geht. Die
+// Byte-Position des Treffers wird in die CRLF-Anzeige des Felds umgesetzt.
+// Script auswählen und anzeigen; offene Änderungen werden vorher übernommen.
+// Gemeinsamer Weg für Trefferliste und Fehlerzeile.
+bool sc_show_script(int index) {
+    if (!g_sc.win || !g_sc.loaded || !sc_flush_selection()) return false;
+    const JsonValue* list = sc_list();
+    if (!list || index < 0 || static_cast<std::size_t>(index) >= list->arr.size()) return false;
+    if (!list->arr[static_cast<std::size_t>(index)].is_obj()) {
+        sc_status("Dieser Eintrag ist kein Script — Sprung nicht möglich");
+        return false;
+    }
+    if (!sc_apply()) return false;
+    if (index != g_sc.sel) {
+        listbox_select_data(g_sc.list, static_cast<LPARAM>(index));
+        g_sc.sel = index;
+        sc_refresh_list();
+        sc_refresh_fields();
+    }
+    if (!g_sc.before.code_editable) {
+        sc_status("Script ist geschützt — die Fundstelle kann nicht angezeigt werden");
+        return false;
+    }
+    return true;
+}
+
+bool sc_jump_to_hit(ScriptSearchHit hit, const std::string& needle) {
+    if (hit.script > 0x7FFFFFFFu) return false;
+    if (!sc_show_script(static_cast<int>(hit.script))) return false;
+    const JsonValue* current = sc_item();
+    if (!current) return false;
+    const ScriptForm stored = script_form_read(*current);
+    if (needle.empty() || !script_search_relocate(stored.code, hit, needle)) {
+        sc_status("Der Treffer ist nach zwischenzeitlichen Änderungen verschwunden — neu suchen");
+        return false;
+    }
+    const std::size_t start = script_display_offset(stored.code, hit.offset);
+    const std::size_t stop = script_display_offset(stored.code, hit.offset + hit.length);
+    SendMessageW(g_sc.code, EM_SETSEL, static_cast<WPARAM>(start), static_cast<LPARAM>(stop));
+    SendMessageW(g_sc.code, EM_SCROLLCARET, 0, 0);
+    SetFocus(g_sc.code);
+    sc_cursor_update();
+    sc_status("Zeile " + std::to_string(hit.line) + "  ·  Spalte " + std::to_string(hit.column));
+    return true;
+}
+
+// B6: Fehlerzeile markieren und anspringen. Gerechnet wird auf dem Text, wie er
+// im Feld steht (der Prüfling kann ungespeichert sein), und die Byte-Position
+// wird in die UTF-16-Anzeige umgesetzt.
+bool sc_mark_error_line(int line, const std::string& why) {
+    if (!g_sc.code || line < 1) return false;
+    std::string code;
+    if (!control_text_strict(g_sc.code, code)) return false;
+    std::size_t begin = 0, end = 0;
+    if (!script_error_line_span(code, line, begin, end)) {
+        g_sc.error_line = 0;
+        sc_cursor_update();
+        sc_status("Zeile " + std::to_string(line) + " gibt es in diesem Script nicht");
+        return false;
+    }
+    g_sc.error_line = line;
+    const std::size_t a = script_display_offset(code, begin);
+    const std::size_t b = script_display_offset(code, end);
+    SendMessageW(g_sc.code, EM_SETSEL, static_cast<WPARAM>(a), static_cast<LPARAM>(b));
+    SendMessageW(g_sc.code, EM_SCROLLCARET, 0, 0);
+    SetFocus(g_sc.code);
+    sc_cursor_update();
+    sc_status(why + "  ·  Zeile " + std::to_string(line));
+    return true;
+}
+
+// B6: Strg+G — Zeilennummer oder eingefügte Meldung aus dem Script-Fehlerfenster.
+void sc_goto_error() {
+    if (!g_sc.win || !g_sc.loaded) return;
+    if (!sc_flush_selection()) return;
+    std::wstring input;
+    if (!editor_prompt_text(g_sc.win, L"Zur Fehlerzeile springen",
+            L"Zeilennummer oder Meldung aus „Rune3D - Script-Fehler“ einfügen:", input, input))
+        return;
+    const std::string text = wide_to_utf8(input);
+    // B8: ganze Meldung lesen — mehrere Frames öffnen ein Auswahlfenster,
+    // eine einzelne Angabe springt direkt (wie bisher).
+    const std::vector<ScriptBacktraceFrame> frames = script_error_parse_backtrace(text);
+    if (frames.empty()) {
+        data_prompt(g_sc.win, L"Die Eingabe enthält keine Zeilennummer.\n\n"
+                              L"Erlaubt sind z. B. „12“, „F11:12: …“, "
+                              L"„Script 'Name':12:in 'update'“ oder die ganze Meldung.",
+                    L"Fehlerzeile", MB_OK | MB_ICONINFORMATION);
+        return;
+    }
+    if (frames.size() > 1) {
+        sc_open_backtrace(frames);
+        return;
+    }
+    const ScriptErrorLocation& loc = frames[0].loc;
+    const int index = script_error_resolve(g_sc.root, loc, g_sc.sel);
+    if (index < 0) {
+        const std::string msg = loc.source == ScriptErrorSource::Name
+            ? "Ein Script namens „" + loc.name + "“ gibt es in diesem Projekt nicht."
+            : "Die Angabe lässt sich keinem Script zuordnen.";
+        data_prompt(g_sc.win, utf8_to_wide(msg).c_str(), L"Fehlerzeile", MB_OK | MB_ICONWARNING);
+        return;
+    }
+    if (!sc_show_script(index)) return;
+    sc_mark_error_line(loc.line, loc.source == ScriptErrorSource::Name ? loc.name : "Fehlerzeile");
+}
+
+// ---- B6: Scriptliste bearbeiten -------------------------------------------
+// Jede Änderung übernimmt zuerst offene Änderungen des angezeigten Scripts,
+// damit beim Umhängen nichts verloren geht und der Vergleichsstand stimmt.
+
+void sc_copy() {
+    if (!g_sc.loaded || !sc_flush_selection() || !sc_apply()) return;
+    const JsonValue* item = sc_item();
+    if (!item) { sc_status("Kein Script ausgewählt"); return; }
+    if (!script_clipboard_copy(g_sc.clipboard, *item)) {
+        sc_status("Dieses Script hat keinen Text-Code und kann nicht kopiert werden");
+        return;
+    }
+    sc_status("Script kopiert — „Einfügen“ legt eine Kopie vor der Auswahl an");
+}
+
+void sc_paste() {
+    if (!g_sc.loaded || !sc_flush_selection() || !sc_apply()) return;
+    if (!g_sc.clipboard.has_value()) { sc_status("Die Script-Ablage ist leer — erst kopieren"); return; }
+    const std::string undo_before = sc_snapshot();   // B9
+    const ScriptListEdit r = script_paste(g_sc.root, g_sc.clipboard.entry, g_sc.sel);
+    if (!r.ok) {
+        data_prompt(g_sc.win, utf8_to_wide(r.error).c_str(), L"Script nicht eingefügt", MB_OK | MB_ICONWARNING);
+        return;
+    }
+    g_sc.sel = r.index;
+    g_sc.dirty = true;
+    sc_push_undo("Script eingefügt", undo_before);
+    sc_refresh_list();
+    sc_refresh_fields();
+    sc_status("Kopie eingefügt — sie läuft nicht automatisch (Startscript-Haken setzen); Speichern nicht vergessen");
+}
+
+void sc_duplicate() {
+    if (!g_sc.loaded || !sc_flush_selection() || !sc_apply()) return;
+    const std::string undo_before = sc_snapshot();   // B9
+    const ScriptListEdit r = script_duplicate(g_sc.root, g_sc.sel);
+    if (!r.ok) {
+        data_prompt(g_sc.win, utf8_to_wide(r.error).c_str(), L"Script nicht dupliziert", MB_OK | MB_ICONWARNING);
+        return;
+    }
+    g_sc.sel = r.index;
+    g_sc.dirty = true;
+    sc_push_undo("Script dupliziert", undo_before);
+    sc_refresh_list();
+    sc_refresh_fields();
+    sc_status("Duplikat angelegt — es läuft nicht automatisch; Speichern nicht vergessen");
+}
+
+// Umhängen. Der angezeigte Eintrag bleibt derselbe, nur sein Platz ändert sich:
+// darum genügt ein Neuaufbau der Liste (kein Nachladen, keine neue Färbung).
+void sc_move_to(int from, int to) {
+    const std::string undo_before = sc_snapshot();   // B9
+    const ScriptListEdit r = script_move(g_sc.root, from, to);
+    if (!r.ok) {
+        data_prompt(g_sc.win, utf8_to_wide(r.error).c_str(), L"Script nicht verschoben", MB_OK | MB_ICONWARNING);
+        return;
+    }
+    g_sc.sel = r.index;
+    g_sc.dirty = true;
+    sc_push_undo("Script verschoben", undo_before);
+    sc_refresh_list();
+    sc_title();
+    sc_status("Script auf Platz " + std::to_string(r.index + 1) + " verschoben — Speichern nicht vergessen");
+}
+
+void sc_move_selection(int delta) {
+    if (!g_sc.loaded || delta == 0 || !sc_flush_selection() || !sc_apply()) return;
+    const JsonValue* list = sc_list();
+    if (!list || g_sc.sel < 0) { sc_status("Kein Script ausgewählt"); return; }
+    const int to = g_sc.sel + delta;
+    if (to < 0 || to >= static_cast<int>(list->arr.size())) { sc_status("Ende der Scriptliste erreicht"); return; }
+    sc_move_to(g_sc.sel, to);
+}
+
 void sc_queue_selection() {
     if (g_sc.select_queued || !g_sc.win) return;
     g_sc.select_queued = PostMessageW(g_sc.win, WM_SCRIPT_SELECT, 0, 0) != 0;
@@ -269,8 +563,55 @@ void script_requeue_selection() {
     sc_queue_selection();
 }
 
+// ---- B9: Undo/Redo der Scriptliste --------------------------------------
+// Schnappschuss ist scripts.json (document_snapshot.h, ohne Nebenteile).
+std::string sc_snapshot() { return document_snapshot_write(g_sc.root); }
+
+void sc_push_undo(const std::string& label, const std::string& before) {
+    undo_history_push(g_sc.undo, label, before);
+}
+
+void sc_restore_snapshot(const std::string& text) {
+    JsonValue root;
+    if (!document_snapshot_read(text, root)) {
+        sc_status("Rückgängig fehlgeschlagen - Schnappschuss unbrauchbar");
+        return;
+    }
+    g_sc.root = std::move(root);
+    const JsonValue* list = sc_list();
+    const int anzahl = list && list->is_arr() ? static_cast<int>(list->arr.size()) : 0;
+    if (g_sc.sel >= anzahl) g_sc.sel = anzahl - 1;
+    if (g_sc.sel < 0 && anzahl > 0) g_sc.sel = 0;
+    g_sc.dirty = true;
+    sc_refresh_list();
+    sc_refresh_fields();   // setzt g_sc.before aus dem wiederhergestellten Baum
+}
+
+void sc_undo_action() {
+    if (!g_sc.loaded) return;
+    // Offene Eingaben des angezeigten Scripts erst übernehmen, sonst würde
+    // der Schnappschuss sie stillschweigend verwerfen.
+    if (!sc_flush_selection() || !sc_apply()) return;
+    if (g_sc.undo.undo.empty()) { sc_status("Nichts rückgängig"); return; }
+    std::string text, label;
+    if (!undo_history_undo(g_sc.undo, sc_snapshot(), text, label)) return;
+    sc_restore_snapshot(text);
+    sc_status("Rückgängig: " + label);
+}
+
+void sc_redo_action() {
+    if (!g_sc.loaded) return;
+    if (!sc_flush_selection() || !sc_apply()) return;
+    if (g_sc.undo.redo.empty()) { sc_status("Nichts wiederholen"); return; }
+    std::string text, label;
+    if (!undo_history_redo(g_sc.undo, sc_snapshot(), text, label)) return;
+    sc_restore_snapshot(text);
+    sc_status("Wiederholt: " + label);
+}
+
 void sc_add() {
     if (!g_sc.loaded || !sc_flush_selection() || !sc_apply()) return;
+    const std::string undo_before = sc_snapshot();   // B9
     JsonValue* list = sc_list(true);
     if (!list) return;
     std::string name;
@@ -287,6 +628,7 @@ void sc_add() {
     list->arr.insert(list->arr.begin() + static_cast<std::ptrdiff_t>(pos), std::move(item));
     g_sc.sel = static_cast<int>(pos);
     g_sc.dirty = true;
+    sc_push_undo("Script angelegt", undo_before);
     sc_refresh_list();
     sc_refresh_fields();
     sc_status("Neues Script angelegt — Speichern nicht vergessen");
@@ -300,9 +642,11 @@ void sc_delete() {
                     L"Script löschen", MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2) != IDYES) return;
     JsonValue* list = sc_list();
     if (!list || g_sc.sel < 0 || static_cast<size_t>(g_sc.sel) >= list->arr.size()) return;
+    const std::string undo_before = sc_snapshot();   // B9
     list->arr.erase(list->arr.begin() + g_sc.sel);
     if (g_sc.sel >= static_cast<int>(list->arr.size())) g_sc.sel = static_cast<int>(list->arr.size()) - 1;
     g_sc.dirty = true;
+    sc_push_undo("Script gelöscht", undo_before);
     sc_refresh_list();
     sc_refresh_fields();
     sc_status("Script gelöscht — Speichern nicht vergessen");
@@ -387,6 +731,9 @@ void sc_check_syntax() {
         sc_status("Ruby-Syntaxprüfung meldet einen Fehler");
         const std::wstring text = L"Prüfung ohne Ausführung:\r\n\r\n" + utf8_to_wide(message);
         data_prompt(g_sc.win, text.c_str(), L"Ruby-Syntax", MB_OK | MB_ICONWARNING);
+        // B6: nach dem Bestätigen zur gemeldeten Zeile springen und sie markieren.
+        const ScriptErrorLocation loc = script_error_parse_syntax(message);
+        if (loc.ok) sc_mark_error_line(loc.line, "Syntaxfehler");
     }
 }
 
@@ -439,18 +786,47 @@ LRESULT CALLBACK sc_gutter_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
             SetBkMode(dc, TRANSPARENT);
             for (int line = first; line < lines && line < first + rc.bottom / height + 3; ++line) {
                 const LRESULT index = SendMessageW(g_sc.code, EM_LINEINDEX, static_cast<WPARAM>(line), 0);
-                const LRESULT pos = index < 0 ? -1 : SendMessageW(g_sc.code, EM_POSFROMCHAR, static_cast<WPARAM>(index), 0);
                 int y = main_layout_scale(2, g_sc.dpi) + (line - first) * height;
-                if (pos != -1) {
-                    // EM_POSFROMCHAR liefert Edit-Clientkoordinaten. Die eigene
-                    // Randspalte beginnt außerhalb des Edit-Rahmens.
-                    POINT origin{0, static_cast<short>(HIWORD(pos))};
+                // EM_POSFROMCHAR hat zwei verschiedene Signaturen: das schlichte
+                // Edit nimmt den Index in wParam und packt x/y ins Ergebnis,
+                // RichEdit erwartet einen POINTL-Zeiger in wParam und den Index
+                // in lParam. Die Zeilennummern müssen bei beiden mitwandern.
+                POINT origin{0, 0};
+                bool positioned = false;
+                if (index >= 0) {
+                    if (g_sc.rich) {
+                        POINTL rich{};
+                        SendMessageW(g_sc.code, EM_POSFROMCHAR, reinterpret_cast<WPARAM>(&rich),
+                                     static_cast<LPARAM>(index));
+                        origin.x = rich.x; origin.y = rich.y;
+                        positioned = true;
+                    } else {
+                        const LRESULT pos = SendMessageW(g_sc.code, EM_POSFROMCHAR, static_cast<WPARAM>(index), 0);
+                        if (pos != -1) {
+                            origin.x = static_cast<short>(LOWORD(pos));
+                            origin.y = static_cast<short>(HIWORD(pos));
+                            positioned = true;
+                        }
+                    }
+                }
+                if (positioned) {
+                    // Clientkoordinaten des Codebereichs; die eigene Randspalte
+                    // beginnt außerhalb seines Rahmens.
                     MapWindowPoints(g_sc.code, h, &origin, 1);
                     y = origin.y;
                 }
                 if (y >= rc.bottom) break;
                 RECT row{0, y, rc.right - main_layout_scale(7, g_sc.dpi), y + height};
-                SetTextColor(dc, line == active ? RGB(42, 77, 120) : RGB(115, 125, 138));
+                // B6: die gemeldete Fehlerzeile fällt in der Randspalte auf.
+                if (g_sc.error_line > 0 && line + 1 == g_sc.error_line) {
+                    HBRUSH mark = CreateSolidBrush(RGB(253, 235, 235));
+                    RECT band{0, y, rc.right, y + height};
+                    FillRect(dc, &band, mark ? mark : GetSysColorBrush(COLOR_BTNFACE));
+                    if (mark) DeleteObject(mark);
+                    SetTextColor(dc, RGB(170, 20, 20));
+                } else {
+                    SetTextColor(dc, line == active ? RGB(42, 77, 120) : RGB(115, 125, 138));
+                }
                 wchar_t label[32]; std::swprintf(label, 32, L"%d", line + 1);
                 DrawTextW(dc, label, -1, &row, DT_RIGHT | DT_SINGLELINE | DT_NOPREFIX | DT_NOCLIP);
             }
@@ -600,8 +976,111 @@ LRESULT CALLBACK sc_replace_subclass(HWND h, UINT msg, WPARAM wp, LPARAM lp, UIN
     return DefSubclassProc(h, msg, wp, lp);
 }
 
+// B6: Scriptliste — Tastatur (Strg+C/V/D, Alt+Hoch/Runter) und Drag zum
+// Umhängen. Während des Ziehens wird die AUSWAHL nicht verändert: sie bleibt
+// die Quellzeile, damit beim Loslassen die offenen Änderungen dem richtigen
+// Eintrag zugeordnet werden (die Übernahme läuft erst dann).
+LRESULT CALLBACK sc_list_subclass(HWND h, UINT msg, WPARAM wp, LPARAM lp, UINT_PTR, DWORD_PTR) {
+    if (msg == WM_KEYDOWN) {
+        const bool ctrl = (GetKeyState(VK_CONTROL) & 0x8000) != 0;
+        const bool alt = (GetKeyState(VK_MENU) & 0x8000) != 0;
+        if (ctrl && wp == 'C') { sc_copy(); return 0; }
+        if (ctrl && wp == 'V') { sc_paste(); return 0; }
+        if (ctrl && wp == 'D') { sc_duplicate(); return 0; }
+        if (alt && wp == VK_UP) { sc_move_selection(-1); return 0; }
+        if (alt && wp == VK_DOWN) { sc_move_selection(1); return 0; }
+    }
+    if (msg == WM_LBUTTONDOWN) {
+        POINT local{GET_X_LPARAM(lp), GET_Y_LPARAM(lp)};
+        const LRESULT hit = SendMessageW(h, LB_ITEMFROMPOINT, 0, MAKELPARAM(local.x, local.y));
+        g_sc.drag_armed = HIWORD(hit) == 0;
+        g_sc.drag_to = -1;
+        g_sc.dragging = false;
+        g_sc.drag_start = local;
+        return DefSubclassProc(h, msg, wp, lp);
+    }
+    if (msg == WM_MOUSEMOVE && (wp & MK_LBUTTON) && g_sc.drag_armed) {
+        POINT local{GET_X_LPARAM(lp), GET_Y_LPARAM(lp)};
+        const int dx = local.x - g_sc.drag_start.x, dy = local.y - g_sc.drag_start.y;
+        const int limit = std::max(1, main_layout_scale(6, g_sc.dpi));
+        if (!g_sc.dragging) {
+            if (dx * dx + dy * dy < limit * limit) return DefSubclassProc(h, msg, wp, lp);
+            g_sc.dragging = true;
+            SetCapture(h);
+        }
+        const LRESULT hit = SendMessageW(h, LB_ITEMFROMPOINT, 0, MAKELPARAM(local.x, local.y));
+        const int count = static_cast<int>(SendMessageW(h, LB_GETCOUNT, 0, 0));
+        g_sc.drag_to = script_drop_target(count, static_cast<int>(LOWORD(hit)), HIWORD(hit) == 0);
+        if (g_sc.drag_to >= 0)
+            sc_status("Auf Platz " + std::to_string(g_sc.drag_to + 1) + " ziehen — Loslassen hängt um");
+        else
+            sc_status("Außerhalb der Scriptliste — Loslassen bricht ab");
+        return 0;   // Auswahl bleibt die Quellzeile
+    }
+    if (msg == WM_LBUTTONUP) {
+        if (!g_sc.dragging) { g_sc.drag_armed = false; return DefSubclassProc(h, msg, wp, lp); }
+        const int target = g_sc.drag_to;
+        g_sc.dragging = false;
+        g_sc.drag_armed = false;
+        g_sc.drag_to = -1;
+        ReleaseCapture();
+        // Erst jetzt übernehmen: sc_reconcile_selection ordnet die offenen
+        // Änderungen noch dem alten g_sc.sel zu und lädt dann die Quellzeile.
+        if (target >= 0 && sc_flush_selection() && g_sc.sel >= 0 && g_sc.sel != target)
+            sc_move_to(g_sc.sel, target);
+        else if (target < 0) sc_status("Verschieben abgebrochen");
+        return 0;
+    }
+    if (msg == WM_CAPTURECHANGED) {
+        g_sc.dragging = false;
+        g_sc.drag_armed = false;
+        g_sc.drag_to = -1;
+    }
+    if (msg == WM_NCDESTROY) RemoveWindowSubclass(h, sc_list_subclass, 4);
+    return DefSubclassProc(h, msg, wp, lp);
+}
+
+// Strg+Leertaste: Wort vor dem Cursor zu einem Ruby-/RGSS-Begriff ergänzen.
+// Nur bei stehendem Cursor (keine Auswahl) — sonst würde eine markierte Zeile
+// überschrieben. Die portable Rechnung steht in script_syntax.h.
+static void sc_complete_at_caret() {
+    HWND code = g_sc.code;
+    if (!code) return;
+    DWORD start = 0, end = 0;
+    SendMessageW(code, EM_GETSEL, reinterpret_cast<WPARAM>(&start), reinterpret_cast<LPARAM>(&end));
+    if (start != end) return;
+    const int length = GetWindowTextLengthW(code);
+    if (length <= 0) return;
+    std::wstring text(static_cast<std::size_t>(length) + 1, L'\0');
+    const int copied = GetWindowTextW(code, text.data(), length + 1);
+    if (copied <= 0) return;
+    text.resize(static_cast<std::size_t>(copied));
+    const std::size_t caret = std::min<std::size_t>(static_cast<std::size_t>(start), text.size());
+    const auto wortzeichen = [](wchar_t c) {
+        return (c >= L'a' && c <= L'z') || (c >= L'A' && c <= L'Z') ||
+               (c >= L'0' && c <= L'9') || c == L'_' || c == L'$' || c == L'@';
+    };
+    std::size_t first = caret;
+    while (first > 0 && wortzeichen(text[first - 1])) --first;
+    if (first == caret) return;
+    const std::string prefix = wide_to_utf8(std::wstring(text.begin() + first, text.begin() + caret));
+    const std::string completion = script_complete(prefix);
+    if (completion.empty() || completion == prefix) return;
+    const std::wstring wide = utf8_to_wide(completion);
+    SendMessageW(code, EM_SETSEL, static_cast<WPARAM>(first), static_cast<LPARAM>(caret));
+    SendMessageW(code, EM_REPLACESEL, TRUE, reinterpret_cast<LPARAM>(wide.c_str()));
+    g_sc.touched = true;
+    sc_title();
+    sc_cursor_update();
+}
+
 LRESULT CALLBACK sc_code_subclass(HWND h, UINT msg, WPARAM wp, LPARAM lp, UINT_PTR, DWORD_PTR) {
     if (msg == WM_GETDLGCODE) return DefSubclassProc(h, msg, wp, lp) | DLGC_WANTTAB | DLGC_WANTALLKEYS;
+    // Strg+Leertaste = Vervollständigung (wie in many editors).
+    if (msg == WM_KEYDOWN && wp == VK_SPACE && (GetKeyState(VK_CONTROL) & 0x8000)) {
+        sc_complete_at_caret();
+        return 0;
+    }
     // Etappe 36: Strg+F = Suchfeld, F3 = weiter suchen (wie XP-Script-Editor).
     if (msg == WM_KEYDOWN && wp == 'F' && (GetKeyState(VK_CONTROL) & 0x8000)) {
         if (const HWND find = GetDlgItem(g_sc.win, IDSC_FIND)) {
@@ -618,8 +1097,14 @@ LRESULT CALLBACK sc_code_subclass(HWND h, UINT msg, WPARAM wp, LPARAM lp, UINT_P
         return 0;
     }
     if (msg == WM_KEYDOWN && wp == VK_F3) { sc_find_next(); return 0; }
-    if (msg == WM_CHAR && ((wp == 6 && (GetKeyState(VK_CONTROL) & 0x8000)) ||
-                           (wp == 8 && (GetKeyState(VK_CONTROL) & 0x8000)))) return 0;   // Strg+F/H ohne Zeichen
+    // B6: Strg+G = zur Fehlerzeile (Zeilennummer oder eingefügte Meldung).
+    if (msg == WM_KEYDOWN && wp == 'G' && (GetKeyState(VK_CONTROL) & 0x8000)) {
+        sc_goto_error();
+        return 0;
+    }
+    // Strg+F/H/G dürfen kein Steuerzeichen in den Code schreiben (6/8/7).
+    if (msg == WM_CHAR && (GetKeyState(VK_CONTROL) & 0x8000) &&
+        (wp == 6 || wp == 8 || wp == 7 || wp == 32)) return 0;
     if (msg == WM_CHAR && wp == L'\t') {
         sc_indent_selection((GetKeyState(VK_SHIFT) & 0x8000) != 0);
         return 0;
@@ -636,57 +1121,64 @@ LRESULT CALLBACK sc_code_subclass(HWND h, UINT msg, WPARAM wp, LPARAM lp, UINT_P
 void sc_layout() {
     if (!g_sc.win || !g_sc.ready) return;
     RECT rc{}; GetClientRect(g_sc.win, &rc);
-    const auto s = [](int n) { return main_layout_scale(n, g_sc.dpi); };
-    const int width = std::max(1, static_cast<int>(rc.right));
-    const int height = std::max(1, static_cast<int>(rc.bottom));
-    const int margin = s(12), gap = s(12);
-    const int left = std::clamp(width / 4, s(150), s(260));
-    const int right_x = margin + left + gap;
-    const int right_w = std::max(s(80), width - right_x - margin);
-    const auto move = [](HWND h, int x, int y, int w, int hgt) {
-        if (h) MoveWindow(h, x, y, std::max(1, w), std::max(1, hgt), TRUE);
-    };
-    move(GetDlgItem(g_sc.win, IDSC_LIST_LABEL), margin, s(10), left, s(21));
-    move(g_sc.list, margin, s(34), left, std::max(s(30), height - s(150)));
-    const int left_y = height - s(108);
-    const int half = (left - s(8)) / 2;
-    move(GetDlgItem(g_sc.win, IDSC_NEW), margin, left_y, half, s(30));
-    move(GetDlgItem(g_sc.win, IDSC_DEL), margin + half + s(8), left_y, half, s(30));
-    move(GetDlgItem(g_sc.win, IDSC_CLOSE), margin, height - s(69), left, s(30));
-    move(GetDlgItem(g_sc.win, IDSC_NAME_LABEL), right_x, s(12), s(56), s(21));
-    move(g_sc.name, right_x + s(58), s(8), std::max(s(80), right_w - s(58)), s(27));
-    move(g_sc.autoload, right_x, s(43), right_w, s(25));
-    move(GetDlgItem(g_sc.win, IDSC_CODE_LABEL), right_x, s(75), right_w, s(21));
-    const int code_y = s(99), code_h = std::max(s(25), height - code_y - s(162));
+    // B5: die gesamte Rechteck-Rechnung steht portabel in script_layout.h und
+    // ist kopflos geprüft (keine abgeschnittenen Controls bei 100..200 % DPI).
+    // F11 fliesst um statt zu scrollen — für einen Code-Editor besser.
     g_sc.last_gutter_width = sc_gutter_width();
-    const int gutter = std::min(g_sc.last_gutter_width, std::max(1, right_w / 3));
-    move(g_sc.gutter, right_x, code_y, gutter, code_h);
-    move(g_sc.code, right_x + gutter, code_y, right_w - gutter, code_h);
+    const ScriptLayout L = script_layout_compute(
+        static_cast<int>(rc.right), static_cast<int>(rc.bottom), g_sc.dpi, g_sc.last_gutter_width);
+    const auto move = [](HWND h, const ScriptRect& r) {
+        if (h) MoveWindow(h, r.x, r.y, r.w, r.h, TRUE);
+    };
+    move(GetDlgItem(g_sc.win, IDSC_LIST_LABEL), L.list_label);
+    move(g_sc.list, L.list);
+    move(GetDlgItem(g_sc.win, IDSC_NEW), L.neu);
+    move(GetDlgItem(g_sc.win, IDSC_DEL), L.del);
+    move(GetDlgItem(g_sc.win, IDSC_CLOSE), L.close);
+    move(GetDlgItem(g_sc.win, IDSC_NAME_LABEL), L.name_label);
+    move(g_sc.name, L.name);
+    move(g_sc.autoload, L.autoload);
+    move(GetDlgItem(g_sc.win, IDSC_CODE_LABEL), L.code_label);
+    move(g_sc.gutter, L.gutter);
+    move(g_sc.code, L.code);
     // Etappe 36: XP-artige Suche/Ersetzen direkt unter dem Codefenster.
-    const int find_y = height - s(160), replace_y = height - s(130);
-    move(GetDlgItem(g_sc.win, IDSC_FIND_LABEL), right_x, find_y + s(3), s(50), s(21));
-    move(GetDlgItem(g_sc.win, IDSC_FIND), right_x + s(52), find_y,
-         std::max(s(50), right_w - s(190)), s(25));
-    move(GetDlgItem(g_sc.win, IDSC_FIND_NEXT), right_x + right_w - s(130), find_y, s(130), s(25));
-    move(GetDlgItem(g_sc.win, IDSC_REPLACE_LABEL), right_x, replace_y + s(3), s(70), s(21));
-    move(GetDlgItem(g_sc.win, IDSC_REPLACE), right_x + s(72), replace_y,
-         std::max(s(50), right_w - s(270)), s(25));
-    move(GetDlgItem(g_sc.win, IDSC_REPLACE_ONE), right_x + right_w - s(190), replace_y, s(90), s(25));
-    move(GetDlgItem(g_sc.win, IDSC_REPLACE_ALL), right_x + right_w - s(94), replace_y, s(86), s(25));
-    const int status_y = height - s(94);
-    move(g_sc.status, right_x, status_y, std::max(s(50), right_w - s(165)), s(21));
-    move(g_sc.cursor, right_x + std::max(0, right_w - s(160)), status_y, std::min(right_w, s(160)), s(21));
-    const int button_y = height - s(65), bw = std::max(1, (right_w - s(18)) / 4);
-    move(GetDlgItem(g_sc.win, IDSC_APPLY), right_x, button_y, bw, s(32));
-    move(GetDlgItem(g_sc.win, IDSC_CHECK), right_x + bw + s(6), button_y, bw, s(32));
-    move(GetDlgItem(g_sc.win, IDSC_SAVE), right_x + 2 * (bw + s(6)), button_y, bw, s(32));
-    move(GetDlgItem(g_sc.win, IDSC_RELOAD), right_x + 3 * (bw + s(6)), button_y, bw, s(32));
+    move(GetDlgItem(g_sc.win, IDSC_FIND_LABEL), L.find_label);
+    move(GetDlgItem(g_sc.win, IDSC_FIND), L.find);
+    move(GetDlgItem(g_sc.win, IDSC_FIND_NEXT), L.find_next);
+    move(GetDlgItem(g_sc.win, IDSC_FIND_ALL), L.find_all);
+    move(GetDlgItem(g_sc.win, IDSC_REPLACE_LABEL), L.replace_label);
+    move(GetDlgItem(g_sc.win, IDSC_REPLACE), L.replace);
+    move(GetDlgItem(g_sc.win, IDSC_REPLACE_ONE), L.replace_one);
+    move(GetDlgItem(g_sc.win, IDSC_REPLACE_ALL), L.replace_all);
+    move(g_sc.status, L.status);
+    move(g_sc.cursor, L.cursor);
+    move(GetDlgItem(g_sc.win, IDSC_APPLY), L.apply);
+    move(GetDlgItem(g_sc.win, IDSC_CHECK), L.check);
+    move(GetDlgItem(g_sc.win, IDSC_SAVE), L.save);
+    move(GetDlgItem(g_sc.win, IDSC_RELOAD), L.reload);
     InvalidateRect(g_sc.gutter, nullptr, FALSE);
+}
+
+// RichEdit ignoriert WM_SETFONT: die Schrift muss als Zeichenformat gesetzt
+// werden. Ohne das stünde der Code in der Standardschrift und die Zeilennummern
+// der Randspalte liefen aus dem Takt.
+void sc_code_font_apply() {
+    if (!g_sc.code || !g_sc.rich) return;
+    CHARFORMAT2W fmt{};
+    fmt.cbSize = sizeof(fmt);
+    fmt.dwMask = CFM_FACE | CFM_SIZE | CFM_CHARSET | CFM_BOLD | CFM_ITALIC;
+    fmt.yHeight = std::max(1, main_layout_scale(15, g_sc.dpi)) * 20;   // Twips
+    fmt.bCharSet = DEFAULT_CHARSET;
+    fmt.bPitchAndFamily = FIXED_PITCH | FF_MODERN;
+    fmt.dwEffects = 0;
+    std::wcsncpy(fmt.szFaceName, L"Consolas", LF_FACESIZE - 1);
+    SendMessageW(g_sc.code, EM_SETCHARFORMAT, SCF_ALL, reinterpret_cast<LPARAM>(&fmt));
 }
 
 BOOL CALLBACK sc_update_child_font(HWND child, LPARAM) {
     HFONT font = child == g_sc.code || child == g_sc.gutter ? g_sc.code_font : g_sc.ui_font;
     SendMessageW(child, WM_SETFONT, reinterpret_cast<WPARAM>(font ? font : g.font), TRUE);
+    if (child == g_sc.code) sc_code_font_apply();
     return TRUE;
 }
 
@@ -711,7 +1203,9 @@ HWND sc_control(const wchar_t* cls, const wchar_t* text, DWORD style, int id) {
 }
 
 LRESULT CALLBACK script_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
-    if (g.data_prompt_active || (g.props_dlg && g.dlg_mode != 1)) {
+    // B6: während eines Drags wird die Auswahl nicht nachgeführt — sonst lädt
+    // ein Neuaufbau der Liste mitten im Ziehen und die Zuordnung geht verloren.
+    if (g.data_prompt_active || g_sc.dragging || (g.props_dlg && g.dlg_mode != 1)) {
         if (msg == WM_SCRIPT_SELECT && g_sc.select_queued) {
             g_sc.select_queued = false; g_sc.select_delayed = true; return 0;
         }
@@ -747,9 +1241,25 @@ LRESULT CALLBACK script_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
                 sc_refresh_fields();
             }
             if (HMENU menu = CreatePopupMenu()) {
-                AppendMenuW(menu, MF_STRING, IDSC_NEW, L"Einfügen (vor Auswahl)");
+                // „Neu“ heißt hier ausdrücklich neues Script; „Einfügen“ ist
+                // das Einfügen aus der Script-Ablage (B6).
+                AppendMenuW(menu, MF_STRING, IDSC_NEW, L"Neues Script (vor Auswahl)");
                 AppendMenuW(menu, MF_STRING, IDSC_DEL, L"Löschen");
-                EnableMenuItem(menu, IDSC_DEL, g_sc.sel >= 0 ? MF_ENABLED : MF_GRAYED);
+                AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+                AppendMenuW(menu, MF_STRING, IDSC_COPY, L"Kopieren\tStrg+C");
+                AppendMenuW(menu, MF_STRING, IDSC_PASTE, L"Einfügen (vor Auswahl)\tStrg+V");
+                AppendMenuW(menu, MF_STRING, IDSC_DUP, L"Duplizieren\tStrg+D");
+                AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+                AppendMenuW(menu, MF_STRING, IDSC_UP, L"Hoch\tAlt+Hoch");
+                AppendMenuW(menu, MF_STRING, IDSC_DOWN, L"Runter\tAlt+Runter");
+                const bool has_sel = g_sc.sel >= 0;
+                const int count = g_sc.loaded && sc_list() ? static_cast<int>(sc_list()->arr.size()) : 0;
+                EnableMenuItem(menu, IDSC_DEL, has_sel ? MF_ENABLED : MF_GRAYED);
+                EnableMenuItem(menu, IDSC_COPY, has_sel ? MF_ENABLED : MF_GRAYED);
+                EnableMenuItem(menu, IDSC_DUP, has_sel ? MF_ENABLED : MF_GRAYED);
+                EnableMenuItem(menu, IDSC_PASTE, g_sc.clipboard.has_value() ? MF_ENABLED : MF_GRAYED);
+                EnableMenuItem(menu, IDSC_UP, has_sel && g_sc.sel > 0 ? MF_ENABLED : MF_GRAYED);
+                EnableMenuItem(menu, IDSC_DOWN, has_sel && g_sc.sel + 1 < count ? MF_ENABLED : MF_GRAYED);
                 TrackPopupMenu(menu, TPM_LEFTALIGN | TPM_RIGHTBUTTON,
                                screen.x, screen.y, 0, h, nullptr);
                 DestroyMenu(menu);
@@ -795,7 +1305,13 @@ LRESULT CALLBACK script_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
             if (code != BN_CLICKED) return 0;
             if (id == IDSC_NEW) sc_add();
             else if (id == IDSC_DEL) sc_delete();
+            else if (id == IDSC_COPY) sc_copy();
+            else if (id == IDSC_PASTE) sc_paste();
+            else if (id == IDSC_DUP) sc_duplicate();
+            else if (id == IDSC_UP) sc_move_selection(-1);
+            else if (id == IDSC_DOWN) sc_move_selection(1);
             else if (id == IDSC_FIND_NEXT) sc_find_next();
+            else if (id == IDSC_FIND_ALL) sc_open_search();
             else if (id == IDSC_REPLACE_ONE) sc_replace(false);
             else if (id == IDSC_REPLACE_ALL) sc_replace(true);
             else if (id == IDSC_APPLY) { if (sc_flush_selection()) sc_apply(); }
@@ -809,7 +1325,11 @@ LRESULT CALLBACK script_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         case WM_NCDESTROY:
             if (g_sc.win == h) {
                 HFONT ui = g_sc.ui_font, code = g_sc.code_font;
+                // Die Script-Ablage überlebt das Schließen des Editors, damit
+                // Kopieren auch nach einem Neuöffnen noch einfügen kann.
+                ScriptClipboard kept = std::move(g_sc.clipboard);
                 g_sc = ScriptDlgState{};
+                g_sc.clipboard = std::move(kept);
                 if (ui) DeleteObject(ui);
                 if (code) DeleteObject(code);
             }
@@ -860,7 +1380,7 @@ void open_script_editor() {
         g.main, nullptr, wc.hInstance, nullptr);
     if (!g_sc.win) { g_sc = ScriptDlgState{}; return; }
     sc_set_fonts(g_sc.dpi);
-    sc_control(L"Static", L"PROJEKT-SCRIPTS", 0, IDSC_LIST_LABEL);
+    sc_control(L"Static", L"PROJEKT-SCRIPTS  ·  ziehen zum Umhängen", 0, IDSC_LIST_LABEL);
     g_sc.list = sc_control(L"ListBox", nullptr, WS_TABSTOP | WS_VSCROLL | WS_BORDER | LBS_NOTIFY | LBS_HASSTRINGS, IDSC_LIST);
     sc_control(L"Button", L"Neu", WS_TABSTOP | BS_PUSHBUTTON, IDSC_NEW);
     sc_control(L"Button", L"Löschen", WS_TABSTOP | BS_PUSHBUTTON, IDSC_DEL);
@@ -870,14 +1390,17 @@ void open_script_editor() {
     g_sc.autoload = sc_control(L"Button",
         L"Als RGSS-Startscript ausführen (XP-Defaultscripts und 089 - Main bleiben geschützt)",
         WS_TABSTOP | BS_AUTOCHECKBOX, IDSC_AUTOLOAD);
-    sc_control(L"Static", L"Ruby / RGSS   ·   Strg+F: suchen   ·   Strg+H: ersetzen   ·   F3: weiter   ·   Tab: ein-/ausrücken   ·   Strg+S: speichern", 0, IDSC_CODE_LABEL);
+    sc_control(L"Static", L"Ruby / RGSS   ·   Strg+F: suchen   ·   Strg+H: ersetzen   ·   F3: weiter   ·   Strg+G: Fehlerzeile   ·   Strg+Leer: vervollständigen   ·   Tab: ein-/ausrücken   ·   Strg+S: speichern", 0, IDSC_CODE_LABEL);
     g_sc.gutter = sc_control(gutter.lpszClassName, nullptr, 0, IDSC_GUTTER);
-    g_sc.code = sc_control(L"Edit", nullptr, WS_TABSTOP | WS_BORDER | WS_VSCROLL | WS_HSCROLL |
+    const wchar_t* code_class = sc_code_class();
+    g_sc.rich = sc_richedit_available();
+    g_sc.code = sc_control(code_class, nullptr, WS_TABSTOP | WS_BORDER | WS_VSCROLL | WS_HSCROLL |
         ES_LEFT | ES_MULTILINE | ES_AUTOVSCROLL | ES_AUTOHSCROLL | ES_WANTRETURN, IDSC_CODE);
     sc_control(L"Static", L"Suchen", 0, IDSC_FIND_LABEL);
     HWND find_edit = sc_control(L"Edit", nullptr,
         WS_TABSTOP | WS_BORDER | ES_LEFT | ES_AUTOHSCROLL, IDSC_FIND);
-    sc_control(L"Button", L"Weiter (F3)", WS_TABSTOP | BS_PUSHBUTTON, IDSC_FIND_NEXT);
+    sc_control(L"Button", L"Weiter", WS_TABSTOP | BS_PUSHBUTTON, IDSC_FIND_NEXT);
+    sc_control(L"Button", L"Alle Scripts", WS_TABSTOP | BS_PUSHBUTTON, IDSC_FIND_ALL);
     sc_control(L"Static", L"Ersetzen", 0, IDSC_REPLACE_LABEL);
     HWND replace_edit = sc_control(L"Edit", nullptr,
         WS_TABSTOP | WS_BORDER | ES_LEFT | ES_AUTOHSCROLL, IDSC_REPLACE);
@@ -892,15 +1415,27 @@ void open_script_editor() {
     if (!g_sc.list || !g_sc.name || !g_sc.code || !g_sc.gutter || !g_sc.status || !g_sc.cursor || !g_sc.autoload ||
         !find_edit || !replace_edit || !SetWindowSubclass(g_sc.code, sc_code_subclass, 1, 0) ||
         !SetWindowSubclass(find_edit, sc_find_subclass, 2, 0) ||
-        !SetWindowSubclass(replace_edit, sc_replace_subclass, 3, 0)) {
+        !SetWindowSubclass(replace_edit, sc_replace_subclass, 3, 0) ||
+        !SetWindowSubclass(g_sc.list, sc_list_subclass, 4, 0)) {
         DestroyWindow(g_sc.win);
         data_prompt(g.main, L"Der Script-Editor konnte seine Steuerelemente nicht anlegen.",
                     L"Script-Editor", MB_OK | MB_ICONERROR);
         return;
     }
     SendMessageW(g_sc.name, EM_SETLIMITTEXT, static_cast<WPARAM>(SC_TEXT_LIMIT), 0);
-    SendMessageW(g_sc.code, EM_SETLIMITTEXT, static_cast<WPARAM>(SC_TEXT_LIMIT), 0);
+    // RichEdit startet bei 32 KiB — dieselbe Grenze wie das Namensfeld setzen.
+    SendMessageW(g_sc.code, g_sc.rich ? EM_EXLIMITTEXT : EM_SETLIMITTEXT,
+                 0, static_cast<LPARAM>(SC_TEXT_LIMIT));
+    if (g_sc.rich) {
+        // Ein Script ist Quelltext: keine automatischen Hyperlinks.
+        // Bewusst NICHT TM_PLAINTEXT — das würde die Zeichenformate (Farben)
+        // verwerfen. Rich-Text bleibt nötig, der Text selbst bleibt unangetastet.
+        SendMessageW(g_sc.code, EM_AUTOURLDETECT, FALSE, 0);
+        SendMessageW(g_sc.code, EM_SETTEXTMODE, TM_RICHTEXT | TM_MULTILEVELUNDO, 0);
+        SendMessageW(g_sc.code, EM_SETBKGNDCOLOR, 0, static_cast<LPARAM>(RGB(255, 255, 255)));
+    }
     SendMessageW(g_sc.code, WM_SETFONT, reinterpret_cast<WPARAM>(g_sc.code_font ? g_sc.code_font : g.font), TRUE);
+    sc_code_font_apply();
     g_sc.ready = true;
     const bool loaded = sc_load_file();
     sc_refresh_list();
@@ -908,6 +1443,7 @@ void open_script_editor() {
     g_sc.syncing = false;
     sc_layout();
     sc_status(loaded ? "Projekt-Scripts geladen" : "Datei nicht geladen — nach externer Prüfung neu laden");
+    tooltip_attach(g_sc.win);   // B9: kurze Erklärungen am Control
     ShowWindow(g_sc.win, SW_SHOW);
     SetForegroundWindow(g_sc.win);
     if (g_sc.sel >= 0) SetFocus(g_sc.code); else SetFocus(GetDlgItem(g_sc.win, IDSC_NEW));

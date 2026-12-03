@@ -88,6 +88,11 @@
 #    {"cmd":"script","name":"projekt_script"}  |  {"cmd":"script","code":"..."}
 # ============================================================================
 
+# A7: Figur-Adresse und Spielwerte als Operand. Tests laden den Interpreter
+# einzeln (ohne boot.rb), darum hier selbst nachziehen - wie in main.rb.
+require 'characters' unless defined?(Characters)
+require 'operands' unless defined?(Operands)
+
 class Interpreter
   # @message = Zeilen, die auf Bestätigung warten (Kompatibilitäts-Zugang für
   # Tests/Skripte); das Fenster zeichnet `visible_lines`.
@@ -153,6 +158,55 @@ class Interpreter
     @message = @lines
   end
 
+  # Etappe 43: Wahlmöglichkeiten von außen öffnen (Rpg::EventCommands).
+  # Läuft über dasselbe Fenster wie der Befehl 'choices'; die Zweige bleiben
+  # leer, das Ergebnis liest der Aufrufer über choice_index.
+  def choose(options, cancel: :aus)
+    return false if running?
+
+    liste = Array(options).map(&:to_s)
+    return false if liste.empty?
+
+    @choice_index = nil
+    @choices = { options: liste, branches: [], sel: 0, cancel: cancel, cancel_branch: [] }
+    true
+  end
+
+  # Gewählte Option der letzten Wahl (0-basiert), nil solange keine gewählt ist.
+  def choice_index
+    @choice_index
+  end
+
+  # Etappe 48: einen Zweig (then/else) auf den Stack legen. Genutzt vom
+  # generischen conditional_branch und von der EventRuntime-Brücke.
+  def push_branch(commands)
+    @stack.push(list: Array(commands), index: 0)
+  end
+
+  # Etappe 48 (XP 210): auf das Ende aller Bewegungsrouten warten.
+  def wait_for_move_completion
+    return false unless defined?(Mover) && Mover.active?
+    @route_wait = :all
+    true
+  end
+
+  # Eigentümer des laufenden Events (für Animationen/Self-Switches).
+  attr_reader :owner
+
+  # Etappe 43: Zahleneingabe von außen öffnen. Die Eingabe läuft über
+  # UI.nummer_eingabe wie beim Befehl 'input_number' und schreibt in die
+  # genannte Variable.
+  def number_input(variable:, digits: 4, initial: 0, cancel: true)
+    return false if running?
+
+    stellen = digits.to_i.clamp(1, 8)
+    start = initial.to_i.clamp(0, (10**stellen) - 1)
+    @num_input = { variable: variable.to_s, digits: stellen,
+                   ziffern: start.digits(10).then { |d| Array.new(stellen) { |i| d[i] || 0 } }.reverse,
+                   sel: 0, cancel: cancel }
+    true
+  end
+
   # Startet eine Kommandoliste. Wird bereits gesprochen, wird ignoriert.
   # owner: auslösendes Objekt (z. B. Event/NPC) für Effekt-Ursprung etc.
   # common: Name des gemeinsamen Events (Etappe 20c) - nur für Log/Tiefe.
@@ -165,8 +219,39 @@ class Interpreter
     true
   end
 
+  # Gemeinsamer Frame-Takt mit den XP-Szenen: Graphics.frame_count. Die Engine
+  # fährt den Interpreter in Game.update VOR dem Main-Fiber, der XP-Aufruf
+  # sieht dieselbe Nummer. Ohne Graphics (isolierte Tests) gibt es keine
+  # gemeinsame Uhr - dann dreht jeder Aufruf mit einem Frame als Vorgabe.
+  def frame_vermerken
+    return unless defined?(Graphics) && Graphics.respond_to?(:frame_count)
+
+    @xp_frame = Graphics.frame_count
+  end
+
+  def xp_frame_dt
+    rate = defined?(Graphics) && Graphics.respond_to?(:frame_rate) ? Graphics.frame_rate.to_f : 40.0
+    rate = 40.0 unless rate.positive?
+    if defined?(Graphics) && Graphics.respond_to?(:frame_count)
+      return nil if @xp_frame == Graphics.frame_count
+    end
+    1.0 / rate
+  end
+
   # Einen Frame weiterdrehen. Rendert bei Bedarf das Nachrichtenfenster.
-  def update(dt)
+  #
+  # S7: XP-Szenen rufen `map_interpreter.update` OHNE dt auf (ein Frame pro
+  # Tick). Es ist derselbe Interpreter, den die Engine schon in Game.update
+  # gefahren hat - darum ist der XP-Aufruf pro Frame idempotent: hat dieser
+  # Frame ihn schon gedreht, passiert nichts. Aufrufe MIT dt (Engine, Tests)
+  # bleiben unverändert und drehen immer.
+  def update(dt = nil)
+    if dt.nil?
+      dt = xp_frame_dt
+      return if dt.nil?
+    end
+    frame_vermerken
+
     if @message
       advance_text
       return
@@ -184,7 +269,11 @@ class Interpreter
 
     # Etappe 19g: move_route mit "wait" - blockieren, bis der Mover fertig ist.
     if @route_wait
-      return if Mover.running?(@route_wait)
+      if @route_wait == :all
+        return if defined?(Mover) && Mover.active?
+      else
+        return if Mover.running?(@route_wait)
+      end
       @route_wait = nil
     end
 
@@ -210,14 +299,26 @@ class Interpreter
     end
 
     # Etappe 20e: der Laden blockiert, bis das Fenster schließt (XP 302).
+    # XP wartet auf das Ruf-Flag (shop_calling), nicht nur auf das offene
+    # Fenster: zwischen Befehl und Szenenwechsel ist noch kein Fenster offen.
     if @shop_wait
-      return if defined?(Shop) && Shop.active?
+      wartet = if defined?(XPDialogBridge) && XPDialogBridge.aktiv?
+                 XPDialogBridge.shop_wartet?
+               else
+                 defined?(Shop) && Shop.active?
+               end
+      return if wartet
       @shop_wait = false
     end
 
     # Etappe 20e: Namenseingabe blockiert wie der Laden (XP 303).
     if @name_wait
-      return if defined?(NameInput) && NameInput.active?
+      wartet = if defined?(XPDialogBridge) && XPDialogBridge.aktiv?
+                 XPDialogBridge.name_wartet?
+               else
+                 defined?(NameInput) && NameInput.active?
+               end
+      return if wartet
       @name_wait = false
     end
 
@@ -260,13 +361,13 @@ class Interpreter
                      cancel_branch: Array(cmd['cancel_branch']) }
         return
       when 'wait'      then @wait_left = (cmd['seconds'] || 0.0).to_f; return
-      when 'switch'    then GameState.set_switch(cmd['name'], !!cmd['value'])
-      when 'toggle_switch' then GameState.toggle_switch(cmd['name'])
+      when 'switch'    then xp_ausfuehren(cmd) || GameState.set_switch(cmd['name'], !!cmd['value'])
+      when 'toggle_switch' then xp_ausfuehren(cmd) || GameState.toggle_switch(cmd['name'])
       when 'self_switch'   then apply_self_switch(cmd)
       when 'if_self_switch'
         branch = self_switch_zutrifft?(cmd)
         @stack.push(list: branch ? (cmd['then'] || []) : (cmd['else'] || []), index: 0)
-      when 'variable'  then apply_variable(cmd)
+      when 'variable'  then xp_ausfuehren(cmd) || apply_variable(cmd)
       when 'if_switch'
         branch = GameState.switch(cmd['name']) == !!cmd['value']
         @stack.push(list: branch ? (cmd['then'] || []) : (cmd['else'] || []), index: 0)
@@ -324,11 +425,12 @@ class Interpreter
         Rune::Camera.yaw = (cmd['yaw'] || Math::PI).to_f
       when 'move_player'
         # Spieler bewegen (18f): absolut oder relativ zur aktuellen Position.
-        px, _py, pz = Rune::Player.position
-        tx = cmd['relative'] ? px + cmd['x'].to_f : cmd['x'].to_f
-        tz = cmd['relative'] ? pz + cmd['z'].to_f : cmd['z'].to_f
-        Rune::Player.teleport(tx, Game.gy(tx, tz) + 0.2, tz)
-        Game.reset_step_tracking if Game.respond_to?(:reset_step_tracking)
+        # XP 202 pflegt zusätzlich target/event_id/y - siehe figur_versetzen.
+        figur_versetzen(cmd)
+      when 'set_event_location'
+        # XP 202: eine Figur (Spieler, dieses Event, benanntes Event) versetzen.
+        # Gleiche Wirkung wie move_player mit target, eigener Register-Typ.
+        figur_versetzen(cmd)
       when 'save_game'
         Game.save_game((cmd['slot'] || 1).to_i)
       when 'load_game'
@@ -367,16 +469,18 @@ class Interpreter
         Rune::Log.info("[Event] Effekt: #{cmd['name']} (#{Effects.count} Partikel)")
         Rune::Log.info("[Event] Sound: #{cmd['name']}")
       when 'item'   # {"cmd":"item","name":"heiltrank","count":2} / {"take":1}
-        key = cmd['name'].to_s
-        if key.empty?
-          Rune::Log.warn("Interpreter: item ohne name")
-        elsif cmd.key?('take')
-          Party.take_item(key, cmd['take'].to_i)
-        else
-          Party.add_item(key, (cmd['count'] || 1).to_i)
+        unless xp_ausfuehren(cmd)
+          key = cmd['name'].to_s
+          if key.empty?
+            Rune::Log.warn("Interpreter: item ohne name")
+          elsif cmd.key?('take')
+            Party.take_item(key, cmd['take'].to_i)
+          else
+            Party.add_item(key, (cmd['count'] || 1).to_i)
+          end
         end
       when 'gold'   # {"cmd":"gold","amount":50}  (negativ = abziehen)
-        Party.add_gold(cmd['amount'].to_i)
+        xp_ausfuehren(cmd) || Party.add_gold(cmd['amount'].to_i)
       when 'actor_hp'  # XP 311: HP ändern, Operand konstant oder aus Variable
         wert = actor_wert_operand(cmd)
         Party.change_hp(cmd['target'], wert) unless wert.nil?
@@ -400,12 +504,60 @@ class Interpreter
       when 'party_member'   # Etappe 20d (XP 129): {"cmd":"party_member","name":"arik","mode":"add"}
         mitglied(cmd)
       when 'name_input'   # Etappe 20e (XP 303): Held umbenennen
-        @name_wait = NameInput.start(cmd['actor'] || cmd['name'],
-                                     max: cmd['max'] || NameInput::STANDARD_MAX,
-                                     cancel: cmd['cancel'] != false)
+        max = cmd['max'] || NameInput::STANDARD_MAX
+        abbruch = cmd['cancel'] != false
+        # XP-Weg: wie command_303 nur Game_Temp füllen. XP::Scene_Map#update
+        # ruft call_name und wechselt auf XP::Scene_Name, dessen Fenster aus
+        # dem Script-Editor kommen. Das Warten übernimmt name_wartet?.
+        if defined?(XPDialogBridge) && XPDialogBridge.aktiv?
+          held = RGSS.data_id(:actors, cmd['actor'] || cmd['name'])
+          if held
+            $game_temp.name_calling = true
+            $game_temp.name_actor_id = held
+            $game_temp.name_max_char = max
+            @name_wait = true
+            return
+          end
+          # Unbekannter Held: XP setzt die Flags dann auch nicht (command_303
+          # prüft $data_actors) - melden und weiterlaufen statt hängen.
+          Rune::Log.warn("Namenseingabe: Held '#{cmd['actor'] || cmd['name']}' unbekannt")
+        elsif defined?(Scene_Name)
+          # A5: Steht Scene_Name, gehört ihr der Frame (Zeichenraster mit
+          # Umlauten). Sie öffnet/schließt NameInput selbst, das Warten bleibt.
+          szene = Scene_Name.new(cmd['actor'] || cmd['name'],
+                                 max: max, cancel: abbruch)
+          @name_wait = NameInput.active?
+          # Unbekannter Held: keine Szene setzen, sonst steht ein leeres
+          # Fenster über der Welt und niemand kann es schließen.
+          @name_wait ? ($scene = szene) : szene.welt_fortsetzen
+        else
+          @name_wait = NameInput.start(cmd['actor'] || cmd['name'],
+                                       max: max, cancel: abbruch)
+        end
         return if @name_wait
       when 'shop'   # Etappe 20e (XP 302): Laden öffnen, blockiert bis Shop.close
-        @shop_wait = Shop.start(cmd['goods'])
+        # XP-Weg: wie command_302 nur Game_Temp füllen (Waren im XP-Format
+        # [typ, id, preisart, preis]). XP::Scene_Map#update ruft call_shop und
+        # wechselt auf XP::Scene_Shop - die Fenster kommen aus dem Script-Editor.
+        if defined?(XPDialogBridge) && XPDialogBridge.aktiv?
+          waren = Array(cmd['goods']).filter_map { |w| ware_als_xp(w) }
+          if waren.empty?
+            Rune::Log.warn('Laden: keine gültige Ware im Befehl')
+          else
+            $game_temp.shop_calling = true
+            $game_temp.shop_goods = waren
+            @shop_wait = true
+            return
+          end
+        elsif defined?(Scene_Shop)
+          # A5: Scene_Shop statt Fenster, wenn die Szene geladen ist.
+          szene = Scene_Shop.new(cmd['goods'])
+          @shop_wait = Shop.active?
+          # Leere/ungültige Warenliste: Laden bleibt zu, Welt läuft weiter.
+          @shop_wait ? ($scene = szene) : szene.welt_fortsetzen
+        else
+          @shop_wait = Shop.start(cmd['goods'])
+        end
         return if @shop_wait
       when 'heal'   # {"cmd":"heal"} = voll, {"cmd":"heal","amount":30}
         Party.heal_all(cmd.key?('amount') ? cmd['amount'].to_i : 0)
@@ -439,8 +591,10 @@ class Interpreter
       when 'erase_picture'   # Etappe 20f (XP 235): Bild löschen
         Pictures.erase(cmd['number'])
       when 'shake'   # Etappe 20f (XP 225): Bildschirmwackeln über die Kamera
+        # C11: optionaler Rotationsanteil (0..1); ohne Angabe 0.5 (beides).
         ScreenFx.shake(power: cmd['power'] || 5, speed: cmd['speed'] || 5,
-                       frames: cmd['frames'] || 40)
+                       frames: cmd['frames'] || 40,
+                       rotation: cmd.key?('rotation') ? cmd['rotation'] : 0.5)
       when 'screen_tone'   # Etappe 20f (XP 223): Bildschirmton, frames = Übergang
         ScreenFx.tone(r: cmd['r'], g: cmd['g'], b: cmd['b'],
                       gray: cmd['gray'], frames: cmd['frames'])
@@ -450,8 +604,8 @@ class Interpreter
                        frames: cmd['frames'] || 20)
       when 'fade'   # {"cmd":"fade","direction":"aus","seconds":0.5} (Etappe 19d)
         Fade.start(cmd['direction'] || 'aus', cmd['seconds'] || 0.5)
-      when 'input_number'   # Zahleneingabe (Etappe 19i, RPG Maker XP)
-        digits = (cmd['digits'] || 1).to_i.clamp(1, 6)
+      when 'input_number'   # Zahleneingabe (Etappe 19i, RPG Maker XP; 48: 1..8)
+        digits = (cmd['digits'] || 1).to_i.clamp(1, 8)
         start = (cmd['initial'] || 0).to_i.clamp(0, 10**digits - 1)
         @num_input = { variable: cmd['name'].to_s, digits: digits,
                        ziffern: start.digits(10).then { |d| Array.new(digits) { |i| d[i] || 0 } }.reverse,
@@ -510,6 +664,43 @@ class Interpreter
             return
           end
         end
+      # Etappe 48: die 30 neuen XP-Befehle. Je Typ eine when-Zeile (Register-
+      # Sync, tools/befehle_test.rb + sync_test.rb); die Wirkung liegt in der
+      # EventRuntime-Registry, nicht in diesem Switch.
+      # A7-Fix: JEDE Zeile braucht einen eigenen Rumpf. In Ruby teilt ein
+      # leerer when-Zweig den Körper des nächsten NICHT (anders als C) - die
+      # alte Kette aus 29 leeren Zweigen tat darum nichts, nur der letzte
+      # Befehl lief. Betraf alle Karten-Events dieser Typen.
+      when 'conditional_branch' then return if runtime_befehl(cmd)
+      when 'change_weapons' then return if runtime_befehl(cmd)
+      when 'change_armors' then return if runtime_befehl(cmd)
+      when 'change_windowskin' then return if runtime_befehl(cmd)
+      when 'change_battle_bgm' then return if runtime_befehl(cmd)
+      when 'change_battle_end_me' then return if runtime_befehl(cmd)
+      when 'scroll_map' then return if runtime_befehl(cmd)
+      when 'change_map_settings' then return if runtime_befehl(cmd)
+      when 'change_fog_color_tone' then return if runtime_befehl(cmd)
+      when 'change_fog_opacity' then return if runtime_befehl(cmd)
+      when 'show_animation' then return if runtime_befehl(cmd)
+      when 'change_transparent_flag' then return if runtime_befehl(cmd)
+      when 'wait_for_move_completion' then return if runtime_befehl(cmd)
+      when 'prepare_transition' then return if runtime_befehl(cmd)
+      when 'stop_se' then return if runtime_befehl(cmd)
+      when 'change_equipment' then return if runtime_befehl(cmd)
+      when 'change_actor_class' then return if runtime_befehl(cmd)
+      when 'change_actor_graphic' then return if runtime_befehl(cmd)
+      when 'change_enemy_hp' then return if runtime_befehl(cmd)
+      when 'change_enemy_sp' then return if runtime_befehl(cmd)
+      when 'change_enemy_state' then return if runtime_befehl(cmd)
+      when 'enemy_recover_all' then return if runtime_befehl(cmd)
+      when 'enemy_appearance' then return if runtime_befehl(cmd)
+      when 'enemy_transform' then return if runtime_befehl(cmd)
+      when 'show_battle_animation' then return if runtime_befehl(cmd)
+      when 'deal_damage' then return if runtime_befehl(cmd)
+      when 'force_action' then return if runtime_befehl(cmd)
+      when 'abort_battle' then return if runtime_befehl(cmd)
+      when 'game_over' then return if runtime_befehl(cmd)
+      when 'return_to_title_screen' then return if runtime_befehl(cmd)
       else
         Rune::Log.warn("Interpreter: unbekanntes Kommando '#{cmd['cmd']}' übersprungen")
         Issues.report('Interpreter', "unbekanntes Kommando '#{cmd['cmd']}'")
@@ -538,6 +729,24 @@ class Interpreter
     'mod' => ->(v, x) { v % x }
   }.freeze
 
+  # A8/B-2: dünne Brücke zur echten RGSS-Befehlsausführung. Übersetzt den
+  # JSON-Befehl nach RPG::EventCommand und lässt ihn von XP::Interpreter
+  # (063-069) über die B-1-$game_*-Objekte ausführen. Rückgabe truthy = von
+  # der XP-Brücke erledigt; nil = nicht zuständig (Engine-Fallback bleibt).
+  # So trägt der XP-Interpreter die Kernbefehle, die Engine koordiniert
+  # weiter Stapel/Verzweigung/Fenster (Übergangsgerüst bis B-3/B-5).
+  # A7-Fix: ein Befehl der EventRuntime-Registry. true = die Liste wartet
+  # (blockierender Befehl), false = weiter zum nächsten Befehl.
+  def runtime_befehl(cmd)
+    EventRuntime.execute(cmd, self) == :wait
+  end
+
+  def xp_ausfuehren(cmd)
+    return nil unless defined?(XPCommandBridge) && XPCommandBridge.interpreter_ready?
+
+    XPCommandBridge.execute(cmd)
+  end
+
   def apply_variable(cmd)
     name = cmd['name']
     return Rune::Log.warn("Interpreter: variable ohne name") unless name
@@ -565,6 +774,31 @@ class Interpreter
     v = cmd['value'].to_f if cmd.key?('value')
     v = v + cmd['add'].to_f if cmd.key?('add')
     GameState.set_variable(name, v)
+  end
+
+  # A7 (XP 202 / Rune3D 18f): eine Figur auf der Karte versetzen. Ohne
+  # `target` gilt der Spieler (alte move_player-Karten). `y` ist die XP-
+  # Kartenebene und damit Welt-z; `z` bleibt als Rune3D-Name gültig.
+  # `relative` versetzt um die Angabe statt sie absolut zu setzen.
+  def figur_versetzen(cmd)
+    figur = Characters.adresse(cmd, @owner)
+    schluessel = cmd['event_id'] || cmd['character'] || cmd['target'] || 'player'
+    if figur.nil?
+      Rune::Log.warn("Interpreter: #{cmd['cmd']} - Figur '#{schluessel}' nicht gefunden")
+      Issues.report('Interpreter', "#{cmd['cmd']}: Figur '#{schluessel}' nicht gefunden")
+      return false
+    end
+    pos = Characters.position(figur)
+    return false unless pos
+
+    x = cmd.key?('x') ? cmd['x'].to_f : nil
+    z = cmd.key?('z') ? cmd['z'].to_f : (cmd.key?('y') ? cmd['y'].to_f : nil)
+    if cmd['relative']
+      x = pos[0].to_f + x.to_f
+      z = pos[2].to_f + z.to_f
+    end
+    richtung = cmd.key?('direction') ? cmd['direction'].to_i : nil
+    Characters.versetze(figur, x, z, richtung: richtung)
   end
 
   # Self-Switch (Etappe 19d, RPG Maker XP): Schalter A-D, die nur für das
@@ -826,19 +1060,81 @@ class Interpreter
         next nil
       end
       Party.item_count(quelle).to_f
+    },
+    # A7 (XP 122): Heldenwert, Gegnerwert, Figur auf der Karte, Spielzähler.
+    # `src` nennt den Helden/Gegner/die Figur, `param` den Wert (XP-Name).
+    'actor' => lambda { |cmd, _v|
+      name = (cmd['src'] || cmd['actor'] || cmd['actor_id']).to_s.strip
+      held = defined?(Party) ? Party.held(name) : nil
+      if held.nil?
+        Rune::Log.warn("Interpreter: variable-Heldenquelle '#{name}' unbekannt")
+        Issues.report('Interpreter', "variable-Heldenquelle '#{name}' unbekannt")
+        next nil
+      end
+      wert = Operands.held_wert(held, cmd['param'] || cmd['parameter'])
+      if wert.nil?
+        Rune::Log.warn("Interpreter: variable-Heldenwert '#{cmd['param']}' unbekannt")
+        Issues.report('Interpreter', "variable-Heldenwert '#{cmd['param']}' unbekannt")
+      end
+      wert
+    },
+    'enemy' => lambda { |cmd, _v|
+      slot = (cmd['src'] || cmd['enemy_slot'] || cmd['slot'] || 0).to_i
+      gegner = defined?(Battle) ? Battle.enemy_slot(slot) : nil
+      if gegner.nil?
+        Rune::Log.warn("Interpreter: variable-Gegnerquelle #{slot} ohne Kampf")
+        Issues.report('Interpreter', "variable-Gegnerquelle #{slot} ohne Kampf")
+        next nil
+      end
+      wert = Operands.gegner_wert(gegner, cmd['param'] || cmd['parameter'])
+      if wert.nil?
+        Rune::Log.warn("Interpreter: variable-Gegnerwert '#{cmd['param']}' unbekannt")
+        Issues.report('Interpreter', "variable-Gegnerwert '#{cmd['param']}' unbekannt")
+      end
+      wert
+    },
+    'character' => lambda { |cmd, interp_owner|
+      figur = Characters.find(cmd['src'] || cmd['character'] || cmd['event_id'], interp_owner)
+      if figur.nil?
+        Rune::Log.warn("Interpreter: variable-Figur '#{cmd['src']}' nicht gefunden")
+        Issues.report('Interpreter', "variable-Figur '#{cmd['src']}' nicht gefunden")
+        next nil
+      end
+      wert = Operands.figur_wert(figur, cmd['param'] || cmd['parameter'])
+      if wert.nil?
+        Rune::Log.warn("Interpreter: variable-Figurwert '#{cmd['param']}' unbekannt")
+        Issues.report('Interpreter', "variable-Figurwert '#{cmd['param']}' unbekannt")
+      end
+      wert
+    },
+    'other' => lambda { |cmd, _v|
+      wert = Operands.anderer_wert(cmd['param'] || cmd['parameter'] || cmd['src'])
+      if wert.nil?
+        Rune::Log.warn("Interpreter: variable-Zähler '#{cmd['param']}' unbekannt")
+        Issues.report('Interpreter', "variable-Zähler '#{cmd['param']}' unbekannt")
+      end
+      wert
     }
   }.freeze
+
+  # A7: der XP-Katalog nennt die Konstante "constant", die Engine "const".
+  # Beide schreiben dasselbe Feld; alte Karten bleiben unverändert gültig.
+  QUELLEN_ALIAS = { 'constant' => 'const', 'const' => 'const' }.freeze
 
   def operand_fuer(cmd, aktueller_wert)
     quelle = cmd.key?('source') ? cmd['source'].to_s.strip.downcase : 'const'
     quelle = 'const' if quelle.empty?
+    quelle = QUELLEN_ALIAS.fetch(quelle, quelle)
     rechner = QUELLEN[quelle]
     if rechner.nil?
       Rune::Log.warn("Interpreter: variable-Quelle '#{quelle}' unbekannt")
       Issues.report('Interpreter', "variable-Quelle '#{quelle}' unbekannt")
       return nil
     end
-    rechner.call(cmd, aktueller_wert)
+    # Die Figur-Quelle braucht den Besitzer ("dieses Event"); alle anderen
+    # Quellen lesen ihren zweiten Parameter als bisherigen Variablenwert.
+    zweiter = quelle == 'character' ? @owner : aktueller_wert
+    rechner.call(cmd, zweiter)
   end
 
   # Etappe 24 (XP 313): Zustand hinzufügen oder entfernen. Ziel ist wie bei
@@ -966,6 +1262,32 @@ class Interpreter
   # Etappe 20d (XP 129, Kommando "Mitglieder ändern"): add/remove. XP kennt
   # nur add/remove; alles andere landet im Issue-Backlog, damit ein Tippfehler
   # im Karteneditor nicht still das Team umbaut.
+  # Eine Ware des JSON-Befehls in das XP-Format [typ, id, preisart, preis]
+  # (command_302). Der JSON-Befehl nennt Items beim Namen/bei der String-ID;
+  # XP braucht den Integer-Index. 'weapon'/'armor' wählen den Warentyp, ohne
+  # Angabe gilt Item (wie bisher). 'price' gesetzt = eigener Preis (preisart 1),
+  # sonst Datenbankpreis (preisart 0). Unbekannte Ware -> nil (fällt raus).
+  def ware_als_xp(ware)
+    return nil unless ware.is_a?(Hash)
+
+    typ = case ware['kind'].to_s.strip.downcase
+          when 'weapon' then 1
+          when 'armor'  then 2
+          else 0
+          end
+    sammlung = { 0 => :items, 1 => :weapons, 2 => :armors }[typ]
+    schluessel = ware['item'] || ware['id'] || ware['name']
+    index = RGSS.data_id(sammlung, schluessel)
+    if index.nil?
+      Rune::Log.warn("Interpreter: Laden-Ware '#{schluessel}' nicht in der Datenbank")
+      Issues.report('Interpreter', "Laden-Ware '#{schluessel}' nicht in der Datenbank")
+      return nil
+    end
+    preis = ware['price']
+    preisart = preis.nil? || preis.to_s.strip.empty? ? 0 : 1
+    [typ, index, preisart, preis.to_i]
+  end
+
   def mitglied(cmd)
     modus = cmd.key?('mode') ? cmd['mode'].to_s.strip.downcase : 'add'
     modus = 'add' if modus.empty?
@@ -1088,9 +1410,12 @@ class Interpreter
                     Rune::Input.pressed?(:enter)
     end
     branch = c[:branches][c[:sel]] || []
+    @choice_index = c[:sel]
     @choices = nil
     Rune::Sound.play('klick', 0.7)
-    @stack.push(list: branch, index: 0)
+    # Leere Zweige (Rpg::EventCommands liest nur choice_index) bekommen keinen
+    # Rahmen - sonst gilt der Interpreter einen Frame lang als belegt.
+    @stack.push(list: branch, index: 0) unless branch.empty?
   end
 
   # XP-konformer Abbruch-Modus eines Wahlbefehls (Z5): abwesend/false/

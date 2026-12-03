@@ -450,7 +450,206 @@ druecke(:escape, nil, :escape)
 check('Menü geschlossen') { !menu_offen? }
 check('Simulation läuft wieder') { !Rune::Simulation.paused }
 
+puts '== A5: Szenen-Gate und modaler Vorrang =='
+require 'scene_selectable'
+require 'scene_item'
+require 'scene_skill'
+require 'scene_status'
+require 'scene_equip'
+require 'scene_menu'
+require 'scene_shop'
+require 'scene_name'
+require 'scene_end'
+require 'scene_debug'
+
+# Die echte Graphics.scene_update ruft $scene.main (ein Frame). Die Attrappe
+# braucht dafür denselben Callback, sonst bekäme die Szene keine Eingaben.
+Graphics.callback = -> { $scene&.main }
+
+# Diese Prüfungen fahren den Root-Fiber-Weg: Game.update ruft
+# Graphics.scene_update -> $scene.main. Der Main-Fiber-Weg (089 - Main) ist
+# in scripts_test abgedeckt; hier zählt das Gate in main.rb.
+def szene_frame(dt = 0.016)
+  Scripts.stop_main if Scripts.respond_to?(:stop_main) && Scripts.main_active?
+  Rune::Input.capture = false if Rune::Input.pressed?(:escape)
+  Game.update(dt)
+ensure
+  Rune::Input.end_frame
+end
+
+def szene_druecke(*keys)
+  keys.each do |key|
+    Rune::Input.keys = key ? [key] : []
+    szene_frame
+    next unless key
+
+    Rune::Input.keys = []
+    szene_frame
+  end
+end
+
+check('Menü-Szene hält die Welt an, ohne das Schnellmenü zu öffnen') do
+  prepare
+  $scene = Scene_Menu.new
+  szene_frame
+  Game.menu_szene? && Rune::Simulation.paused && !menu_offen?
+end
+check('Esc in der Szene öffnet nicht das Schnellmenü') do
+  szene_druecke(:escape)
+  !menu_offen? && !$scene.is_a?(Scene_Menu)
+end
+check('Ausrüstung ist im Schnellmenü erreichbar') do
+  Game.menu_items.any? { |e| e['act'] == [:equip] }
+end
+check('Laden-Fenster bleibt der Fallback ohne Szene') do
+  prepare
+  Shop.start([{ 'item' => 'heiltrank', 'price' => 20 }])
+  $scene = nil
+  Game.shop_modal?
+end
+check('Scene_Shop bekommt den Vorrang vor dem Fenster') do
+  $scene = Scene_Shop.new([{ 'item' => 'heiltrank', 'price' => 20 }])
+  !Game.shop_modal? && Game.menu_szene?
+end
+check('Esc schließt die Laden-Szene und gibt die Welt frei') do
+  $scene = Scene_Shop.new([{ 'item' => 'heiltrank', 'price' => 20 }])
+  szene_druecke(:escape)
+  !Shop.active? && !$scene.is_a?(Scene_Shop)
+end
+check('Namenseingabe-Fenster bleibt der Fallback ohne Szene') do
+  prepare
+  NameInput.start(Party.actors.first.id)
+  $scene = nil
+  Game.name_modal?
+end
+check('Scene_Name bekommt den Vorrang vor dem Fenster') do
+  $scene = Scene_Name.new(Party.actors.first.id)
+  !Game.name_modal? && NameInput.unicode?
+end
+# Die Vorlage scripts.json trägt alle 90 XP-Defaults, darum ist hier der
+# XP-Weg aktiv: der Befehl füllt Game_Temp, XP::Scene_Map#call_shop wechselt
+# die Szene (siehe tools/xp_dialog_test.rb). Der Engine-Weg bleibt der
+# Fallback und wird unten mit ausgeschalteter XP-Quelle geprüft.
+xp_dialog_aktiv = defined?(XPDialogBridge) && XPDialogBridge.aktiv?
+check('Event-Befehl shop blockiert und ruft die XP-Szene (bzw. Engine-Fallback)') do
+  prepare
+  interp = Interpreter.new
+  interp.start([{ 'cmd' => 'shop', 'goods' => [{ 'item' => 'heiltrank', 'price' => 20 }] }])
+  interp.update(0.016)
+  ok = if xp_dialog_aktiv
+         $game_temp.shop_calling == true && interp.running? &&
+           $game_temp.shop_goods.first[0] == 0
+       else
+         $scene.is_a?(Scene_Shop) && interp.running?
+       end
+  Shop.close
+  $game_temp.shop_calling = false
+  $scene = nil
+  ok
+end
+check('Engine-Fallback: shop öffnet Scene_Shop und blockiert') do
+  prepare
+  vorher = XPBoot.instance_variable_get(:@scenes_loaded) if defined?(XPBoot)
+  XPBoot.instance_variable_set(:@scenes_loaded, false) if defined?(XPBoot)
+  interp = Interpreter.new
+  interp.start([{ 'cmd' => 'shop', 'goods' => [{ 'item' => 'heiltrank', 'price' => 20 }] }])
+  interp.update(0.016)
+  ok = $scene.is_a?(Scene_Shop) && interp.running?
+  Shop.close
+  $scene = nil
+  XPBoot.instance_variable_set(:@scenes_loaded, vorher) if defined?(XPBoot)
+  ok
+end
+check('Laden ohne gültige Ware lässt die Welt laufen') do
+  prepare
+  interp = Interpreter.new
+  interp.start([{ 'cmd' => 'shop', 'goods' => [] }])
+  interp.update(0.016)
+  ok = !Shop.active? && !$scene.is_a?(Scene_Shop) && !interp.running?
+  $scene = nil
+  ok
+end
+check('Event-Befehl name_input blockiert und ruft die XP-Szene (bzw. Engine-Fallback)') do
+  prepare
+  interp = Interpreter.new
+  interp.start([{ 'cmd' => 'name_input', 'actor' => Party.actors.first.id, 'max' => 8 }])
+  interp.update(0.016)
+  ok = if xp_dialog_aktiv
+         $game_temp.name_calling == true && interp.running? &&
+           $game_temp.name_max_char == 8
+       else
+         $scene.is_a?(Scene_Name) && interp.running?
+       end
+  NameInput.close
+  $game_temp.name_calling = false
+  $scene = nil
+  ok
+end
+check('Engine-Fallback: name_input öffnet Scene_Name und blockiert') do
+  prepare
+  vorher = XPBoot.instance_variable_get(:@scenes_loaded) if defined?(XPBoot)
+  XPBoot.instance_variable_set(:@scenes_loaded, false) if defined?(XPBoot)
+  interp = Interpreter.new
+  interp.start([{ 'cmd' => 'name_input', 'actor' => Party.actors.first.id, 'max' => 8 }])
+  interp.update(0.016)
+  ok = $scene.is_a?(Scene_Name) && interp.running?
+  NameInput.close
+  $scene = nil
+  XPBoot.instance_variable_set(:@scenes_loaded, vorher) if defined?(XPBoot)
+  ok
+end
+Graphics.callback = nil
+prepare
+
 puts
+puts '== B5: Boden-Vorlage aus dem Tileset-Register =='
+check('eine genannte Vorlage steuert Textur und Kachelgröße') do
+  Database.define_singleton_method(:database) do
+    { 'tilesets' => [{ 'id' => 1, 'name' => 'Dorf', 'texture' => 'gras', 'tile' => 2.0 },
+                     { 'id' => 2, 'name' => 'Hoehle', 'texture' => 'fels', 'tile' => 1.5 }] }
+  end
+  Rune::Gfx.reset_calls
+  Game.build_terrain({ 'terrain' => { 'tileset' => 'Hoehle' } })
+  hoehle = Rune::Gfx.calls.reverse.find { |aufruf| aufruf[0] == :texture }
+  Rune::Gfx.reset_calls
+  Game.build_terrain({ 'terrain' => { 'tileset' => 'Hoehle', 'texture' => 'weg', 'tile' => 3.0 } })
+  karte = Rune::Gfx.calls.reverse.find { |aufruf| aufruf[0] == :texture }
+  Rune::Gfx.reset_calls
+  Game.build_terrain({ 'terrain' => {} })
+  vorgabe = Rune::Gfx.calls.reverse.find { |aufruf| aufruf[0] == :texture }
+  hoehle == [:texture, 'fels', 1.5] && karte == [:texture, 'weg', 3.0] &&
+    vorgabe == [:texture, 'gras', 2.0]
+end
+
+puts
+puts '== B3D: 3D-Zugriff für Projekt-Skripte (Script-Editor, F11) =='
+prepare
+check('Game.scene liefert die laufende Szene (öffentlicher Zugriff)') do
+  Game.scene && Game.scene.equal?(Game.instance_variable_get(:@scene))
+end
+check('Game.scene ist vor der ersten Karte nil-sicher erreichbar') do
+  Game.respond_to?(:scene)
+end
+check('Skript-Code im XP-Namensraum erreicht Game.scene + Node (wie run_startup)') do
+  # Genau der Eval-Pfad von Scripts.run_startup: XP.module_eval(code, ...).
+  code = <<~RUBY
+    $b3d_node = Game.scene.add(Node.new(name: 'skript-turm',
+                                        position: [3.0, 0.0, 4.0], scale: [1, 2, 1]))
+    $b3d_kind = $b3d_node.add(Node.new(name: 'skript-kind', position: [1.0, 0.0, 0.0]))
+  RUBY
+  XP.module_eval(code, 'B3D-Test', 1)
+  Game.scene.root.children.include?($b3d_node) &&
+    $b3d_node.children.include?($b3d_kind) &&
+    $b3d_kind.parent.equal?($b3d_node)
+end
+check('Skript-Node erbt Welt-Transformation und Kind lässt sich entfernen') do
+  # Elter bei [3,0,4], Kind lokal [1,0,0] -> Welt [4,0,4].
+  welt = $b3d_kind.world_position
+  $b3d_kind.remove
+  welt[0] == 4.0 && welt[2] == 4.0 &&
+    !$b3d_node.children.include?($b3d_kind) && $b3d_kind.parent.nil?
+end
+
 if $fail.zero?
   puts 'MENÜ-TEST OK (0 Fehler)'
   exit 0

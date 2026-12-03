@@ -54,6 +54,10 @@
 #                  ruby -I game/engine tools/skills_test.rb
 # ============================================================================
 
+require 'combat'   # A6: XP-Kampfmathematik (Elemente/Ränge/Treffer/Streuung)
+require 'enemy_ai' # A6: Gegner-Aktionstabelle (XP RPG::Enemy::Action)
+require 'animations' # B5: F9-Register Animationen (Farbe/Bilder/Dauer/Position/SE)
+
 module Battle
   # Ein Kämpfer (XP: Game_Battler - hier Helden wie Gegner in einer Klasse,
   # actor?/enemy? trennt sie).
@@ -76,6 +80,48 @@ module Battle
       @actor = actor
       @defi = defi          # Party::Actor bei Helden, Enemy-Hash bei Gegnern
       @states = []          # 20a: [{ id:, turns: }] (XP: Game_Battler#states)
+      @hidden = false       # Etappe 48: XP 335 Enemy Appearance (versteckt)
+      @guarding = false     # A6: Wache (XP Game_Battler#guarding?) - halbiert Schaden
+    end
+
+    # A6: Wache/Verteidigen (XP 301 basic=2). Bis zur nächsten eigenen Runde
+    # halbiert sich eingehender Schaden. Wird am Rundenbeginn zurückgesetzt.
+    def guard! = (@guarding = true)
+    def guarding? = @guarding
+    def clear_guard! = (@guarding = false)
+
+    # A6: Handlungsbeschränkung durch Zustände (XP Game_Battler#restriction).
+    # 0 = frei, 1 = keine Fertigkeiten (Stille), 2 = handlungsunfähig
+    # (Schlaf/Paralyse). Der höchste Wert aller aktiven Zustände gilt.
+    def restriction
+      @states.map { |s| Battle.state_restriction(s[:id]) }.max || 0
+    end
+
+    def restricted? = restriction >= 2
+    def silenced? = restriction >= 1
+
+    # Etappe 48: XP 335/336 - Sichtbarkeit und Verwandlung. Eine Verwandlung
+    # ersetzt die Definition, behält aber HP/MP/Zustände wie ein neuer Gegner
+    # mit denselben aktuellen Werten (XP: Game_Enemy#transform).
+    attr_accessor :hidden
+
+    def visible? = !@hidden && alive?
+
+    def transform(enemy_id)
+      defi = Battle.enemy_def(enemy_id)
+      return false unless defi
+      @id = enemy_id.to_s
+      @name = (defi['name'] || enemy_id).to_s
+      @max_hp = [(defi['hp'] || @max_hp).to_i, 1].max
+      @max_mp = [(defi['mp'] || @max_mp).to_i, 0].max
+      @hp = [[@hp, 0].max, @max_hp].min
+      @mp = [[@mp, 0].max, @max_mp].min
+      @atk = (defi['atk'] || @atk).to_i
+      @def = (defi['def'] || @def).to_i
+      @spi = (defi['spi'] || @spi).to_i
+      @agi = (defi['agi'] || @agi).to_i
+      @defi = defi
+      true
     end
 
     # ---------------------------------------------------------- Zustände (20a)
@@ -103,6 +149,19 @@ module Battle
     end
 
     def state?(id) = @states.any? { |s| s[:id] == id.to_s }
+
+    # Etappe 43: Zustand gezielt entfernen (XP 313/333) und alle löschen
+    # (XP 314/334, "Recover All"). Rückgabe: wurde etwas entfernt?
+    def remove_state(id)
+      vorher = @states.size
+      @states.reject! { |s| s[:id] == id.to_s }
+      @states.size != vorher
+    end
+
+    def clear_states
+      @states.clear
+      self
+    end
 
     # Anzeige fürs Kampf-UI: "Gift(2) Schutz(3)".
     def state_names
@@ -151,10 +210,53 @@ module Battle
     def basis_spi = party_actor? ? @defi.spi.to_i : @spi
     def basis_agi = party_actor? ? @defi.agi.to_i : @agi
 
-    def atk = [basis_atk + state_bonus('atk'), 1].max
-    def def = [basis_def + state_bonus('def'), 1].max
-    def spi = [basis_spi + state_bonus('spi'), 0].max
-    def agi = [basis_agi + state_bonus('agi'), 1].max
+    # A6: Ausrüstung wirkt auf die Kampfwerte (XP: weapon/armor-Boni). Ohne
+    # Ausrüstung sind alle Boni 0 - das JSON-Modell bleibt unverändert.
+    def equip_boni
+      return {} unless party_actor?
+
+      Combat.ausruestung_boni(defi_hash) { |art, id| Battle.equipment_def(art, id) }
+    end
+
+    def atk = [basis_atk + state_bonus('atk') + equip_boni.fetch('atk', 0), 1].max
+    def def = [basis_def + state_bonus('def') + equip_boni.fetch('def', 0), 1].max
+    def spi = [basis_spi + state_bonus('spi') + equip_boni.fetch('spi', 0), 0].max
+    def agi = [basis_agi + state_bonus('agi') + equip_boni.fetch('agi', 0), 1].max
+
+    # A6: Definitions-Hash - Party::Actor ist ein Struct, Gegner ein Hash.
+    def defi_hash
+      return @defi if @defi.is_a?(Hash)
+      return {} unless @defi.respond_to?(:to_h)
+
+      @defi.to_h.each_with_object({}) { |(k, v), h| h[k.to_s] = v }
+    end
+
+    # Aktive Zustände als Definitionen (für Raten/Folgewirkungen).
+    def zustands_defs
+      @states.filter_map { |s| Battle.state_def(s[:id]) }
+    end
+
+    # XP: Treffergenauigkeit (base_hit 100, Zustände senken über hit_rate).
+    def hit
+      Combat.mit_zustandsraten(defi_hash.fetch('hit', 100), zustands_defs, 'hit')
+    end
+
+    # XP: Ausweichen kommt aus Rüstung/Gegnerfeld, nicht aus Agilität.
+    def eva
+      basis = defi_hash['eva'].to_i + equip_boni.fetch('eva', 0)
+      Combat.mit_zustandsraten(basis, zustands_defs, 'eva')
+    end
+
+    # XP: cant_evade - im Schlaf/Paralyse weicht niemand aus.
+    def cant_evade?
+      zustands_defs.any? { |d| d['cant_evade'] } || restricted?
+    end
+
+    # XP: Rang des wichtigsten Zustands (rating 1..10) - bestimmt Anzeige
+    # und Animation. Höchster Rang gewinnt; ohne Zustände nil.
+    def main_state
+      zustands_defs.max_by { |d| d['rating'].to_i }
+    end
 
     def hp=(value)
       value = [[value.to_i, 0].max, max_hp].min
@@ -218,6 +320,76 @@ module Battle
     states_def.find { |h| h.is_a?(Hash) && h['id'].to_s == id.to_s }
   end
 
+  # A6: Ausrüstungs-Slot -> Datenbank-Sammlung. Party.equipment_def erwartet
+  # 'weapons'/'armors', die Belegung nutzt 'weapon'/'armor'/'accessory'.
+  def self.equipment_def(art, id)
+    return nil unless defined?(::Party)
+
+    sammlung = art.to_s == 'weapon' ? 'weapons' : 'armors'
+    ::Party.equipment_def(sammlung, id)
+  end
+
+  # A6: Auch ein roher Party::Actor darf Anwender/Ziel sein (z. B. wenn ein
+  # Script `wende_skill_an` direkt aufruft). Diese Helfer fragen die Kampfwerte
+  # nur ab, wenn der Kämpfer sie wirklich mitbringt.
+  def self.hit_von(kaempfer)
+    kaempfer.respond_to?(:hit) ? kaempfer.hit : 100
+  end
+
+  def self.eva_von(kaempfer)
+    kaempfer.respond_to?(:eva) ? kaempfer.eva : 0
+  end
+
+  def self.cant_evade_von(kaempfer)
+    kaempfer.respond_to?(:cant_evade?) ? kaempfer.cant_evade? : false
+  end
+
+  def self.defi_hash_von(kaempfer)
+    return kaempfer.defi_hash if kaempfer.respond_to?(:defi_hash)
+    return kaempfer if kaempfer.is_a?(Hash)
+    return {} unless kaempfer.respond_to?(:to_h)
+
+    kaempfer.to_h.each_with_object({}) { |(k, v), h| h[k.to_s] = v }
+  end
+
+  # B5: Kampfposition aus der Klasse des Kämpfers (F9 -> Klassen). Gegner ohne
+  # Klasse und Altdaten ohne Klassenregister bleiben bei 100 %.
+  def self.positions_schutz_von(kaempfer)
+    return 100 unless defined?(::Party) && ::Party.respond_to?(:class_def)
+
+    h = defi_hash_von(kaempfer)
+    key = h['class_id'].to_s
+    key = (h['klass'] || h['class']).to_s if key.empty?
+    klasse = ::Party.class_def(key)
+    Combat.positions_schutz(klasse.is_a?(Hash) ? klasse['position'] : nil)
+  end
+
+  # A6: Element-Set eines Angriffs (Waffe) bzw. einer Fertigkeit.
+  def self.elemente_von(battler)
+    Combat.waffen_elemente(defi_hash_von(battler)) { |art, id| equipment_def(art, id) }
+  end
+
+  def self.skill_elemente(skill)
+    return [] unless skill.is_a?(Hash)
+
+    Array(skill['element_set'] || skill['element'] || skill['elements'])
+      .flatten.compact.map(&:to_s).reject(&:empty?)
+  end
+
+  # A6: Zustandsarten mit Handlungsbeschränkung (XP restriction). Schlaf und
+  # Paralyse = 2 (handlungsunfähig), Stille = 1 (keine Fertigkeiten). Diese
+  # Arten speisen auch den Editor-Katalog (database_state_kinds).
+  RESTRICTION_KINDS = { 'sleep' => 2, 'silence' => 1, 'paralyze' => 2 }.freeze
+
+  # Restriction eines Zustands: ein explizites restriction-Feld der Datenbank
+  # hat Vorrang (XP RPG::State#restriction), sonst greift das Kind-Mapping.
+  def self.state_restriction(id)
+    defi = state_def(id) || {}
+    return defi['restriction'].to_i if defi.key?('restriction')
+
+    RESTRICTION_KINDS[defi['kind'].to_s] || 0
+  end
+
   # Gelernte Fertigkeiten eines Helden als Definitionen. Unbekannte IDs
   # (z. B. aus einem älteren Spielstand) werden still übergangen.
   def self.known_skills(battler)
@@ -260,12 +432,12 @@ module Battle
   class << self
     attr_reader :enemies, :actors, :phase, :actor_index, :command_index,
                 :item_index, :target_index, :actions, :result, :log, :turn,
-                :skill_index, :selected_skill
+                :skill_index, :selected_skill, :forced_actions
     attr_accessor :can_escape, :can_lose
   end
 
-  # XP-Reihenfolge: Angriff / Fertigkeit / Item / Flucht.
-  COMMANDS = %w[Angriff Fertigkeit Item Flucht].freeze
+  # XP-Reihenfolge: Angriff / Fertigkeit / Wache / Item / Flucht (basic 0..4).
+  COMMANDS = %w[Angriff Fertigkeit Wache Item Flucht].freeze
 
   def self.active? = @active
   def self.in_battle = @active   # RGSS-Lesart ($game_temp.in_battle)
@@ -332,6 +504,7 @@ module Battle
     @can_escape = can_escape ? true : false
     @can_lose = can_lose ? true : false
     @actions = []
+    @forced_actions = []   # Etappe 48: XP 339 Force Action
     @log = []
     @turn = 0
     @result = nil
@@ -360,7 +533,11 @@ module Battle
   # (das ME verstummt den Kampf-Titel, die wiederhergestellte Kartenmusik
   # laeuft darunter weiter). Ohne $game_system (kopfhafte Tests) still.
   def self.musik_start
-    return unless defined?($game_system) && $game_system
+    unless defined?($game_system) && $game_system
+      # B5: ohne RGSS-Schicht gilt die Kampfmusik aus dem System-Register.
+      SystemSettings.bgm('battle_bgm') if defined?(SystemSettings)
+      return
+    end
     return unless defined?(Audio) && $game_system.respond_to?(:bgm_play)
 
     $game_system.bgm_memorize
@@ -384,6 +561,7 @@ module Battle
     @enemies = []
     @actors = []
     @actions = []
+    @forced_actions = []
     @selecting_actor = nil
     @selected_item = nil
     @selected_skill = nil
@@ -391,6 +569,186 @@ module Battle
     release_simulation
     musik_ende
     Rune::Log.info('Battle: Kampf abgebrochen')
+  end
+
+  # ---------------------------------------------------- Event-Befehle (48)
+  # XP 331-340: Gegnerbefehle wirken auf einen Slot (0-basiert) der laufenden
+  # Truppe. Rückgabe false = kein Kampf/kein Slot; der Interpreter meldet das.
+  def self.enemy_slot(index)
+    return nil unless @active
+    @enemies[index.to_i]
+  end
+
+  def self.enemy_command(cmd, params = {})
+    return false unless @active
+    p = params.transform_keys(&:to_s)
+    slot = p['slot'].to_i
+    gegner = enemy_slot(slot)
+    case cmd.to_s
+    when 'change_enemy_hp'
+      return false unless gegner
+      wert = p['amount'].to_i
+      wert = -wert if p['operation'].to_s == 'subtract'
+      if wert.negative? && !p['allow_knockout'] && gegner.alive?
+        wert = [wert, -(gegner.hp - 1)].max
+      end
+      wert.negative? ? gegner.damage(-wert) : gegner.heal(wert)
+      log("#{gegner.name} HP -> #{gegner.hp}")
+      beende_pruefen
+      true
+    when 'change_enemy_sp'
+      return false unless gegner
+      wert = p['amount'].to_i
+      wert = -wert if p['operation'].to_s == 'subtract'
+      gegner.mp = [[gegner.mp + wert, gegner.max_mp].min, 0].max
+      true
+    when 'change_enemy_state'
+      return false unless gegner
+      if p['operation'].to_s == 'remove'
+        gegner.remove_state(p['state_id'])
+      else
+        gegner.add_state(p['state_id'], p['turns'])
+      end
+      true
+    when 'enemy_recover_all'
+      return false unless gegner
+      gegner.heal(gegner.max_hp)
+      gegner.mp = gegner.max_mp
+      gegner.clear_states
+      true
+    when 'enemy_appearance'
+      return false unless gegner
+      gegner.hidden = !gegner.hidden
+      log("#{gegner.name} #{gegner.hidden ? 'verschwindet' : 'erscheint'}")
+      true
+    when 'enemy_transform'
+      return false unless gegner
+      ok = gegner.transform(p['enemy_id'])
+      log("#{gegner.name} verwandelt sich") if ok
+      ok
+    when 'show_battle_animation'
+      # Etappe 48: target_slot -1 = alle Gegner, sonst dieser Platz.
+      if p.key?('target_slot')
+        ziel = p['target_slot'].to_i
+        ziele = ziel < 0 ? @enemies.compact : [@enemies[ziel]].compact
+        return false if ziele.empty?
+        ziele.each { |g| Battle.animation_at(g, p['animation_key']) }
+        return true
+      end
+      return false unless gegner
+      Battle.animation_at(gegner, p['animation_key'])
+      true
+    when 'deal_damage'
+      # Etappe 48: der Katalog nennt den Gegnerplatz target_slot (nicht slot).
+      ziel = p.key?('target_slot') ? enemy_slot(p['target_slot'].to_i) : gegner
+      return false unless ziel
+      schaden = [p['amount'].to_i, 0].max
+      ziel.damage(schaden)
+      log("#{ziel.name} erleidet #{schaden} Schaden")
+      beende_pruefen
+      true
+    when 'force_action'
+      return false unless gegner
+      @forced_actions << { enemy: gegner, action_key: p['action_key'].to_s,
+                           target_slot: p['target_slot'].to_i }
+      true
+    when 'abort_battle'
+      abort!
+      true
+    else false
+    end
+  end
+
+  # Einfache Kampfanimation als Partikelburst am Gegner (XP 337). Ein Projekt
+  # kann später eine echte Animationsdatei hinterlegen; der Key wird geführt.
+  # A6: Animationsdefinition aus der Datenbank (XP: RPG::Animation).
+  def self.animation_def(id)
+    return nil if id.nil? || id.to_i.zero?
+
+    Animations.defi(id)
+  end
+
+  # A6: XP animation1_id wirkt auf den Anwender, animation2_id auf das Ziel.
+  # Die Fertigkeit hat Vorrang; sonst gelten die IDs des Kämpfers (Gegner)
+  # bzw. seiner Waffe.
+  def self.animations_ids(quelle, skill = nil)
+    if skill.is_a?(Hash) && (skill['animation1_id'] || skill['animation2_id'])
+      return [skill['animation1_id'].to_i, skill['animation2_id'].to_i]
+    end
+    h = defi_hash_von(quelle)
+    waffe = Combat.ausruestung(h) { |art, id| equipment_def(art, id) }
+                  .find { |t| Combat.waffe?(t) }
+    if waffe && (waffe['animation1_id'] || waffe['animation2_id'])
+      return [waffe['animation1_id'].to_i, waffe['animation2_id'].to_i]
+    end
+    [h['animation1_id'].to_i, h['animation2_id'].to_i]
+  end
+
+  # Position eines Kämpfers in der 3D-Kulisse: Gegner stehen vor dem Spieler,
+  # Helden dahinter (die Kamera blickt nach vorn).
+  def self.kaempfer_position(battler)
+    return nil unless defined?(Rune::Player) && defined?(Game)
+
+    treffer = enemy_positions.find { |(_x, _y, _z, g)| g.equal?(battler) }
+    return treffer[0, 3] if treffer
+    return nil unless battler.respond_to?(:actor?) && battler.actor?
+
+    px, _py, pz = Rune::Player.position
+    idx = @actors.index { |a| a.equal?(battler) } || 0
+    x = px + (idx - (@actors.size - 1) / 2.0) * 1.2
+    [x, Game.gy(x, pz - 1.5) + 0.9, pz - 1.5]
+  end
+
+  # A6: eine Animation an einem Kämpfer auslösen (0 = keine).
+  def self.animation_an(battler, id)
+    return if id.to_i.zero?
+    return unless defined?(Effects) && battler
+
+    pos = kaempfer_position(battler)
+    return unless pos
+
+    x, y, z = pos
+    # B5: die gepflegte Animation steuert Farbe, Menge, Dauer, Höhe und Klang.
+    Animations.spiele(x, y, z, animation_def(id))
+    Rune::Log.info("Battle: Animation #{id} auf #{battler.name}")
+  end
+
+  # A6: Anwender- und Zielanimation eines Angriffs/einer Fertigkeit.
+  def self.spiele_animationen(quelle, ziel, skill = nil)
+    a1, a2 = animations_ids(quelle, skill)
+    animation_an(quelle, a1)
+    animation_an(ziel, a2)
+  end
+
+  def self.animation_at(battler, key = nil)
+    return unless defined?(Effects) && defined?(Rune::Player)
+    pos = enemy_positions.find { |(_x, _y, _z, g)| g.equal?(battler) }
+    return unless pos
+    x, y, z, = pos
+    # B5: nennt der Befehl eine gepflegte Animation, gilt sie; sonst der Standard.
+    Animations.spiele(x, y, z, Animations.defi(key))
+    Rune::Log.info("Battle: Animation '#{key}' auf #{battler.name}") if key
+  end
+
+  # Erzwungene Gegneraktion (XP 339): Skill oder Angriff auf ein Ziel.
+  def self.execute_forced_actions
+    @forced_actions.each do |act|
+      gegner = act[:enemy]
+      next if gegner.dead? || gegner.hidden
+      skill = skill_def(act[:action_key])
+      ziel = if act[:target_slot] >= 0
+               @actors[act[:target_slot]]
+             else
+               living_actors.sample
+             end
+      next unless ziel && ziel.alive?
+      if skill
+        wende_skill_an(gegner, skill, ziel)
+      else
+        angriff(gegner, ziel, gegner: true)
+      end
+    end
+    @forced_actions = []
   end
 
   # Auch direkte Ruby-Aufrufe von abort!/ende dürfen die Welt nicht pausiert
@@ -454,6 +812,13 @@ module Battle
     actor = current_actor
     return finish_round unless actor   # alle durch
 
+    # A6: Schlaf/Paralyse (restriction >= 2) - Held setzt diese Runde aus.
+    if actor.restricted?
+      log("#{actor.name} kann sich nicht bewegen!")
+      next_actor
+      return
+    end
+
     if Rune::Input.pressed?(:up)
       @command_index = (@command_index - 1) % COMMANDS.size
       klick
@@ -471,7 +836,10 @@ module Battle
         @phase = :target
         klick
       when 'Fertigkeit'
-        if known_skills(actor).empty?
+        if actor.silenced?
+          log("#{actor.name} kann keine Fertigkeiten wirken (Stille)!")
+          Rune::Sound.play('ablehnen', 0.6) if defined?(Rune::Sound)
+        elsif known_skills(actor).empty?
           log('Keine Fertigkeiten gelernt!')
           Rune::Sound.play('ablehnen', 0.6) if defined?(Rune::Sound)
         else
@@ -480,6 +848,12 @@ module Battle
           @phase = :skill
           klick
         end
+      when 'Wache'
+        # A6: Wache (XP basic=2) - keine Zielwahl, sofort zum nächsten Helden.
+        actor.guard!
+        @actions << { actor: actor, kind: :guard }
+        log("#{actor.name} geht in Wache")
+        next_actor
       when 'Item'
         if usable_items.empty?
           log('Keine benutzbaren Items!')
@@ -720,18 +1094,28 @@ module Battle
         else
           log("#{actor.name}: Item konnte nicht benutzt werden")
         end
+      when :guard
+        actor.guard!   # A6: Wache bleibt bis zur nächsten eigenen Runde aktiv
       end
       # Nach dem letzten Gegner keine späteren Items mehr verbrauchen.
       return if beende_pruefen
     end
     @actions = []
 
-    # Gegnerzug: jeder lebende Gegner schlägt einen zufälligen Helden.
+    # Etappe 48: erzwungene Aktionen (XP 339) wirken vor dem normalen Gegnerzug.
+    execute_forced_actions
+    return if beende_pruefen
+
+    # Gegnerzug: jeder lebende, sichtbare Gegner schlägt einen zufälligen Helden.
     @enemies.each do |g|
-      next if g.dead?
-      ziel = living_actors.sample
-      break unless ziel
-      angriff(g, ziel, gegner: true)
+      next if g.dead? || g.hidden
+      # A6: Schlaf/Paralyse (restriction >= 2) - Gegner setzt aus.
+      if g.restricted?
+        log("#{g.name} kann sich nicht bewegen!")
+        next
+      end
+      break if living_actors.empty?
+      gegner_zug(g)
     end
 
     # 20a: Zustände wirken am Rundenende (Gift/Regeneration) und zählen
@@ -771,6 +1155,9 @@ module Battle
     @selecting_actor = nil
     @selected_item = nil
     @selected_skill = nil
+    # A6: Wache gilt nur bis zur nächsten eigenen Runde (XP guarding?).
+    @actors.each(&:clear_guard!)
+    @enemies.each(&:clear_guard!)
     @phase = :command
   end
 
@@ -798,10 +1185,41 @@ module Battle
   def self.angriff(quelle, ziel, gegner: false)
     return unless ziel.alive?
 
+    # A6: Trefferprobe (XP: hit) - ein Fehlschlag kostet die Runde.
+    unless Combat.trifft?(hit_von(quelle), 100, [rand, rand])
+      log("#{quelle.name} verfehlt #{ziel.name}")
+      return
+    end
+    # A6: Ausweichen (XP: 4 * eva), nur körperlich und nicht bei Sperr-Zustand.
+    if !cant_evade_von(ziel) && Combat.ausweichen?(eva_von(ziel), wurf: rand)
+      log("#{ziel.name} weicht aus!")
+      return
+    end
+
     kritisch = rand < (quelle.agi / 64.0)
     schaden = ((quelle.atk - ziel.def / 2.0) * (rand * 0.3 + 0.85)).round
     schaden = (schaden * 3).round if kritisch && !gegner
     schaden = (schaden * 1.25).round if kritisch && gegner
+    schaden = 1 if schaden < 1
+    # A6: Element-Rang des Zieles (XP: elements_max_rate). E = immun (0),
+    # F = Absorption (heilt). Der Grundschaden bleibt davon unberührt.
+    satz = Combat.elements_rate(defi_hash_von(ziel), elemente_von(quelle))
+    if satz.negative?
+      betrag = (schaden * -satz / 100.0).round
+      ziel.heal(betrag)
+      log("#{ziel.name} absorbiert #{betrag} HP")
+      sync_actors!
+      return
+    end
+    if satz.zero?
+      log("#{ziel.name} ist immun gegen den Angriff")
+      sync_actors!
+      return
+    end
+    schaden = (schaden * satz / 100.0).round
+    schaden = (schaden * 0.5).round if ziel.guarding?   # A6: Wache halbiert
+    # B5: hintere Kampfpositionen federn körperliche Treffer ab.
+    schaden = (schaden * positions_schutz_von(ziel) / 100.0).round
     schaden = 1 if schaden < 1
 
     ziel.damage(schaden)
@@ -809,7 +1227,81 @@ module Battle
         "#{kritisch ? ' (kritisch!)' : ''}")
     Rune::Sound.play(gegner ? 'landung' : 'schritt', 0.55) if defined?(Rune::Sound)
     log("#{ziel.name} fällt!") if ziel.dead?
+    # A6: shock_release_prob - ein Treffer kann einen Zustand abschütteln.
+    schuettel_zustaende(ziel)
+    spiele_animationen(quelle, ziel)
     sync_actors!
+  end
+
+  # A6: Gegnerzug aus der Aktionstabelle (XP: Game_Enemy#make_action).
+  # Ohne `actions` greift der bisherige einfache Angriff auf einen zufälligen
+  # Helden - alte Datenbanken bleiben also unverändert spielbar.
+  def self.gegner_zug(gegner)
+    aktion = EnemyAI.waehle(gegner.defi_hash['actions'], gegner_kontext(gegner), wurf: rand)
+    return angriff(gegner, living_actors.sample, gegner: true) unless aktion
+
+    case EnemyAI.art(aktion)
+    when 'skill'
+      skill = skill_def(EnemyAI.skill_id(aktion))
+      unless skill
+        log("#{gegner.name}: unbekannte Fertigkeit #{EnemyAI.skill_id(aktion)}")
+        return angriff(gegner, living_actors.sample, gegner: true)
+      end
+      ziel = if EnemyAI.auf_helden?(aktion, skill)
+               living_actors.sample
+             elsif skill_scope(skill) == 'self'
+               gegner
+             else
+               (@enemies.select(&:alive?).min_by { |g| g.hp.to_f / [g.max_hp, 1].max } || gegner)
+             end
+      return unless ziel
+
+      wende_skill_an(gegner, skill, ziel)
+    when 'transform'
+      neue = (aktion['enemy'] || aktion['enemy_id']).to_s
+      log("#{gegner.name} verwandelt sich!") if gegner.transform(neue)
+    else
+      case EnemyAI.basic(aktion)
+      when 'guard'
+        gegner.guard!
+        log("#{gegner.name} geht in Wache")
+      when 'escape'
+        gegner.hidden = true
+        log("#{gegner.name} flieht!")
+      when 'nothing'
+        log("#{gegner.name} beobachtet das Geschehen")
+      else
+        ziel = living_actors.sample
+        angriff(gegner, ziel, gegner: true) if ziel
+      end
+    end
+  end
+
+  # Bedingungen der Aktionstabelle (XP: condition_type).
+  def self.gegner_kontext(gegner)
+    {
+      turn: @turn.to_i,
+      hp_prozent: (gegner.hp.to_f * 100 / [gegner.max_hp, 1].max).round,
+      level: defined?(::Party) && ::Party.leader ? ::Party.leader.level.to_i : 1,
+      switch: ->(id) { defined?(::GameState) ? ::GameState.switch(id) : false },
+      state: ->(id) { gegner.state?(id) }
+    }
+  end
+
+  # A6: XP shock_release_prob (0..100) - Schaden kann Zustände lösen.
+  def self.schuettel_zustaende(battler)
+    return unless battler.respond_to?(:states) && battler.respond_to?(:remove_state)
+
+    battler.states.dup.each do |s|
+      defi = state_def(s[:id])
+      next unless defi
+
+      prob = defi['shock_release_prob'].to_i
+      next unless prob.positive? && rand * 100 < prob
+
+      battler.remove_state(s[:id])
+      log("#{battler.name}: #{defi['name'] || s[:id]} abgeschüttelt")
+    end
   end
 
   # Fertigkeit anwenden (20a): MP abbuchen, dann Schaden/Heilung/Zustand.
@@ -824,39 +1316,109 @@ module Battle
     name = skill['name'] || skill['id']
     art = (skill['kind'] || 'damage').to_s
 
+    # A6: Erfolgsrate der Fertigkeit (XP: skill.hit) und Trefferprobe des
+    # Anwenders. Heilung/Buffs auf Verbündete treffen immer.
+    feindlich = skill_scope(skill) == 'enemy'
+    if feindlich && !Combat.trifft?(hit_von(quelle), skill['hit'] || 100, [rand, rand])
+      log("#{quelle.name} wirkt #{name}, doch es misslingt")
+      sync_actors!
+      return true
+    end
+
     case art
     when 'heal'
       heil = [(skill['power'] || 20).to_i + (quelle.spi / 2.0).round, 1].max
+      heil = Combat.streuung(heil, skill['variance'], rand) if skill['variance']
       vorher = ziel.hp
-      ziel.heal(heil)
+      ziel.heal([heil, 1].max)
       log("#{quelle.name} wirkt #{name} auf #{ziel.name} (+#{ziel.hp - vorher} HP)")
+      skill_zustaende(skill, ziel)
     when 'buff'
       zustand = skill['state'].to_s
       defi = state_def(zustand)
-      chanced = rand < (skill['state_rate'] || 1.0).to_f
-      if defi && chanced && ziel.add_state(zustand, skill['turns'])
+      if defi && zustand_wirkt?(skill, ziel, zustand) && ziel.add_state(zustand, skill['turns'])
         log("#{quelle.name} wirkt #{name} auf #{ziel.name}: #{defi['name'] || zustand}")
+        folg_zustaende(defi, ziel)
       else
         log("#{quelle.name} wirkt #{name}, aber nichts geschieht")
       end
+      skill_zustaende(skill, ziel)
     else
+      # A6: Ausweichen nur bei körperlichen Fertigkeiten (XP: physical_attack).
+      koerperlich = skill['physical'] || skill['physical_attack']
+      if koerperlich && !cant_evade_von(ziel) && Combat.ausweichen?(eva_von(ziel), wurf: rand)
+        log("#{ziel.name} weicht #{name} aus!")
+        sync_actors!
+        return true
+      end
       schaden = ((skill['power'] || 10).to_i + quelle.spi * 0.5 - ziel.def / 2.0) *
                 (rand * 0.3 + 0.85)
+      # A6: XP-Streuung, wenn die Fertigkeit eine eigene variance vorgibt.
+      schaden = Combat.streuung(schaden, skill['variance'], rand) if skill['variance']
+      # A6: Element-Rang des Zieles (XP: elements_max_rate). E = immun,
+      # F = Absorption; der Grundschaden wird vorher auf mind. 1 geklemmt.
+      satz = Combat.elements_rate(defi_hash_von(ziel), skill_elemente(skill))
       schaden = [schaden.round, 1].max
-      ziel.damage(schaden)
-      log("#{quelle.name} wirkt #{name} auf #{ziel.name}: #{schaden} Schaden")
-      log("#{ziel.name} fällt!") if ziel.dead?
+      if satz.negative?
+        betrag = (schaden * -satz / 100.0).round
+        ziel.heal(betrag)
+        log("#{ziel.name} absorbiert #{name} (+#{betrag} HP)")
+      elsif satz.zero?
+        log("#{ziel.name} ist immun gegen #{name}")
+      else
+        schaden = (schaden * satz / 100.0).round
+        schaden = (schaden * 0.5).round if ziel.guarding?   # A6: Wache halbiert
+        # B5: nur körperliche Fertigkeiten werden von der Position gedämpft.
+        schaden = (schaden * positions_schutz_von(ziel) / 100.0).round if koerperlich
+        schaden = [schaden, 1].max
+        ziel.damage(schaden)
+        log("#{quelle.name} wirkt #{name} auf #{ziel.name}: #{schaden} Schaden")
+        log("#{ziel.name} fällt!") if ziel.dead?
+        schuettel_zustaende(ziel)
+      end
       # Zustandschance (XP: state_effectivness / +x %)
       if (zustand = skill['state'].to_s) != '' && ziel.alive?
         defi = state_def(zustand)
-        if defi && rand < (skill['state_rate'] || 1.0).to_f && ziel.add_state(zustand, skill['turns'])
+        if defi && zustand_wirkt?(skill, ziel, zustand) && ziel.add_state(zustand, skill['turns'])
           log("#{ziel.name}: #{defi['name'] || zustand}!")
+          folg_zustaende(defi, ziel)
         end
       end
+      skill_zustaende(skill, ziel)
     end
     Rune::Sound.play('landung', 0.5) if defined?(Rune::Sound)
+    spiele_animationen(quelle, ziel, skill)
     sync_actors!
     true
+  end
+
+  # A6: Zustandschance - Fertigkeit (`state_rate`) mal Zustandsrang des
+  # Zieles (XP: state_ranks A..F). Immun (F) lässt den Zustand nie wirken.
+  def self.zustand_wirkt?(skill, ziel, zustand)
+    rang = Combat.state_rate(defi_hash_von(ziel), zustand)
+    return false if rang <= 0
+
+    chance = (skill['state_rate'] || 1.0).to_f * rang / 100.0
+    rand < chance
+  end
+
+  # A6: XP plus_state_set/minus_state_set eines Zustands.
+  def self.folg_zustaende(defi, ziel)
+    return unless ziel.respond_to?(:add_state) && ziel.respond_to?(:remove_state)
+
+    plus, minus = Combat.zustandsfolge(defi)
+    minus.each { |id| ziel.remove_state(id) }
+    plus.each { |id| ziel.add_state(id) }
+  end
+
+  # A6: XP plus_state_set/minus_state_set einer Fertigkeit/eines Items.
+  def self.skill_zustaende(skill, ziel)
+    return unless skill.is_a?(Hash)
+    return unless ziel.respond_to?(:add_state) && ziel.respond_to?(:remove_state)
+
+    plus, minus = Combat.zustandsfolge(skill)
+    minus.each { |id| ziel.remove_state(id) }
+    plus.each { |id| ziel.add_state(id) if state_def(id) }
   end
 
   # Rundenende: Gift schadet, Regeneration heilt, danach Dauer -1 und
@@ -879,15 +1441,31 @@ module Battle
           vorher = b.hp
           b.heal([(defi['power'] || 1).to_i, 1].max)
           log("#{b.name}: #{defi['name'] || s[:id]} (+#{b.hp - vorher} HP)") if b.hp > vorher
+        else
+          # A6: XP-Zustände ohne JSON-kind. slip_damage (XP slip_damage?)
+          # kostet pro Runde 10 % der Max-HP (mind. 1), sofern kein eigener
+          # power-Wert gesetzt ist.
+          if defi['slip_damage']
+            schaden = defi['power'] ? [(defi['power']).to_i, 1].max : [(b.max_hp / 10.0).round, 1].max
+            b.damage(schaden)
+            log("#{b.name}: #{defi['name'] || s[:id]} (-#{schaden} HP)")
+            log("#{b.name} fällt!") if b.dead?
+          end
         end
       end
       next if b.dead?
 
       b.states.each { |s| s[:turns] -= 1 }
       b.states.reject! do |s|
+        defi = state_def(s[:id])
+        # A6: XP-Heilchance (auto_release_prob, 0..100) - Zustand kann vor
+        # Ablauf der Dauer von selbst abklingen.
+        if defi && (prob = defi['auto_release_prob'].to_i).positive? && rand * 100 < prob
+          log("#{b.name}: #{defi['name'] || s[:id]} klingt ab")
+          next true
+        end
         next false if s[:turns].to_i.positive?
 
-        defi = state_def(s[:id])
         log("#{b.name}: #{defi ? defi['name'] : s[:id]} klingt ab")
         true
       end
@@ -1033,6 +1611,9 @@ module Battle
 
     w = Rune::Window.width
     h = Rune::Window.height
+
+    # Etappe 48: Kampfhintergrund (XP 204 battleback), falls gesetzt.
+    MapEffects.draw_battleback if defined?(MapEffects)
 
     # Gegner-Kästen + HP-Balken (3D-Teil).
     enemy_positions.each_with_index do |(x, y, z, g), i|
