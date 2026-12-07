@@ -46,6 +46,7 @@ module Backend
     'project'           => :backend, # Projekt-Verwaltung (Dateien)
     'rgss'              => :backend, # $game_*-Wrapper, Graphics/Input/Audio, load_data
     'rgss_data'         => :backend, # RPG::*-Adapter (JSON -> XP-Datenmodell)
+    'rgss_figure'       => :backend, # B-6: Figur (Tempo/Richtung) aus RGSS -> Rune::Player
     'rgss_font'         => :backend, # eingebaute Pixelschrift
     'rpg'               => :backend, # modulare RPG-Datenbank
     'save_state'        => :backend, # A9: RGSS-Anteil im Spielstand (JSON statt Marshal)
@@ -64,7 +65,9 @@ module Backend
     'weather'           => :backend, # 3D-Wetter
     'xp_boot'           => :backend, # XP-Game_*-Loader + 3D-Brücken (B-1)
     'xp_command_bridge' => :backend, # JSON->RGSS-Brücke + Registry (B-2)
+    'xp_ingame_bridge'  => :backend, # B-6: Game_Player/Scene_Map -> Engine-Physik
     'xp_interpreter'    => :backend, # XP::Interpreter-Lader (B-2)
+    'xp_menu_bridge'    => :backend, # B-6: Menue/Speichern/Laden aus XP-Fenstern
     'xp_scenes'         => :backend, # XP::Scene_*-Lader + XPSceneBridge (B-3)
 
     'combat'            => :backend, # A6: XP-Kampfmathematik (Ränge/Treffer/Streuung)

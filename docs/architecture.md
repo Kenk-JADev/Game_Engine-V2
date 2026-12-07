@@ -3437,6 +3437,15 @@ Recht ihre Abwesenheit und war deshalb rot. Sie ist jetzt gelöscht; der
 RuneEditor braucht nur `textures` und `sounds` aus `game/editor/boot.rb`.
 Die Prefab-/Textur-Prüfungen des früheren `tools/editor_test.rb` liegen in
 `tools/prefabs_test.rb`.
+
+Nachtrag (B-6): Die Löschung war beschrieben, aber nicht im Baum — `editor.rb`
+und `launcher.rb` lagen weiterhin unter `game/engine/` (im Git-Stand von
+`2019f4d`), und `tools/editor_test.rb` lud den toten Editor. Erst damit waren
+`backend_test` („alle Engine-Module klassifiziert", „launcher.rb entfernt") und
+`prefabs_test` („kein editor.rb im Laufzeitbaum") auf CRuby rot. Beide Dateien
+und der alte Editor-Test sind jetzt entfernt; `boot.rb` requiret weiterhin nur
+`map_objects`. `Backend::ROLLEN` führt dafür die B-6-Module `rgss_figure`,
+`xp_ingame_bridge` und `xp_menu_bridge` als Backend.
 `Game.enter_map` und `Scene_Title#bau_kulisse` erzeugen je eine eigene
 `MapObjects`-Instanz, die mit `Prefabs.instantiate`, Geländehöhe und
 `Scene.refresh_solids` die Spiel- bzw. Kulissenszene aufbaut. Die alten
