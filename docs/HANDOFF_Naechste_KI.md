@@ -4,8 +4,11 @@
 zuerst und vollständig. `ROADMAP.md`, `BACKLOG.md`, `architecture.md` und
 `XP_VERGLEICH.md` sind Nachschlagewerke, keine Lesepflicht.
 
-**Neu in dieser Sitzung (Branch `arena/7a6b40d2-game-engine-v2`, noch kein
-Commit): Ingame in 100 % RGSS (B-6), 3D-Optimierung (C14) und der C++-Anteil
+**Stand-Commit: `5a942e3` auf `arena/7a6b40d2-game-engine-v2` (PR #4) —
+CI 4/4 grün (Repo-Hygiene, Ruby-Engine, C++-Logik, Windows-Bau inkl. WARP und
+UI-Smoke). Die Windows-Sichtprüfung von Hand bleibt offen (siehe unten).**
+
+**Ingame in 100 % RGSS (B-6), 3D-Optimierung (C14) und der C++-Anteil
 der RGSS-Steuerung.** Kurzfassung:
 
 * `game/engine/rgss_figure.rb`, `xp_ingame_bridge.rb`, `xp_menu_bridge.rb`
@@ -29,6 +32,45 @@ der RGSS-Steuerung.** Kurzfassung:
 **Nächste Schritte:** Windows-Bau + Live-Sichtprüfung (Physik-Gefühl, XP-Fenster,
 LOD-Umschaltung), Modell-Cache (Backlog C14), und die drei offenen Punkte aus
 `docs/BACKLOG.md` „Ingame-RGSS: offene Punkte“.
+
+**Was in dieser Sitzung am CI-Weg gefunden und behoben wurde** (jeweils eigener
+Commit mit Begründung im Text):
+
+1. `tools/lint_repo.rb` stürzte bei getrackten Binärdateien ab (Umlaut-Variable
+   `binär` → `binaer`); damit war der Hygiene-Job generell rot.
+2. `XPSaveFileWindow` rief `super`, also XPs `Window_SaveFile#initialize` (045),
+   das `Save1.rxdata` per `Marshal.load` liest. Auf CRuby (CI) warf das
+   `EOFError` und riss `scripts_compile` (089) und vier Fiber-Checks mit.
+   Die Brücke baut das Fenster jetzt selbst (Initialisierer der direkten
+   Oberklasse, Maße/Felder wie XP 045, Slot-Info aus `Game_FileSystem`).
+3. `XP::Scene_Title` (070) entscheidet „Fortsetzen“ über
+   `FileTest.exist?("SaveN.rxdata")`; die kaputte `Save1.rxdata` im Repo
+   aktivierte den Eintrag, Enter landete in `Scene_Load` → `EOFError`.
+   Während `Scene_Title#main` beantwortet die Brücke diese Frage jetzt aus den
+   Projekt-Slots (Flag, also nur in diesem Block).
+4. `XP::Game` reicht unbekannte Methoden an `::Game` weiter
+   (`method_missing`/`respond_to_missing?`): Projekt-Scripts laufen per
+   `XP.module_eval`, dort gewann `XP::Game` gegen `::Game` → `Game.scene`
+   war im Script nicht erreichbar.
+5. `game/engine/editor.rb`, `launcher.rb` und `tools/editor_test.rb` waren
+   toter Code bzw. luden ihn; `backend_test`/`prefabs_test` verlangten ihre
+   Abwesenheit. Entfernt, `Backend::ROLLEN` um `rgss_figure`,
+   `xp_ingame_bridge`, `xp_menu_bridge` ergänzt.
+6. `tools/json_test.cpp` baute mit `-Werror` nicht (fehlende
+   `using namespace rune::editor`, `math::` ohne `rune::math`). Dahinter lagen
+   **acht** veraltete Erwartungen (Pinselzahl der Dorfkarte 40 statt 35,
+   „abgesetzt“ = y fehlt/0, Orthografie-Ursprung Auge+halbe Spannweite,
+   Rückfallname `Evt #n`, `integer_text()` statt `text()`, kleinste freie
+   Event-ID). Jetzt 1777 Checks, 0 Fehler.
+7. `src/gfx/renderer.cpp` inkludierte `gfx/model_optimize.h` nicht und
+   deklarierte die Instanz-`cbuffer` erst nach ihrer Verwendung (HLSL liest
+   nur vorwärts). Beides behoben — der Windows-Bau war die ganze Zeit rot.
+
+**Diagnose-Tipp:** Job-Logs (`gh run view --log-failed`,
+`actions/jobs/<id>/logs`) antworten hier leer/`EOF`/404. Lesbar sind nur
+`check-runs/<id>/annotations`. Darum schreibt der Windows-Bau-Schritt in
+`.github/workflows/ci.yml` einen Fehlerauszug als Annotation
+(`Tee-Object` nach `$RUNNER_TEMP`, letzte 20 Zeilen).
 
 Älterer Stand: Arbeitskopie als ZIP **ohne `.git`** (kein Commit/Push/CI möglich),
 zuletzt geprüft am 2026-12-03 (nur statische Prüfungen; kein Build). Ausgangsstand war Branch

@@ -580,6 +580,30 @@ erledigt, der Splat-Weichübergang seit B7).
 - Gefunden in: Runde 12 (Y4-Nachgang).
 
 ## Erledigt
+
+### [CI] Speicherfenster/Titel lasen echte Marshal-Dateien — erledigt (B-6)
+- Symptom: Der Ruby-Engine-Job war auf CRuby rot („82 OK, 5 fehlgeschlagen“),
+  ruby.wasm aber grün; gemeldet wurden `EOFError` in `Window_SaveFile`, im
+  Main-Script `089 - Main` und in vier Fiber-Checks.
+- Ursache (zwei Stellen, gleiche Wurzel): XP 045 liest im Konstruktor
+  `Save1.rxdata` per `Marshal.load`, XP 070 entscheidet „Fortsetzen“ über
+  `FileTest.exist?("Save1.rxdata")`. Im Repo liegt seit `2019f4d` eine 28 Byte
+  große, abgebrochene `Save1.rxdata`; ruby.wasm hat kein Dateisystem und sah
+  das Problem nie.
+- Fix: `XPSaveFileWindow` baut das Fenster selbst (Initialisierer der direkten
+  Oberklasse, Maße/Felder wie XP 045, Slot-Info aus `Game_FileSystem`);
+  während `XP::Scene_Title#main` beantwortet eine `FileTest`-Probe die Frage
+  „gibt es `SaveN.rxdata`?“ aus den Projekt-Slots (nur in diesem Block, per
+  Flag). Zusätzlich `XP::Game.method_missing` → `::Game` (Projekt-Scripts
+  laufen im XP-Namensraum).
+- Tests: `tools/rgss_ingame_test.rb` (Attrappe erbt wie XP von `Window_Base`
+  und wirft absichtlich `EOFError`; neuer Abschnitt 5c für die Titel-Probe),
+  `tools/xp_submenu_test.rb` (kaputte `Save1.rxdata`).
+- Betroffene Stellen: `game/engine/xp_menu_bridge.rb`,
+  `game/engine/xp_ingame_bridge.rb`, `game/engine/xp_boot.rb`.
+- Gefunden in: B-6 (CI-Lauf 47841619961), behoben mit `7d718c7`, `339d7f3`,
+  `bdad829`.
+
 ### [Editor] Hilfe-Fenster ließ sich ziehen, aber der Inhalt blieb stehen — erledigt (P1 3.1)
 - Symptom: Das Hilfe-Fenster hat `WS_THICKFRAME`, `help_proc` behandelte aber
   kein `WM_SIZE`. Ziehen am Rand vergrößerte nur den Rahmen; die Inhalte

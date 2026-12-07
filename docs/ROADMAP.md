@@ -494,12 +494,20 @@ nach ihrer Rolle markiert (Zielarchitektur A0): `Backend::ROLLEN` klassifiziert
 jedes Modul als `:backend` (3D-/RGSS-Anbindung bzw. Zustands-/Datendienst, den
 die XP-Scripts nutzen — bleibt dauerhaft, perspektivisch C++-Bindung) oder
 `:uebergang` (Spiellogik, die das gleichnamige XP-Defaultscript trägt — bleibt
-als Boot-/Engine-Fallback und wird mit A5/A6 abgelöst). Stand: **37 Backend- /
-26 Übergangsgerüst-Module** (63 klassifizierte Module, `backend.rb` selbst
-zählt nicht mit). Tote Doppellogik wurde entfernt: `launcher.rb`
-(290 Zeilen, alter Projekt-Launcher, seit AB durch `Scene_Title` ersetzt, nirgends
-require't) ist gelöscht — die Repo-Hygiene meldet dadurch keine ungenutzten
-Module mehr. Die RGSS-Schicht (`rgss.rb`) ist als Backend markiert: die live an
+als Boot-/Engine-Fallback und wird mit A5/A6 abgelöst). Stand nach B-6:
+**40 Backend- / 26 Übergangsgerüst-Module** (66 klassifizierte Module,
+`backend.rb` selbst zählt nicht mit); als Backend neu eingeordnet sind
+`rgss_figure`, `xp_ingame_bridge` und `xp_menu_bridge` (B-6 — ohne sie blieb
+„alle Engine-Module klassifiziert“ rot). Tote Doppellogik ist entfernt:
+`launcher.rb` (290 Zeilen, alter Projekt-Launcher, seit AB durch `Scene_Title`
+ersetzt, nirgends require't) und `editor.rb` (691 Zeilen, seit Etappe 19t nicht
+mehr geladen) sind gelöscht, `tools/editor_test.rb` lud nur den toten Editor und
+entfiel (seine Prefab-/Texturprüfungen stehen in `prefabs_test.rb`). Beide
+Löschungen standen schon vorher in dieser Datei, lagen aber nicht im Baum —
+erst mit B-6 wurden die Prüfungen „kein editor.rb im Laufzeitbaum“ und
+„launcher.rb entfernt“ tatsächlich grün.
+
+Die RGSS-Schicht (`rgss.rb`) ist als Backend markiert: die live an
 `GameState` gekoppelten Wrapper (`GameTemp`…`GameSelfSwitches`) sind der
 Zustand-Backend-Ersatz für XPs Speicher-Arrays (000–004); `GameParty`/
 `GamePlayer`/`GameMap`/`GameScreen` sind der Boot-Fallback für ein nacktes
