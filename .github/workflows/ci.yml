@@ -92,6 +92,13 @@ jobs:
             -Isrc src/world/terrain.cpp tools/terrain_test.cpp -o terrain_test
           ./terrain_test
 
+      - name: 3D-Optimierung (Modelle, LOD, Zeichenbündel) prüfen
+        run: |
+          g++ -std=c++20 -O2 -Wall -Wextra -Werror \
+            -Wno-unused-parameter -Wno-missing-field-initializers \
+            -Isrc tools/model_optimize_test.cpp -o model_optimize_test
+          ./model_optimize_test
+
       - name: WAV-Leser und Pitch portabel prüfen (Etappe 21)
         run: |
           g++ -std=c++20 -O2 -Wall -Wextra -Werror -Isrc tools/wav_test.cpp -o wav_test

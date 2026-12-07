@@ -512,6 +512,31 @@ nicht an einen blinden Schnitt, der den getesteten Engine-Pfad bräche.
 Nachweis: `tools/backend_test.rb` (23 Prüfungen: Klassifikation vollständig,
 `launcher` entfernt, Backend-Module gebootet, Kernzuordnung A0).
 
+**B-6 umgesetzt (Ingame in 100 % RGSS):** Bewegung, Kartenlogik, Menü,
+Speichern/Laden, Kampf und Übergänge laufen über die XP-Defaultscripts; die
+Engine liefert nur noch Backend und RGSS-Primitive.
+
+| Teil | Datei | Was aus dem Script kommt |
+|---|---|---|
+| Bewegung | `game/engine/rgss_figure.rb`, `XP-Defaultscript/018–022` | `Input.dir4` → Richtung und Tempo (`move_speed` 1–6 → 0,9…6,2 m/s, Shift = Laufen) gehen als Wunschrichtung an die Physik (`Rune::Player.move_input`). Sperren (Textfenster, Interpreter, Bewegungsroute) frieren den Spieler über `hold_moving` ein. |
+| Karten-Takt | `game/engine/xp_ingame_bridge.rb`, `071 - Scene_Map` | `XP::Scene_Map#update` fährt Karte, Interpreter, Auslöser, NPCs und Begegnungen über `Game.update_map_step` — **ein** Takt für beide Wege (Frame-Merker gegen Doppellauf). Die `call_*`-Weiche (Kampf/Laden/Namenseingabe/Menü/Speichern/Debug) und der Begegnungsblock aus 071 bleiben XP-Code. |
+| Spieler-Status | `xp_ingame_bridge.rb` (`XPIngamePlayerSync`) | Da die Engine-Brücke `Game_Player#update` bereits ersetzt, ruft die Brücke `update_move` (XP-Steuerung) selbst und spiegelt danach die Physikposition in `@x/@y/real_x/real_y`. Der Begegnungszähler läuft wie in XP pro Kachel (1 m). |
+| Menü | `game/engine/xp_menu_bridge.rb`, `072 + 031–060` | `Input::B` → `$game_temp.menu_calling` → `call_menu` → `XP::Scene_Menu` mit den XP-Fenstern. |
+| Speichern/Laden | `xp_menu_bridge.rb`, `077–079` | `XP::Scene_Save`/`Scene_Load`/`Window_SaveFile` bedienen die **Projekt-Slots** (`Game_FileSystem` → `Project.save_info`, `Game.save_game/load_game`). Slot-Nummer statt `SaveN.rxdata`; das Fenster zeigt Nummer, Karte, Spielzeit und Datum aus dem Slot. |
+| Ende | `xp_menu_bridge.rb`, `080` | „Zum Titel“ läuft über `Game.to_title!` (Karte/Projekt abbauen), Fenster und Bestätigung bleiben XP. |
+
+Bewusste Entscheidungen: **ein Spielstand-Format** (JSON im Projekt, lesbar und
+versionsfest — XP-Marshal wird nicht nachgebaut), **ein** Karten-Takt, und
+`XP::Game.ingame_rgss = false` schaltet jederzeit auf die Engine-Steuerung
+zurück (Fallback bleibt testbar). Namensraum-Falle: in einem Top-Level-Modul
+zeigt `Scene_Map` auf die **Engine**-Klasse; die Brücke holt XP-Klassen
+deshalb explizit aus `XP`. Nachweis: `tools/rgss_ingame_test.rb`
+(47 Prüfungen: Bewegung/Tempo/Sperren, Frame-Merker, `call_*`-Weiche,
+Begegnungsregel, Spielstand-Slots, Speicherfenster-Texte, Zähler) inkl.
+Sabotage-Gegenproben (entferntes `move_input`, ausgeschalteter Kachel-Zähler,
+verschobener Slot-Index, entfernte `call_*`-Weiche, entfernter Super-Fallback
+werden alle rot).
+
 **Volle RGSS-Kompatibilität wird erst behauptet, wenn S1–S8 + Boot-Umstellung
 getestet sind** — d. h. ein Spiel läuft tatsächlich über die Defaultscripts im
 Script-Editor, nicht über vorinstallierten Eigencode. Die Defaultscripts sind
@@ -1243,6 +1268,7 @@ der D3D-Teil wird über den Windows-CI-Job verifiziert.
 | C3 | Ambient Occlusion (umschaltbar) | ✅ umgesetzt | SSAO aus linearisierter Tiefe (Radius/Intensität/Bias/Reichweite), Toggle |
 | C4 | Texture Filtering mit Levels | ✅ umgesetzt | Sampler point/bilinear/trilinear/anisotrop + GenerateMips; Rune::Gfx.texture_filter |
 | C5 | Models und Scenery | ✅ umgesetzt | Portabler OBJ-Loader + Mesh-Instanzen (add_mesh/push_mesh); Rune::Gfx.parse_model/model/clear_models |
+| C14 | 3D-Optimierung: Modell-Aufbereitung, LOD, Instanz-Zeichnen | ✅ umgesetzt | `gfx/model_optimize.h` + `gfx/draw_batch.h` (portabel, kopflos geprüft): Ursprung/Standfläche, Wunschhöhe, Verschweissen, Degenerate, Normalen, Vertex-Cluster-LOD, Sichtkegel-Test, Zeichenbündelung; Renderer: `DrawIndexedInstanced` (bis 64 gleiche Mesh+Textur), LOD-Umschaltung ab Distanz. Ruby: `Rune::Gfx.parse_model(text, lod_distance, opts)` |
 | C6 | Reflections (z. B. Wasser) | ✅ umgesetzt | Echte planare Szenen-Reflexion (Spiegel-Target, Unterwasser-Clip) + Fresnel + Wellen; Himmel-Fallback am Bildschirmrand |
 | C7 | Bloom | ✅ umgesetzt | Bright-Pass + Gauß-Blur (halbe Auflösung) + additive Komposition |
 | C8 | Outline | ✅ umgesetzt | Tiefen-Kantenerkennung im Kompositions-Shader (Intensität/Schwelle/Breite) |
@@ -1263,6 +1289,48 @@ separabler Gauß), dann Komposition (Bloom addieren, Color Correction,
 Vignette) auf den Backbuffer; UI bleibt darüber. Ruby: `Rune::Gfx.post =
 { bloom: true, bloom_intensity: 0.8, vignette: true, color: true,
 saturation: 1.2, ... }`, `nil` schaltet ab, `Rune::Gfx.post` liest.
+
+**C14 (3D-Optimierung, umgesetzt):** Die Karte bestand aus Boxen plus je
+Modell einem eigenen Zeichenaufruf; mitgelieferte Modelle kamen mit beliebigem
+Ursprung, doppelten Vertices und ohne LOD. Jetzt gilt für jedes Modell dieselbe
+Aufbereitung (`src/gfx/model_optimize.h`, Win32-frei und kopflos getestet in
+`tools/model_optimize_test.cpp`, 48 Prüfungen):
+
+* **Ursprung/Standfläche** — `model_move_to_origin` legt das Modell auf
+  Min-Y = 0 und zentriert XZ; ein optionaler `pivot` (Drehpunkt aus dem
+  Modellierer, z. B. Türangel) wird vorher abgezogen.
+* **Wunschhöhe** — `model_fit_height` skaliert auf eine Höhe in Metern
+  (Wunschmaß aus der Karte, nicht Modellierer-Einheiten).
+* **Verschweissen** — `model_weld_vertices` fasst identische Vertices zusammen
+  (Position, Normale, UV, Farbe müssen übereinstimmen — harte Kanten bleiben).
+* **Degenerate** — `model_drop_degenerate` entfernt Dreiecke mit doppelten oder
+  unbenutzten Indizes. Diese Prüfung sitzt bewusst **auch im LOD-Pfad**: eine
+  LOD-Stufe, die nur noch entartete Dreiecke hat, zeigt nichts und wird
+  verworfen, statt ein Objekt unsichtbar zu machen.
+* **Normalen** — flächengewichtet, wenn die Datei keine mitbringt.
+* **LOD** — `model_cluster_lod` (Vertex-Cluster über ein Zellgitter) als
+  grobe Fernstufe; zu grob ausgefallene Stufen werden verworfen (lieber keine
+  Stufe als ein verschwindendes Objekt).
+* **Sichtbarkeit** — `model_sphere_in_view` prüft die Objektkugel konservativ
+  gegen die Sichtpyramide (`model_cmd_radius` = halbe Raumdiagonale).
+* **Zeichenbündel** — `model_draw_command_batches` /
+  `model_mesh_instance_batches` sortieren nach Textur + Blend + Tiefe bzw. bei
+  Meshes **Mesh zuerst** (dort ist der Vertexbuffer der teure Wechsel, nicht
+  die Textur), damit der Renderer `DrawIndexedInstanced` je Gruppe nutzen kann.
+
+Ruby-Seite (`src/ruby/vm.cpp`): `Rune::Gfx.parse_model(text)` bleibt wie bisher
+(Mesh-ID). Zusatzargumente: `parse_model(text, lod_distance)` und
+`parse_model(text, lod_distance, opts)` mit `:origin`, `:weld`, `:normals`,
+`:pivot`, `:fit_height`, `:lod_cell`. Das Hauptmodell und die LOD-Stufe laufen
+über denselben Aufbereitungspfad (`Renderer::add_model`), damit beim
+Umschalten kein anderes Beleuchtungsbild entsteht. Der Einzelpfad bleibt als
+Rückfall, wenn der Instanz-Shader auf der Ziel-GPU/WARP nicht angelegt werden
+kann. Zähler `instanced_draws`/`lod_draws`/`culled_draws` machen die
+Optimierung in Log und Debug-Anzeige sichtbar.
+
+**Noch offen (Backlog):** Modell-Caching über Kartengrenzen (`clear_meshes`
+wirft heute alles weg), automatische LOD-Distanz aus Modellgröße und
+Bildschirmhöhe, Occlusion-Culling.
 
 # Prioritäten-Vorschlag (Reihenfolge)
 

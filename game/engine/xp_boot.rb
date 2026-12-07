@@ -64,6 +64,11 @@ module XPBoot
     XPBattleBridge.install! if defined?(XPBattleBridge)
     # Laden/Namenseingabe ebenso: Ablauf und Fenster aus den XP-Szenen.
     XPDialogBridge.install! if defined?(XPDialogBridge)
+    # Ingame in 100 % RGSS: Bewegung und Kartenlogik aus den Defaultscripts
+    # (Game_Player -> Engine-Physik, XP::Scene_Map -> Engine#update_map_step).
+    XPIngameBridge.install! if defined?(XPIngameBridge)
+    # Menü/Speichern/Laden über die XP-Fenster (Game_FileSystem bleibt Engine).
+    XPMenuBridge.install! if defined?(XPMenuBridge)
     true
   end
 

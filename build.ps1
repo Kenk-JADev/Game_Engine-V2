@@ -446,6 +446,20 @@ if ($Test) {
     & $TerrainTestExe
     if ($LASTEXITCODE -ne 0) { throw 'C++-Terrain-Test fehlgeschlagen' }
 
+    Write-Step '3D-Optimierung: Modelle aufbereiten, LOD, Zeichenbuendel prüfen ...'
+    $ModelOptExe = Join-Path $BuildDir 'model_optimize_test.exe'
+    $ModelOptFlags = @(
+        '-std=c++20', '-O1', '-Wall', '-Wextra', '-Werror', '-Wno-unused-parameter',
+        '-Wno-missing-field-initializers',
+        "-I$ProjectRoot\src",
+        "$ProjectRoot\tools\model_optimize_test.cpp",
+        '-o', $ModelOptExe
+    )
+    & $Gcc @ModelOptFlags
+    if ($LASTEXITCODE -ne 0) { throw 'model_optimize_test.exe konnte nicht gebaut werden' }
+    & $ModelOptExe
+    if ($LASTEXITCODE -ne 0) { throw '3D-Optimierungstest fehlgeschlagen' }
+
     Write-Step 'Tileset-Raster und Grafik-Asset-Browser prüfen (B7) ...'
     $TilesetTestExe = Join-Path $BuildDir 'tileset_test.exe'
     $TilesetTestFlags = @(

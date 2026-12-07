@@ -1,4 +1,3 @@
-#include "gfx/renderer.h"
 #include "core/log.h"
 #include "core/win_path.h"
 
@@ -16,6 +15,7 @@
 #include "gfx/smaa_reference.h"
 #include "gfx/smaa_area_tex.h"
 #include "gfx/smaa_search_tex.h"
+#include "gfx/renderer.h"   // 3D-Optimierung: Meshes, Instanzpfad
 
 using namespace rune::core;
 using namespace rune::math;
@@ -124,14 +124,13 @@ struct VSOut
     float  blend: TEXCOORD4;   // B7: Anteil der zweiten Zelle (0..1)
 };
 
-VSOut VSMain(VSIn i)
+VSOut vs_transform(VSOut o, VSIn i, float4x4 w, float4 tint, float4 size, float4 params)
 {
-    VSOut o;
-    float4 worldPos = mul(gWorld, float4(i.pos, 1.0f));
+    float4 worldPos = mul(w, float4(i.pos, 1.0f));
     o.clip = mul(gViewProj, worldPos);
-    float3 n = normalize(mul((float3x3)gWorld, i.nrm));
+    float3 n = normalize(mul((float3x3)w, i.nrm));
     o.nrm  = n;
-    o.col  = float4(i.vcol * gColor.rgb, gColor.a);
+    o.col  = float4(i.vcol * tint.rgb, tint.a);
     o.uv   = i.uv;
 
     // Schatten: Position im Licht-Raum, leicht entlang der Normale versetzt
@@ -141,20 +140,20 @@ VSOut VSMain(VSIn i)
 
     // Boxen: UV an der Fläche in Weltmetern skalieren, damit Texturen
     // überall gleichmassig kacheln (Hauswand wie Zaunlatte).
-    if (gParams.y > 0.0f)
+    if (params.y > 0.0f)
     {
         float3 an = abs(n);
         float2 ext = (an.y >= an.x && an.y >= an.z)
-                         ? float2(gSize.x, gSize.z)
-                         : ((an.x >= an.z) ? float2(gSize.z, gSize.y)
-                                           : float2(gSize.x, gSize.y));
-        o.uv = i.uv * ext / gParams.y;
+                         ? float2(size.x, size.z)
+                         : ((an.x >= an.z) ? float2(size.z, size.y)
+                                           : float2(size.x, size.y));
+        o.uv = i.uv * ext / params.y;
     }
-    // Gelände (Etappe 18c): UV-Faktor in gParams.z - 1.0 = Standard
+    // Gelände (Etappe 18c): UV-Faktor in params.z - 1.0 = Standard
     // (2 m pro Kachel, gebacken), kleiner = grössere Kacheln.
-    if (gParams.z > 0.0f)
+    if (params.z > 0.0f)
     {
-        o.uv = i.uv * gParams.z;
+        o.uv = i.uv * params.z;
     }
     // B7: Die zweite Zelle liegt wie die erste schon fertig im Atlas-UV-Raum
     // (generate_splat rechnet sie pro Vertex), sie wird nicht mehr skaliert.
@@ -163,12 +162,61 @@ VSOut VSMain(VSIn i)
     return o;
 }
 
+VSOut VSMain(VSIn i)
+{
+    VSOut o;
+    return vs_transform(o, i, gWorld, gColor, gSize, gParams);
+}
+
+// Instanzierter Vertex-Pfad: Weltmatrix, Groesse und Params je Instanz-ID.
+VSOut VSMainInst(VSIn i, uint iid : SV_InstanceID)
+{
+    VSOut o;
+    const uint ii = min(iid, 63u);
+    o = vs_transform(o, i, gInstWorld[ii], gColor, gInstSize[ii], gInstParams[ii]);
+    // Der Pixel-Pfad gehoert zu dieser Instanz (PSMainInst in derselben
+    // Shader-Quelle). Dadurch wird nur das instanzierte Paar gezogen.
+    return o;
+}
+
+// 3D-Optimierung: instanzierte Modelle. Statt den Konstantpuffer je Instanz
+// neu zu schreiben, liest der Vertex-Shader Weltmatrix/Groesse/Params aus
+// Slot 0/1 je Instanz-ID; Farbe rechnet der Pixel-Shader mit. Die Nicht-
+// Instanz-Zweige bleiben unverändert (Boxen, Gelände, Schatten zustandslos);
+// gWorld/gColor/gSize/gParams sind dort weiterhin gültig.
+cbuffer InstanceCB : register(b2)
+{
+    float4x4 gInstWorld[64];
+};
+cbuffer InstanceParamsCB : register(b3)
+{
+    float4   gInstColor[64];
+    float4   gInstSize[64];
+    float4   gInstParams[64];
+};
+
+float4 shade_pixel(VSOut i, float4 params, float4 tint);
+
 float4 PSMain(VSOut i) : SV_TARGET
+{
+    return shade_pixel(i, gParams, gColor);
+}
+
+// Instanzierter Pixelpfad (nur fuer gInst* gezogen).
+float4 PSMainInst(VSOut i, uint iid : SV_InstanceID) : SV_TARGET
+{
+    const uint ii = min(iid, 63u);
+    return shade_pixel(i, gInstParams[ii], gInstColor[ii]);
+}
+
+// Gemeinsamer Pixelpfad: `params` = gParams bzw. gInstParams[instance],
+// `tint` = gColor bzw. gInstColor[instance].
+float4 shade_pixel(VSOut i, float4 params, float4 tint) : SV_TARGET
 {
     // C6 planar: im Reflexions-Pass Geometrie unterhalb der Wasserfläche clippen.
     if (gClipPlane.x > 0.5f && i.wpos.y < gClipPlane.y) discard;
     float3 base = i.col.rgb;
-    if (gParams.x >= 0.0f)
+    if (params.x >= 0.0f)
     {
         // B7: Weiche Boden-Übergänge. Nur Vertices an einer Splat-Kante tragen
         // ein Gewicht; im Flächeninneren und bei allen Nicht-Gelände-Meshes
@@ -736,6 +784,19 @@ struct ObjectCB {
     float params[4];
 };
 
+// 3D-Optimierung: Instanzdaten fuer Modelle mit gemeinsamem Mesh. Slot 0
+// (b2) traegt 64 Welttransformationen, Slot 1 (b3) Farbe/Groesse/Params je
+// Instanz. Nebeneffekt: 2 MB (64 x 64 B) statt 4096 x 64 B fuer den ganzen
+// Frame. Reihenfolge = HLSL-InstanceCB.
+// 256 Byte pro Instanz: 64 Byte Nutzdaten + 192 Byte Reserve. D3D11 verlangt
+// fuer dynamisches Indizieren im Shader (gInstWorld[i]) ausgerichtete
+// Elemente; 64 B (nur eine float4-Zeile) ist dafuer nicht ueberall sicher.
+struct InstanceCB {
+    float world[16];
+    float pad[48];
+};
+static_assert(sizeof(InstanceCB) == 256, "InstanceCB muss 256 Byte sein");
+
 struct SkyCB {
     float top[4];
     float bottom[4];
@@ -993,6 +1054,33 @@ bool Renderer::create_shaders() {
         return false;
     }
 
+    // 3D-Optimierung: instanzierte Modelle. Scheitert das Paar, bleibt der
+    // Einzelpfad aktiv (m_inst_vs/m_inst_ps = nullptr) - kein Startabbruch.
+    {
+        ID3DBlob* ivs = nullptr;
+        ID3DBlob* ips = nullptr;
+        if (compile_stage("VSMainInst", "vs_5_0", &ivs)) {
+            if (m_device->CreateVertexShader(ivs->GetBufferPointer(), ivs->GetBufferSize(),
+                                             nullptr, &m_inst_vs) != S_OK) {
+                m_inst_vs = nullptr;
+            }
+            ivs->Release();
+        }
+        if (m_inst_vs && compile_stage("PSMainInst", "ps_5_0", &ips)) {
+            if (m_device->CreatePixelShader(ips->GetBufferPointer(), ips->GetBufferSize(),
+                                            nullptr, &m_inst_ps) != S_OK) {
+                m_inst_ps = nullptr;
+            }
+            ips->Release();
+        }
+        if (!m_inst_vs || !m_inst_ps) {
+            // Beide oder keiner - ein halbes Paar ist unbrauchbar.
+            if (m_inst_vs) { m_inst_vs->Release(); m_inst_vs = nullptr; }
+            if (m_inst_ps) { m_inst_ps->Release(); m_inst_ps = nullptr; }
+            log_info("Renderer: Instanz-Pfad nicht verfügbar, Modelle einzeln");
+        }
+    }
+
     HRESULT hr = m_device->CreateVertexShader(vs_blob->GetBufferPointer(), vs_blob->GetBufferSize(),
                                              nullptr, &m_vs);
     if (FAILED(hr)) {
@@ -1048,6 +1136,24 @@ bool Renderer::create_shaders() {
     if (FAILED(m_device->CreateBuffer(&cb, nullptr, &m_object_cb))) {
         log_error("ObjectCB konnte nicht erstellt werden");
         return false;
+    }
+
+    // 3D-Optimierung: zwei Instanzpuffer (Weltmatrizen, dann Farbe/Groesse/
+    // Params). Beide sind optional fuer den Betrieb; ohne sie laeuft der
+    // Einzelpfad wie bisher.
+    cb.ByteWidth = kMaxInstances * sizeof(InstanceCB);
+    if (FAILED(m_device->CreateBuffer(&cb, nullptr, &m_inst_world_cb))) {
+        log_error("Instanz-Weltpuffer konnte nicht erstellt werden");
+        m_inst_world_cb = nullptr;
+    }
+    cb.ByteWidth = kMaxInstances * 3 * 16 * sizeof(float);
+    if (FAILED(m_device->CreateBuffer(&cb, nullptr, &m_inst_params_cb))) {
+        log_error("Instanz-Parameterpuffer konnte nicht erstellt werden");
+        m_inst_params_cb = nullptr;
+    }
+    if (!m_inst_world_cb || !m_inst_params_cb) {
+        if (m_inst_world_cb) { m_inst_world_cb->Release(); m_inst_world_cb = nullptr; }
+        if (m_inst_params_cb) { m_inst_params_cb->Release(); m_inst_params_cb = nullptr; }
     }
 
     // Himmel-Shader + Konstantpuffer + Tiefenzustand (Tiefe aus, immer zeichnen).
@@ -1976,6 +2082,9 @@ void Renderer::begin_frame(const Mat4& view_proj, const Vec3& eye) {
     m_cmds.clear();
     m_mesh_cmds.clear();
     m_ui.clear();
+    m_last_instanced_draws = 0;
+    m_last_lod_draws = 0;
+    m_last_culled = 0;
 }
 
 // C4: baut den Textur-Sampler aus m_tex_filter. Wird beim Start und bei
@@ -2356,8 +2465,29 @@ int Renderer::add_mesh(const std::vector<MeshVertex>& verts, const std::vector<u
         return -1;
     }
     mesh.count = static_cast<int>(indices.size());
+    mesh.lod_mesh = -1;
+    mesh.lod_distance = 0.0f;
     m_meshes.push_back(mesh);
     return static_cast<int>(m_meshes.size()) - 1;
+}
+
+// 3D-Optimierung: Mesh in den Renderer-Registrieren, aber bereits optimiert
+// (Ursprung auf Fuss, verschweisst, Normalen) - und optional mit LOD-Stufe.
+// Rune::Gfx.parse_model ruft das; die genaue Aufbereitung steht in
+// gfx/model_optimize.h (kopflos getestet).
+int Renderer::add_model(const ModelData& data, bool weld, int lod_mesh, float lod_distance) {
+    ModelData work = data;
+    ModelFixResult fix;
+    fix.welded = weld ? model_weld_vertices(work) : 0;
+    fix.dropped = model_drop_degenerate(work);
+    bool has_normals = false;
+    for (const MeshVertex& v : work.verts) {
+        if (v.nrm.x != 0.0f || v.nrm.y != 0.0f || v.nrm.z != 0.0f) { has_normals = true; break; }
+    }
+    if (!has_normals) model_recompute_normals(work);
+    const int id = add_mesh(work.verts, work.indices);
+    if (id >= 0) set_mesh_lod(id, lod_mesh, lod_distance);
+    return id;
 }
 
 void Renderer::clear_meshes() {
@@ -2367,6 +2497,20 @@ void Renderer::clear_meshes() {
     }
     m_meshes.clear();
     m_mesh_cmds.clear();
+}
+
+// 3D-Optimierung: groebere Stufe fuer die Ferne. Die LOD-ID darf noch nicht
+// existieren (Modelle koennen nacheinander registriert werden); ungueltige
+// Angaben schalten LOD einfach ab, statt zu werfen.
+void Renderer::set_mesh_lod(int mesh, int lod_mesh, float lod_distance) {
+    if (mesh < 0 || mesh >= static_cast<int>(m_meshes.size())) return;
+    if (!(lod_distance > 0.0f) || !(lod_distance < 1.0e6f) || lod_mesh == mesh) {
+        m_meshes[static_cast<std::size_t>(mesh)].lod_mesh = -1;
+        m_meshes[static_cast<std::size_t>(mesh)].lod_distance = 0.0f;
+        return;
+    }
+    m_meshes[static_cast<std::size_t>(mesh)].lod_mesh = lod_mesh;
+    m_meshes[static_cast<std::size_t>(mesh)].lod_distance = lod_distance;
 }
 
 void Renderer::push_mesh(int mesh, const Vec3& pos, const Vec3& size, const Vec3& rot,
@@ -2582,40 +2726,167 @@ void Renderer::draw_scene_objects() {
     }
 
     if (!m_mesh_cmds.empty()) {
+        // 3D-Optimierung: LOD waehlen, Sichtbarkeit pruefen, gleiche Meshes
+        // und Texturen sammeln und als DrawIndexedInstanced zeichnen (der
+        // Einzelpfad bleibt als Rueckfall, z. B. wenn der Instanz-Shader auf
+        // der Ziel-GPU/WARP nicht angelegt werden konnte).
+        const Vec3 eye = m_eye;
+        const ViewFrustum frustum = view_frustum_from_vp(m_view_proj);
+        std::vector<MeshCmd> visible;
+        visible.reserve(m_mesh_cmds.size());
+        int culled = 0;
+        int lod = 0;
+        for (MeshCmd cmd : m_mesh_cmds) {
+            if (cmd.mesh < 0 || cmd.mesh >= static_cast<int>(m_meshes.size())) continue;
+            if (m_cull_on) {
+                const ViewFrustum* f = &frustum;
+                if (!model_sphere_in_view(*f, cmd.pos, model_cmd_radius(cmd.size))) {
+                    ++culled;
+                    continue;
+                }
+            }
+            const GpuMesh& gm = m_meshes[static_cast<std::size_t>(cmd.mesh)];
+            if (gm.lod_mesh >= 0 && gm.lod_distance > 0.0f) {
+                const float dx = cmd.pos.x - eye.x, dy = cmd.pos.y - eye.y, dz = cmd.pos.z - eye.z;
+                if (std::sqrt(dx * dx + dy * dy + dz * dz) >= gm.lod_distance) {
+                    cmd.mesh = gm.lod_mesh;
+                    ++lod;
+                }
+            }
+            if (cmd.mesh < 0 || cmd.mesh >= static_cast<int>(m_meshes.size())) continue;
+            if (m_meshes[static_cast<std::size_t>(cmd.mesh)].count <= 0) continue;
+            visible.push_back(cmd);
+        }
+        m_last_culled = culled;
+        m_last_lod_draws = lod;
+
         const UINT mstride = sizeof(MeshVertex);
         const UINT moffset = 0;
-        int mesh_bound_tex = -2;
-        for (const MeshCmd& cmd : m_mesh_cmds) {
-            if (cmd.mesh < 0 || cmd.mesh >= static_cast<int>(m_meshes.size())) continue;
-            const GpuMesh& gm = m_meshes[cmd.mesh];
-            if (!gm.vb || !gm.ib || gm.count <= 0) continue;
-            m_context->IASetVertexBuffers(0, 1, &gm.vb, &mstride, &moffset);
-            m_context->IASetIndexBuffer(gm.ib, DXGI_FORMAT_R32_UINT, 0);
-            const Mat4 world = mul(mul(scaling(cmd.size.x, cmd.size.y, cmd.size.z),
-                                       rotation_roll_pitch_yaw(cmd.rot.x, cmd.rot.y, cmd.rot.z)),
-                                   translation(cmd.pos.x, cmd.pos.y, cmd.pos.z));
-            D3D11_MAPPED_SUBRESOURCE mapped{};
-            if (FAILED(m_context->Map(m_object_cb, 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped))) continue;
-            ObjectCB cb;
-            std::memcpy(cb.world, world.m, sizeof(cb.world));
-            cb.color[0] = cmd.color.x; cb.color[1] = cmd.color.y;
-            cb.color[2] = cmd.color.z; cb.color[3] = cmd.color.w;
-            cb.size[0] = cmd.size.x; cb.size[1] = cmd.size.y; cb.size[2] = cmd.size.z; cb.size[3] = 0.0f;
-            cb.params[0] = static_cast<float>(cmd.tex); cb.params[1] = cmd.tile;
-            cb.params[2] = cb.params[3] = 0.0f;
-            std::memcpy(mapped.pData, &cb, sizeof(cb));
-            m_context->Unmap(m_object_cb, 0);
-            if (cmd.tex >= 0 && cmd.tex < static_cast<int>(m_tex_srvs.size()) && cmd.tex != mesh_bound_tex) {
-                ID3D11ShaderResourceView* srv = m_tex_srvs[cmd.tex];
-                m_context->PSSetShaderResources(0, 1, &srv);
-                mesh_bound_tex = cmd.tex;
-            }
-            m_context->DrawIndexed(static_cast<UINT>(gm.count), 0, 0);
+        const bool inst = instancing_ready();
+        int instanced = 0;
+        // Slot 2/3 auf den Instanzpuffer halten - schon jetzt, damit der
+        // instanzierte Vertexpfad durchgehend (auch fuer VS-Reflexionen)
+        // dieselbe Bindung sieht. Ohne Instanzpfad bleiben sie leer.
+        if (inst) {
+            m_context->VSSetConstantBuffers(2, 1, &m_inst_world_cb);
+            m_context->VSSetConstantBuffers(3, 1, &m_inst_params_cb);
+            m_context->PSSetConstantBuffers(3, 1, &m_inst_params_cb);
         }
-        m_context->IASetVertexBuffers(0, 1, &m_vb, &mstride, &moffset);
-        m_context->IASetIndexBuffer(m_ib, DXGI_FORMAT_R16_UINT, 0);
+
+        if (inst) {
+            model_mesh_instance_batches(visible, eye);
+            // Nach dem Sortieren sind gleiche Mesh+Textur benachbart.
+            std::size_t i = 0;
+            while (i < visible.size()) {
+                const int mesh = visible[i].mesh;
+                const int tex = visible[i].tex;
+                std::size_t end = i + 1;
+                while (end < visible.size() && visible[end].mesh == mesh && visible[end].tex == tex) ++end;
+                const GpuMesh& gm = m_meshes[static_cast<std::size_t>(mesh)];
+                if (gm.count > 0) {
+                    m_context->IASetVertexBuffers(0, 1, &gm.vb, &mstride, &moffset);
+                    m_context->IASetIndexBuffer(gm.ib, DXGI_FORMAT_R32_UINT, 0);
+                    ID3D11ShaderResourceView* srv = nullptr;
+                    if (tex >= 0 && tex < static_cast<int>(m_tex_srvs.size())) srv = m_tex_srvs[tex];
+                    m_context->PSSetShaderResources(0, 1, &srv);
+                    m_context->VSSetShader(m_inst_vs, nullptr, 0);
+                    m_context->PSSetShader(m_inst_ps, nullptr, 0);
+
+                    while (i < end) {
+                        const std::size_t n = std::min<std::size_t>(kMaxInstances, end - i);
+                        // Weltmatrizen und Parameter fuer diese Instanzgruppe.
+                        // Die Puffer bleiben gebunden und werden nur neu
+                        // beschrieben - kein Rebind, kein Umweg ueber den
+                        // Objekt-Konstantpuffer je Modell.
+                        D3D11_MAPPED_SUBRESOURCE wm{}, pm{};
+                        if (SUCCEEDED(m_context->Map(m_inst_world_cb, 0, D3D11_MAP_WRITE_DISCARD, 0, &wm))) {
+                            InstanceCB* out = static_cast<InstanceCB*>(wm.pData);
+                            for (std::size_t k = 0; k < n; ++k) {
+                                const MeshCmd& c = visible[i + k];
+                                const Mat4 world = mul(mul(scaling(c.size.x, c.size.y, c.size.z),
+                                                           rotation_roll_pitch_yaw(c.rot.x, c.rot.y, c.rot.z)),
+                                                       translation(c.pos.x, c.pos.y, c.pos.z));
+                                std::memcpy(out[k].world, world.m, sizeof(out[k].world));
+                            }
+                            m_context->Unmap(m_inst_world_cb, 0);
+                        } else {
+                            break;
+                        }
+                        if (SUCCEEDED(m_context->Map(m_inst_params_cb, 0, D3D11_MAP_WRITE_DISCARD, 0, &pm))) {
+                            float* base3 = static_cast<float*>(pm.pData);
+                            float* col = base3;                  // gInstColor[64]
+                            float* siz = base3 + 64 * 4;         // gInstSize[64]
+                            float* par = base3 + 128 * 4;        // gInstParams[64]
+                            for (std::size_t k = 0; k < kMaxInstances; ++k) {
+                                const bool used = k < n;
+                                const MeshCmd c = used ? visible[i + k] : MeshCmd{};
+                                col[k * 4 + 0] = c.color.x;
+                                col[k * 4 + 1] = c.color.y;
+                                col[k * 4 + 2] = c.color.z;
+                                col[k * 4 + 3] = c.color.w;
+                                siz[k * 4 + 0] = c.size.x;
+                                siz[k * 4 + 1] = c.size.y;
+                                siz[k * 4 + 2] = c.size.z;
+                                siz[k * 4 + 3] = 0.0f;
+                                par[k * 4 + 0] = static_cast<float>(c.tex);
+                                par[k * 4 + 1] = c.tile;
+                                par[k * 4 + 2] = 0.0f;
+                                par[k * 4 + 3] = 0.0f;
+                            }
+                            m_context->Unmap(m_inst_params_cb, 0);
+                        } else {
+                            break;
+                        }
+                        m_context->DrawIndexedInstanced(static_cast<UINT>(gm.count),
+                                                        static_cast<UINT>(n), 0, 0, 0);
+                        ++instanced;
+                        i += n;
+                    }
+                }
+                if (i < end) i = end;   // Rest ohne Instanz (Puffer-Map fehlgeschlagen)
+            }
+            // Zurueck auf den Einzelpfad fuer den naechsten Frame/Pass.
+            m_context->VSSetShader(m_vs, nullptr, 0);
+            m_context->PSSetShader(m_ps, nullptr, 0);
+            m_context->VSSetConstantBuffers(1, 1, &m_object_cb);
+        } else {
+            int mesh_bound_tex = -2;
+            for (const MeshCmd& cmd : visible) {
+                const GpuMesh& gm = m_meshes[static_cast<std::size_t>(cmd.mesh)];
+                if (!gm.vb || !gm.ib || gm.count <= 0) continue;
+                m_context->IASetVertexBuffers(0, 1, &gm.vb, &mstride, &moffset);
+                m_context->IASetIndexBuffer(gm.ib, DXGI_FORMAT_R32_UINT, 0);
+                const Mat4 world = mul(mul(scaling(cmd.size.x, cmd.size.y, cmd.size.z),
+                                           rotation_roll_pitch_yaw(cmd.rot.x, cmd.rot.y, cmd.rot.z)),
+                                       translation(cmd.pos.x, cmd.pos.y, cmd.pos.z));
+                D3D11_MAPPED_SUBRESOURCE mapped{};
+                if (FAILED(m_context->Map(m_object_cb, 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped))) continue;
+                ObjectCB cb;
+                std::memcpy(cb.world, world.m, sizeof(cb.world));
+                cb.color[0] = cmd.color.x; cb.color[1] = cmd.color.y;
+                cb.color[2] = cmd.color.z; cb.color[3] = cmd.color.w;
+                cb.size[0] = cmd.size.x; cb.size[1] = cmd.size.y; cb.size[2] = cmd.size.z; cb.size[3] = 0.0f;
+                cb.params[0] = static_cast<float>(cmd.tex); cb.params[1] = cmd.tile;
+                cb.params[2] = cb.params[3] = 0.0f;
+                std::memcpy(mapped.pData, &cb, sizeof(cb));
+                m_context->Unmap(m_object_cb, 0);
+                if (cmd.tex >= 0 && cmd.tex < static_cast<int>(m_tex_srvs.size()) && cmd.tex != mesh_bound_tex) {
+                    ID3D11ShaderResourceView* srv = m_tex_srvs[cmd.tex];
+                    m_context->PSSetShaderResources(0, 1, &srv);
+                    mesh_bound_tex = cmd.tex;
+                }
+                m_context->DrawIndexed(static_cast<UINT>(gm.count), 0, 0);
+            }
+            m_context->IASetVertexBuffers(0, 1, &m_vb, &mstride, &moffset);
+            m_context->IASetIndexBuffer(m_ib, DXGI_FORMAT_R16_UINT, 0);
+        }
+        m_last_instanced_draws = instanced;
     }
 
+    // 3D-Optimierung: Boxen nach Textur/Deckkraft/Tiefe sortieren - ein
+    // Texturbinden statt hin und her. Sichtbarkeit ist billig (Kugel), die
+    // Reihung innerhalb einer Textur stabil.
+    model_draw_command_batches(m_cmds, m_eye);
     int bound_tex = -2;
     for (const DrawCmd& cmd : m_cmds) {
         const Mat4 world = mul(mul(scaling(cmd.size.x, cmd.size.y, cmd.size.z),
@@ -2789,6 +3060,10 @@ void Renderer::shutdown() {
     if (m_sky_cb) { m_sky_cb->Release(); m_sky_cb = nullptr; }
     if (m_sky_ps) { m_sky_ps->Release(); m_sky_ps = nullptr; }
     if (m_sky_vs) { m_sky_vs->Release(); m_sky_vs = nullptr; }
+    if (m_inst_params_cb) { m_inst_params_cb->Release(); m_inst_params_cb = nullptr; }
+    if (m_inst_world_cb) { m_inst_world_cb->Release(); m_inst_world_cb = nullptr; }
+    if (m_inst_ps) { m_inst_ps->Release(); m_inst_ps = nullptr; }
+    if (m_inst_vs) { m_inst_vs->Release(); m_inst_vs = nullptr; }
     if (m_samp) { m_samp->Release(); m_samp = nullptr; }
     if (m_ib) { m_ib->Release(); m_ib = nullptr; }
     if (m_vb) { m_vb->Release(); m_vb = nullptr; }

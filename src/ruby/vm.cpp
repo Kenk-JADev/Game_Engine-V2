@@ -20,6 +20,7 @@
 #include "core/project_assets_win.h"
 #include "core/sound.h"
 #include "gfx/model_loader.h"
+#include "gfx/model_optimize.h"   // 3D-Optimierung: Aufbereitung/LOD
 
 // In der DLL exportiert, aber nicht in ruby.h deklariert.
 // Führt die eingebauten Ruby-Skripte aus (Integer#times, Array#last, ...).
@@ -80,6 +81,10 @@ bool vm_texture_name(VALUE value, std::string& out) {
 void vm_warn_safely(const char* message) noexcept {
     // Auch das Log baut Strings; im bad_alloc-Pfad darf es nicht erneut werfen.
     try { core::log_warn(message); } catch (...) {}
+}
+
+void vm_log_safely(const char* message) noexcept {
+    try { core::log_info(message); } catch (...) {}
 }
 
 VALUE vm_hash_get(VALUE h, const char* key) {
@@ -187,11 +192,56 @@ VALUE rune_gfx_box(int argc, VALUE* argv, VALUE) {
     return Qnil;
 }
 
-// C5: OBJ-Text parsen und als Mesh registrieren. Rune::Gfx.parse_model(obj_text)
-// liefert die Mesh-ID (oder -1 bei Fehler). Die Datei liest das Spiel-Skript.
-VALUE rune_gfx_parse_model(VALUE, VALUE text) {
+// C5/3D-Optimierung: OBJ-Text parsen und als Mesh registrieren.
+//   Rune::Gfx.parse_model(text)                 -> Mesh-ID (bisher)
+//   Rune::Gfx.parse_model(text, lod_dist)       -> zusaetzlich grobe LOD-Stufe
+//   Rune::Gfx.parse_model(text, lod_dist, opts) -> Hash:
+//        :origin      Modell auf Fuss/XZ-Mitte legen     (Standard true)
+//        :weld        identische Vertices verschweissen  (Standard true)
+//        :normals     fehlende Normalen berechnen        (Standard true)
+//        :pivot       [x,y,z] Drehpunkt in OBJ-Einheiten
+//        :fit_height  auf diese Hoehe in Metern skalieren
+//        :lod_cell    Zellweite der LOD-Stufe in Metern (Standard: 0.25 der
+//                     Modellgroesse, mindestens 0.05)
+//   Rueckgabe bleibt eine Integer-ID, damit altes Spiel-Skript unveraendert
+//   laeuft. Die Aufbereitung selbst ist gfx/model_optimize.h (kopflos getestet).
+VALUE rune_gfx_parse_model(int argc, VALUE* argv, VALUE) {
+    if (argc < 1) rb_raise(rb_eArgError, "parse_model braucht mind. 1 Argument");
     if (!app().renderer) return INT2NUM(-1);
+    VALUE text = argv[0];
     Check_Type(text, T_STRING);
+    float lod_distance = 0.0f;
+    VALUE opts = Qnil;
+    if (argc > 1 && !NIL_P(argv[1]) && RB_FLOAT_TYPE_P(argv[1])) lod_distance = static_cast<float>(NUM2DBL(argv[1]));
+    else if (argc > 1 && !NIL_P(argv[1]) && RB_TYPE_P(argv[1], T_HASH)) opts = argv[1];
+    if (argc > 2 && !NIL_P(argv[2]) && RB_TYPE_P(argv[2], T_HASH)) opts = argv[2];
+
+    bool origin = true, weld = true, normals = true;
+    float fit_height = 0.0f, lod_cell = 0.0f;
+    float pivot[3] = {0.0f, 0.0f, 0.0f};
+    bool has_pivot = false;
+    if (!NIL_P(opts)) {
+        auto flag = [&](const char* key, bool def) {
+            VALUE v = rb_hash_aref(opts, ID2SYM(rb_intern(key)));
+            return NIL_P(v) ? def : RTEST(v);
+        };
+        origin = flag("origin", true);
+        weld = flag("weld", true);
+        normals = flag("normals", true);
+        VALUE fh = rb_hash_aref(opts, ID2SYM(rb_intern("fit_height")));
+        if (!NIL_P(fh) && RB_FLOAT_TYPE_P(fh)) fit_height = static_cast<float>(NUM2DBL(fh));
+        VALUE lc = rb_hash_aref(opts, ID2SYM(rb_intern("lod_cell")));
+        if (!NIL_P(lc) && RB_FLOAT_TYPE_P(lc)) lod_cell = static_cast<float>(NUM2DBL(lc));
+        VALUE pv = rb_hash_aref(opts, ID2SYM(rb_intern("pivot")));
+        if (RB_TYPE_P(pv, T_ARRAY) && RARRAY_LEN(pv) >= 3) {
+            for (int i = 0; i < 3; ++i) {
+                VALUE e = rb_ary_entry(pv, i);
+                if (RB_FLOAT_TYPE_P(e)) pivot[i] = static_cast<float>(NUM2DBL(e));
+            }
+            has_pivot = true;
+        }
+    }
+
     const std::string src(RSTRING_PTR(text), static_cast<size_t>(RSTRING_LEN(text)));
     gfx::ModelData data;
     std::string err;
@@ -199,9 +249,77 @@ VALUE rune_gfx_parse_model(VALUE, VALUE text) {
         vm_warn_safely(("[ruby] Modell konnte nicht geparst werden: " + err).c_str());
         return INT2NUM(-1);
     }
-    const int id = app().renderer->add_mesh(data.verts, data.indices);
-    if (id < 0) vm_warn_safely("[ruby] Modell-Mesh konnte nicht registriert werden");
+    if (origin) gfx::model_move_to_origin(data, has_pivot ? math::Vec3{pivot[0], pivot[1], pivot[2]}
+                                                          : math::Vec3{0, 0, 0});
+    if (fit_height > 0.0f) gfx::model_fit_height(data, fit_height);
+    const std::size_t saved = weld ? gfx::model_weld_vertices(data) : 0;
+    gfx::model_drop_degenerate(data);
+    if (normals) gfx::model_recompute_normals(data);
+
+    // Das Hauptmodell laeuft ueber add_model: dort werden Degenerate entfernt
+    // und fehlende Normalen berechnet - genau wie fuer die LOD-Stufe, damit
+    // beide Stufen dieselbe Aufbereitung sehen (kein anderes Beleuchtungsbild
+    // beim Umschalten).
+    const int id = app().renderer->add_model(data, weld);
+    if (id < 0) {
+        vm_warn_safely("[ruby] Modell-Mesh konnte nicht registriert werden");
+        return INT2NUM(-1);
+    }
+    if (lod_distance > 0.0f) {
+        gfx::ModelBounds b;
+        float cell = lod_cell;
+        if (cell <= 0.0f && gfx::model_bounds(data, b)) {
+            const math::Vec3 ext = gfx::model_extent(b);
+            cell = std::max(0.05f, std::max(ext.x, std::max(ext.y, ext.z)) * 0.25f);
+        }
+        const gfx::ModelData lod = gfx::model_cluster_lod(data, cell);
+        // Ist die Stufe zu grob ausgefallen (leer), bleibt das Modell in jeder
+        // Entfernung sichtbar - ein leeres LOD waere ein verschwindendes Objekt.
+        if (!lod.indices.empty()) {
+            const int lod_id = app().renderer->add_model(lod, false);
+            if (lod_id >= 0) app().renderer->set_mesh_lod(id, lod_id, lod_distance);
+        }
+    }
+    if (saved > 0) {
+        vm_log_safely(("[ruby] Modell aufbereitet: " + std::to_string(saved) +
+                       " doppelte Vertices zusammengelegt, " + gfx::model_stats(data)).c_str());
+    }
     return INT2NUM(id);
+}
+
+// 3D-Optimierung: LOD-Stufe fuer ein bereits registriertes Mesh setzen.
+// Rune::Gfx.mesh_lod(mesh, lod_mesh, meter). 0 Meter schaltet LOD ab.
+VALUE rune_gfx_mesh_lod(VALUE, VALUE mesh, VALUE lod, VALUE dist) {
+    if (!app().renderer) return Qfalse;
+    app().renderer->set_mesh_lod(NUM2INT(mesh), NUM2INT(lod), static_cast<float>(NUM2DBL(dist)));
+    return Qtrue;
+}
+
+// 3D-Optimierung: Zaehler des letzten Frames (Instanz-Draws, LOD, aussortiert).
+// Ohne sie waere die Optimierung unsichtbar; die Debug-Anzeige liest sie.
+VALUE rune_gfx_draw_stats(VALUE) {
+    VALUE h = rb_hash_new();
+    const int inst = app().renderer ? app().renderer->instanced_draws() : 0;
+    const int lod = app().renderer ? app().renderer->lod_draws() : 0;
+    const int culled = app().renderer ? app().renderer->culled_draws() : 0;
+    const int ready = (app().renderer && app().renderer->instancing_ready()) ? 1 : 0;
+    rb_hash_aset(h, ID2SYM(rb_intern("instanced")), INT2NUM(inst));
+    rb_hash_aset(h, ID2SYM(rb_intern("lod")), INT2NUM(lod));
+    rb_hash_aset(h, ID2SYM(rb_intern("culled")), INT2NUM(culled));
+    rb_hash_aset(h, ID2SYM(rb_intern("instancing")), INT2NUM(ready));
+    return h;
+}
+
+// 3D-Optimierung: Sichtbarkeitspruefung (Kugel vs. Sichtkegel) der aktuellen
+// Kamera. Rune::Gfx.visible?(x, y, z, radius) - fuer Skripte, die selbst
+// entscheiden, was sie in die Welt haengen.
+VALUE rune_gfx_visible(int argc, VALUE* argv, VALUE) {
+    if (argc < 4) rb_raise(rb_eArgError, "visible? braucht x, y, z, radius");
+    if (!app().renderer) return Qtrue;
+    const math::Vec3 pos{static_cast<float>(NUM2DBL(argv[0])), static_cast<float>(NUM2DBL(argv[1])),
+                         static_cast<float>(NUM2DBL(argv[2]))};
+    const float r = static_cast<float>(NUM2DBL(argv[3]));
+    return app().renderer->sphere_visible(pos, r) ? Qtrue : Qfalse;
 }
 
 // C5: Modell-Instanz platzieren. Rune::Gfx.model(id, x,y,z, sx,sy,sz, farbe,
@@ -1194,6 +1312,35 @@ VALUE rune_player_teleport(VALUE, VALUE x, VALUE y, VALUE z) {
     return Qnil;
 }
 
+// Ingame-RGSS: Wunschrichtung aus dem Script (Game_Player#update). x = vorwaerts
+// (-1..1), y = seitwaerts, drittes Argument = rennen (Shift-Ersatz). Ohne
+// Aufruf bleibt die Engine-WASD-Steuerung (Rueckfall) aktiv.
+VALUE rune_player_move_input(VALUE, VALUE fwd, VALUE side, VALUE run) {
+    if (app().physics) {
+        app().physics->push_input(static_cast<float>(NUM2DBL(fwd)),
+                                  static_cast<float>(NUM2DBL(side)),
+                                  RTEST(run) ? true : false);
+    }
+    return Qnil;
+}
+
+// Bewegung freigeben (Script fuehrt nicht mehr) - Engine-WASD uebernimmt wieder.
+VALUE rune_player_clear_input(VALUE) {
+    if (app().physics) app().physics->clear_input();
+    return Qnil;
+}
+
+// Bewegung einfrieren (z. B. offenes RGSS-Menue), Gravitation laeuft weiter.
+VALUE rune_player_hold_moving(VALUE, VALUE hold) {
+    if (app().physics) app().physics->set_hold_moving(RTEST(hold) ? true : false);
+    return Qnil;
+}
+
+// Ist die Bewegung derzeit von einem Script gefuehrt?
+VALUE rune_player_script_moving(VALUE) {
+    return (app().physics && app().physics->external_input()) ? Qtrue : Qfalse;
+}
+
 VALUE rune_player_on_ground(VALUE) {
     return (app().physics && app().physics->on_ground()) ? Qtrue : Qfalse;
 }
@@ -1375,7 +1522,11 @@ void register_bindings() {
     VALUE mGfx = rb_define_module_under(mRune, "Gfx");
     rb_define_module_function(mGfx, "clear_color=", RUBY_METHOD_FUNC(rune_gfx_clear_color_set), 1);
     rb_define_module_function(mGfx, "box", RUBY_METHOD_FUNC(rune_gfx_box), -1);
-    rb_define_module_function(mGfx, "parse_model", RUBY_METHOD_FUNC(rune_gfx_parse_model), 1);
+    rb_define_module_function(mGfx, "parse_model", RUBY_METHOD_FUNC(rune_gfx_parse_model), -1);
+    // 3D-Optimierung: LOD, Sichtbarkeit und Zaehler fuer Skripte/Tests.
+    rb_define_module_function(mGfx, "mesh_lod", RUBY_METHOD_FUNC(rune_gfx_mesh_lod), 3);
+    rb_define_module_function(mGfx, "draw_stats", RUBY_METHOD_FUNC(rune_gfx_draw_stats), 0);
+    rb_define_module_function(mGfx, "visible?", RUBY_METHOD_FUNC(rune_gfx_visible), -1);
     rb_define_module_function(mGfx, "model", RUBY_METHOD_FUNC(rune_gfx_model), -1);
     rb_define_module_function(mGfx, "clear_models", RUBY_METHOD_FUNC(rune_gfx_clear_models), 0);
     rb_define_module_function(mGfx, "texture", RUBY_METHOD_FUNC(rune_gfx_texture), 4);
@@ -1483,6 +1634,11 @@ void register_bindings() {
     rb_define_module_function(mPlayer, "position", RUBY_METHOD_FUNC(rune_player_position), 0);
     rb_define_module_function(mPlayer, "teleport", RUBY_METHOD_FUNC(rune_player_teleport), 3);
     rb_define_module_function(mPlayer, "push_out", RUBY_METHOD_FUNC(rune_player_push_out), 3);
+    // Ingame-RGSS: Bewegung aus dem Script fuehren (WASD-Rueckfall bleibt).
+    rb_define_module_function(mPlayer, "move_input", RUBY_METHOD_FUNC(rune_player_move_input), 3);
+    rb_define_module_function(mPlayer, "clear_input", RUBY_METHOD_FUNC(rune_player_clear_input), 0);
+    rb_define_module_function(mPlayer, "hold_moving=", RUBY_METHOD_FUNC(rune_player_hold_moving), 1);
+    rb_define_module_function(mPlayer, "script_moving?", RUBY_METHOD_FUNC(rune_player_script_moving), 0);
     rb_define_module_function(mPlayer, "on_ground?", RUBY_METHOD_FUNC(rune_player_on_ground), 0);
     rb_define_module_function(mPlayer, "speed=", RUBY_METHOD_FUNC(rune_player_speed_set), 1);
     rb_define_module_function(mPlayer, "jump_speed=", RUBY_METHOD_FUNC(rune_player_jump_set), 1);

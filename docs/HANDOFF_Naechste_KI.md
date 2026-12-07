@@ -4,7 +4,33 @@
 zuerst und vollständig. `ROADMAP.md`, `BACKLOG.md`, `architecture.md` und
 `XP_VERGLEICH.md` sind Nachschlagewerke, keine Lesepflicht.
 
-Stand: Arbeitskopie als ZIP **ohne `.git`** (kein Commit/Push/CI möglich),
+**Neu in dieser Sitzung (Branch `arena/7a6b40d2-game-engine-v2`, noch kein
+Commit): Ingame in 100 % RGSS (B-6), 3D-Optimierung (C14) und der C++-Anteil
+der RGSS-Steuerung.** Kurzfassung:
+
+* `game/engine/rgss_figure.rb`, `xp_ingame_bridge.rb`, `xp_menu_bridge.rb`
+  (neu): Bewegung/Tempo/Sperren aus `Game_Player#update`, ein Karten-Takt über
+  `Game.update_map_step`, Menü/Speichern/Laden/Ende aus `XP::Scene_Menu/Save/
+  Load/End` auf den Projekt-Slots. Kopflos grün: `tools/rgss_ingame_test.rb`
+  (47 Prüfungen, Sabotage-Gegenproben gemacht).
+* `game/main.rb`: Kartenlogik als `Game.karten_schritt`, ein Aufrufweg für
+  Engine- und XP-Takt (`Game.update_map_step`, Frame-Merker), Begegnungen als
+  `Game.begegnung_schritt`, `Game.xp_ingame_activity?` hält `update(dt)` aus
+  dem XP-Takt heraus.
+* `src/gfx/model_optimize.h`, `draw_batch.h`, `draw_cmd.h` (neu) + Renderer:
+  Modell-Aufbereitung, Vertex-Cluster-LOD, Instanz-Zeichnen, Sichtkegel;
+  `Rune::Gfx.parse_model(text, lod_distance, opts)`. Kopflos grün:
+  `tools/model_optimize_test.cpp` (48 Prüfungen, in `build.ps1` **und** CI).
+* `src/world/physics.*`: `push_input`/`hold_moving` — ein Script führt die
+  Bewegung, die Engine rechnet; ohne frischen Eintrag steht der Spieler.
+* Tests: `rgss_ingame_test` und `model_optimize_test` sind in `build.ps1` und
+  `.github/workflows/ci.yml` eingetragen.
+
+**Nächste Schritte:** Windows-Bau + Live-Sichtprüfung (Physik-Gefühl, XP-Fenster,
+LOD-Umschaltung), Modell-Cache (Backlog C14), und die drei offenen Punkte aus
+`docs/BACKLOG.md` „Ingame-RGSS: offene Punkte“.
+
+Älterer Stand: Arbeitskopie als ZIP **ohne `.git`** (kein Commit/Push/CI möglich),
 zuletzt geprüft am 2026-12-03 (nur statische Prüfungen; kein Build). Ausgangsstand war Branch
 `arena/40646a51-game-engine-v2`, Commit `660131b` (mkxp-z-Eintrag, Abschnitt 8);
 B9 war dort fertig, CI 4/4 grün. In dieser Kopie sind zusätzlich **P1 3.1**

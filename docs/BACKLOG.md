@@ -27,6 +27,42 @@ erledigt, der Splat-Weichübergang seit B7).
 ---
 
 ## Offen
+
+### [Engine] Ingame-RGSS: offene Punkte — offen (B-6)
+- Symptom: Der Ingame-Lauf über die XP-Defaultscripts ist gebaut und kopflos
+  getestet, aber drei Stellen sind noch nicht am echten Fenster belegt.
+- Vermutung/Analyse (je Punkt eigene Ursache):
+  1. **Sichtprüfung fehlt.** `tools/rgss_ingame_test.rb` prüft die Naht mit
+     Attrappen. Ob Tempo-Gefühl (0,9…6,2 m/s), Animationsmuster und
+     Kamera-Nachlauf in 3D stimmen, zeigt erst der Live-Lauf
+     (`docs/WINDOWS_RUBY_LIVE_TEST.md`-Muster, D3D11-WARP-Job).
+  2. **Doppelter Spieler-Takt.** `XP::Scene_Map#update` ruft `$game_player.update`
+     und `Game.update_map_step`. Solange der Main-Fiber (089) läuft, ist das
+     genau ein Takt; fällt der Fiber weg, übernimmt `Game.update(dt)` den
+     Karten-Schritt. Beide Wege sind durch den Frame-Merker
+     (`@map_step_stamp`) getrennt, aber ein echter Mischbetrieb
+     (Fiber stirbt mitten im Frame) ist nicht getestet.
+  3. **Bewusst abweichend:** `XP::Game_Event`-Trigger (Kachelgleichheit in 022)
+     laufen nicht, weil 3D keine Kacheln hat — Auslöser kommen aus der
+     Engine (A10). Ein Projekt-Script, das `$game_player.check_event_trigger_*`
+     erwartet, findet dort nichts.
+- Betroffene Stellen: `game/engine/xp_ingame_bridge.rb`,
+  `game/engine/xp_menu_bridge.rb`, `game/main.rb` (`update_map_step`,
+  `xp_ingame_activity?`), `src/world/physics.cpp` (`push_input`).
+- Gefunden in: B-6 (Ingame in 100 % RGSS).
+
+### [Grafik] 3D-Optimierung: noch kein Modell-Cache — offen (C14)
+- Symptom: `Renderer::clear_meshes` wirft bei jedem Kartenwechsel alle Meshes
+  weg (auch die der Engine-Prefabs, die sich nicht ändern) und lädt sie neu.
+- Vermutung/Analyse: Meshes sind an den GPU-Puffer gebunden; ein Cache müsste
+  über `set_mesh_lod`/`add_model` einen Schlüssel (Datei + Optionen) und einen
+  Besitzzähler bekommen. Ohne Cache ist der Kartenwechsel sichtbar langsamer.
+  Ebenfalls offen: LOD-Distanz automatisch aus Modellgröße + Bildschirmhöhe,
+  Occlusion-Culling.
+- Betroffene Stellen: `src/gfx/renderer.cpp` (`clear_meshes`, `add_model`),
+  `src/gfx/model_optimize.h`.
+- Gefunden in: C14.
+
 ### [Editor] Diskriminierte Unions für MoveStep/ForceAction/Targets — offen (A7)
 - Symptom: MoveStep, ForceAction und die Ziel-Angaben (Targets) zeigen weiter
   alle Felder gleichzeitig statt nur die der gewählten Variante.
