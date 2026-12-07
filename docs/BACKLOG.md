@@ -2137,3 +2137,23 @@ erledigt, der Splat-Weichübergang seit B7).
   (lazy beim ersten Titel/Spielstart).
 - Betroffene Stellen: `game/engine/sounds.rb`, `game/engine/textures.rb`,
   `game/editor/boot.rb`, `tools/sound_test.rb`, `tools/texture_gen_test.rb`.
+
+### [Editor] Karten-Optik „look": noch kein Formularfeld — offen (Ausbau, Etappe B-Optik)
+
+- Was: Der `look`-Block einer Karte (Bloom/Vignette/Farbe/AO/SMAA/Tiefe,
+  Presets in `game/engine/map_look.rb`) wirkt im Spiel, ist im Menü
+  abschaltbar und überlebt Editor-Speichern - aber F2 hat dafür noch keine
+  Bedienung. Kartenautorinnen müssen den Block derzeit von Hand in die
+  Kartendatei schreiben.
+- Nächster Schritt: Reiter „Optik" in `src/editor/map_props_form.h` mit
+  Preset-Auswahl + Reglern (Muster: Reiter „Himmel & Licht", Etappe 36);
+  Vorschau über `terrain_preview.h`. Feldkatalog weiterhin NUR aus
+  `MapLook::FELDER` ableiten, sonst entsteht ein zweiter Katalog.
+- Kleiner Zusatz: Die Post-Kette läuft über ein HDR-Ziel; auf sehr alten
+  GPUs/WARP kostet Bloom messbar Bildrate. `look_off` in `system.json` ist
+  die Notbremse - ein Hinweis im Log wäre hilfreich, wenn die Bildrate
+  dauerhaft unter ~30 fps liegt.
+- Betroffene Stellen: `game/engine/map_look.rb`, `game/main.rb`
+  (`apply_map_look`, Menüpunkt „Bild-Effekte"), `game/engine/mapcheck.rb`,
+  `src/editor/map_props_form.h`, `tools/map_look_test.rb`,
+  `tools/sync_test.rb`, `tools/editor_workflow_test.cpp`.

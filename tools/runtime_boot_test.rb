@@ -50,6 +50,13 @@ module Rune
     def self.sun(*_args); end
     def self.fog(*_args); end
     def self.clear_color=(_color); end
+    # B-Optik: Post-Kette der Karte (nur merken, kein D3D).
+    class << self
+      attr_accessor :post
+    end
+    def self.post=(v)
+      @post = v
+    end
   end
 
   module Physics
@@ -303,6 +310,35 @@ if ARGV[0] == '--playtest-child'
         Game.start_project(OTHER_PROJECT)
         Game.map_id == 'b_start' && Game.map['name'] == 'Projekt B'
       end
+      # B-Optik: "look" der Karte landet als Post-Einstellung im Renderer,
+      # das Menü kann sie abschalten und wieder anmachen (Wahl in system.json).
+      # Der vorige Check endet in Projekt B - erst zurück nach A binden.
+      check('Karten-Optik: look der Karte wird angewendet') do
+        Game.start_project(PLAYTEST_PROJECT)
+        Game.change_map(PLAYTEST_MAP)
+        Game.map['look'].is_a?(Hash) &&
+          Rune::Gfx.post.is_a?(Hash) && Rune::Gfx.post['bloom'] == true
+      end
+      check('Karten-Optik: Karte ohne look schaltet die Effekte ab') do
+        Game.change_map('start')
+        Game.map['look'].nil? && Rune::Gfx.post.nil?
+      end
+      check('Karten-Optik: Menü schaltet die Effekte ab und wieder an') do
+        Game.set_look_aus(true)
+        aus = Rune::Gfx.post.nil?
+        Game.set_look_aus(false)
+        aus && Rune::Gfx.post.is_a?(Hash) && !Game.look_aus?
+      end
+      check('Karten-Optik: Einstellung steht in system.json (überlebt F5)') do
+        path = File.join(Project.data_path(PLAYTEST_PROJECT), 'system.json')
+        Game.set_look_aus(true)
+        gespeichert = JSON.parse(File.read(path, encoding: 'UTF-8'))['look_off'] == true
+        load File.join(root, 'game', 'main.rb')
+        beladen = Game.look_aus?
+        Game.set_look_aus(false)
+        gespeichert && beladen &&
+          JSON.parse(File.read(path, encoding: 'UTF-8'))['look_off'] == false
+      end
       check('kein Fehler im Laufzeit-Log') { Rune::Log.errors.empty? }
     when 'project_spawn', 'project_spawn_plain', 'project_spawn_other'
       expected_map = scenario == 'project_spawn_other' ? 'andere' : 'start'
@@ -344,6 +380,36 @@ if ARGV[0] == '--playtest-child'
         ensure
           File.binwrite(path, before)
         end
+      end
+      check('kein Fehler im Laufzeit-Log') { Rune::Log.errors.empty? }
+    when 'dorf_look'
+      # Der echte Demo-Start (Welt01, look = lebendig): Post-Kette an, Menü-
+      # Abschaltung aus/an, und die Wahl landet in system.json.
+      check('Demo-Projekt startet im Spiel') do
+        Game.instance_variable_get(:@mode) == :game && Game.map_id == 'welt01'
+      end
+      check('look der Demo-Karte ergibt eine Post-Einstellung') do
+        Game.map['look'].is_a?(Hash) && Rune::Gfx.post.is_a?(Hash) &&
+          Rune::Gfx.post['bloom'] == true && Rune::Gfx.post['color'] == true &&
+          Rune::Gfx.post.key?('saturation')
+      end
+      check('Abschalten setzt die Post-Kette auf nil') do
+        Game.set_look_aus(true) == false && Rune::Gfx.post.nil? && Game.look_aus?
+      end
+      check('Einschalten stellt dieselbe Optik wieder her') do
+        vorher = { 'bloom' => true, 'color' => true }
+        wieder = Game.set_look_aus(false) && Rune::Gfx.post
+        wieder.is_a?(Hash) && vorher.all? { |k, v| wieder[k] == v }
+      end
+      check('Wahl steht dauerhaft in system.json (nicht im Spielstand)') do
+        Game.set_look_aus(true)
+        sys = JSON.parse(File.read(File.join(Project.data_path('dorf'), 'system.json'),
+                                   encoding: 'UTF-8'))
+        gesetzt = sys['look_off'] == true
+        Game.set_look_aus(false)
+        nachher = JSON.parse(File.read(File.join(Project.data_path('dorf'), 'system.json'),
+                                      encoding: 'UTF-8'))
+        gesetzt && nachher['look_off'] == false
       end
       check('kein Fehler im Laufzeit-Log') { Rune::Log.errors.empty? }
     when 'battle_save'
@@ -751,7 +817,9 @@ Dir.mktmpdir('rune-laufzeit-') do |root|
              'events' => [{ 'id' => 1, 'name' => 'Prüf-Event', 'x' => 3, 'z' => 4,
                             'trigger' => 'action', 'commands' => [] }],
              'start' => { 'x' => 13, 'z' => -7, 'yaw' => 0.5 },
-             'encounters' => { 'troops' => ['waldweg'], 'steps' => 8 } }
+             'encounters' => { 'troops' => ['waldweg'], 'steps' => 8 },
+             # B-Optik: die Karte beschreibt ihr Bild selbst.
+             'look' => { 'preset' => 'lebendig' } }
   write_json.call(File.join(a_data, 'system.json'), { 'name' => 'A', 'start' => { 'map' => 'start' } })
   write_json.call(File.join(a_data, 'maps', 'start.json'), standard)
   write_json.call(File.join(a_data, 'maps', PLAYTEST_MAP + '.JSON'), chosen)
@@ -820,6 +888,17 @@ Dir.mktmpdir('rune-laufzeit-') do |root|
     check('mehrdeutige Endungen starten keine zufällige Karte') { ok }
     puts "#{out}#{err}" unless ok
   end
+
+  # B-Optik im echten Spiel (Torwächter): Das Projekt "dorf" trägt auf beiden
+  # Karten {"preset": "lebendig"}. Hier wird nur geprüft, dass der Block bis
+  # zur Post-Einstellung durchkommt und die Abschaltung greift - das Bild
+  # selbst braucht D3D (Windows-Job/manuell).
+  env = playtest_env.call('dorf', nil)
+  out, err, status = Open3.capture3(env, RbConfig.ruby, '-EUTF-8', File.expand_path(__FILE__),
+                                    '--playtest-child', root, 'dorf_look')
+  ok = status.success? && out.include?('PLAYTEST-KIND OK (0 Fehler)')
+  check('Demo-Karte dorf: Karten-Optik wirkt im echten Start') { ok }
+  puts "#{out}#{err}" unless ok
 end
 
 puts($fail.zero? ? 'RUNTIME-BOOT-TEST OK (0 Fehler)' : "RUNTIME-BOOT-TEST FEHLGESCHLAGEN (#{$fail} Fehler)")

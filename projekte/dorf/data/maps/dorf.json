@@ -915,5 +915,8 @@
   },
   "sky": {
     "time": 12.0
+  },
+  "look": {
+    "preset": "lebendig"
   }
 }

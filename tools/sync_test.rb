@@ -346,5 +346,38 @@ check('Wetter-Partikelgrenze == MapCheck und C++') do
   weather_rb[/MAX_INTENSITY\s*=\s*([\d.]+)/, 1].to_f == MapCheck::WEATHER_MAX_INTENSITY
 end
 
+# B-Optik: Der Feldkatalog für Karten-"look" steht in game/engine/map_look.rb
+# und wird von MapCheck (Prüfung) wie von Game (Anwendung) benutzt. Der Editor
+# hat bewusst KEIN Formularfeld, muss den Block aber erhalten - beides wird
+# hier maschinell bewacht, damit eine spätere Aufräumaktion die Optik nicht
+# still aus jeder Karte entfernt.
+puts '== Karten-Optik (look) =='
+require 'map_look'
+form = File.read(File.join(ROOT, 'src', 'editor', 'map_props_form.h'), encoding: 'utf-8')
+check('look ist im F2-Formular als erhaltenswert dokumentiert') do
+  form.include?('B-Optik') && form.include?('"look"')
+end
+check('look-Felder sind in MapLook definiert (eine Quelle)') do
+  %w[bloom vignette saturation contrast brightness temperature dof].all? do |f|
+    MapLook::FELDER.key?(f)
+  end && MapLook::SCHALTER.sort == %w[ao outline smaa]
+end
+check('MapCheck nutzt MapLook statt eines zweiten Katalogs') do
+  mapcheck = File.read(File.join(ROOT, 'game', 'engine', 'mapcheck.rb'), encoding: 'utf-8')
+  mapcheck.include?("require 'map_look'") && mapcheck.scan('MapLook::FELDER').any?
+end
+check('jede Karte mit look besteht MapCheck fehlerfrei') do
+  Dir[File.join(ROOT, 'projekte', '*', 'data', 'maps', '*.json')].all? do |datei|
+    karte = JSON.parse(File.read(datei, encoding: 'utf-8'))
+    next true unless karte.is_a?(Hash) && karte.key?('look')
+
+    MapCheck.scan(karte, name: File.basename(datei)).none?(&:fehler?)
+  end
+end
+check('Preset-Namen sind im Editor/Backlog dokumentiert') do
+  roadmap = File.read(File.join(ROOT, 'docs', 'ROADMAP.md'), encoding: 'utf-8')
+  MapLook.preset_names.all? { |n| roadmap.include?(n) }
+end
+
 puts($fail.zero? ? 'SYNC-TEST OK (0 Fehler)' : "SYNC-TEST FEHLGESCHLAGEN (#{$fail} Fehler)")
 exit($fail.zero? ? 0 : 1)

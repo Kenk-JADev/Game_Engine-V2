@@ -18,6 +18,7 @@ require 'pictures' unless defined?(Pictures)
 # B5: Boden-Vorlagen aus dem F9-Register Tilesets.
 require 'tilesets' unless defined?(Tilesets)
 require 'playtest' unless defined?(Playtest)   # B8: Playtest-Optionen (F4)
+require 'map_look' unless defined?(MapLook)    # B-Optik: "look" der Karte
 
 module Game
   # ---------------------------------------------------------------- Aufbau
@@ -120,6 +121,71 @@ end
     end
     Rune::Gfx.fog(fog['on'] == true, fog['color'].nil? ? 0xBFD8EC : fog['color'],
                   fog['far'].nil? ? 180.0 : fog['far'])
+    apply_map_look(map['look'])
+  end
+
+  # B-Optik: der optionale "look"-Block der Karte (siehe map_look.rb). Er
+  # schaltet die Post-Kette des Renderers (Bloom/Vignette/Farbe/AO/SMAA) ein,
+  # ohne dass ein Script etwas tun muss - und ohne "look" bleibt das Bild
+  # exakt wie bisher. @look_aus (Menü „Optik aus“) überstimmt die Karte, damit
+  # ein schwacher Rechner das jederzeit abschalten kann.
+  def self.apply_map_look(look)
+    @map_look = look.is_a?(Hash) ? look : nil
+    if @look_aus
+      Rune::Gfx.post = nil if Rune::Gfx.respond_to?(:post=)
+      return false
+    end
+    return false unless defined?(MapLook) && Rune::Gfx.respond_to?(:post=)
+
+    post, warnungen = MapLook.post_settings(@map_look)
+    warnungen.each { |w| Rune::Log.warn("Optik: #{w}") }
+    Rune::Gfx.post = post
+    if post
+      Rune::Log.info("Karten-Optik: #{MapLook.beschreibung(@map_look)}")
+    end
+    !post.nil?
+  end
+
+  # Optik zur Laufzeit an/aus (Menü, Debug, eigenes Script). Ohne Argument
+  # schaltet es um und liefert den neuen Zustand (true = Optik aktiv).
+  def self.look_aus?(wert = nil)
+    @look_aus = wert unless wert.nil?
+    !!@look_aus
+  end
+
+  def self.set_look_aus(aus)
+    @look_aus = aus ? true : false
+    look_einstellung_speichern(@look_aus)
+    apply_map_look(@map_look) if @map
+    !@look_aus
+  end
+
+  def self.toggle_look!
+    set_look_aus(!@look_aus)
+  end
+
+  # B-Optik: Die Abschaltung steht als "look_off" in system.json (Projekt,
+  # nicht Spielstand) - sie überlebt F5 und den Neustart. Fehlt sie, ist die
+  # Optik an (die Karte entscheidet ohnehin, ob sie eine hat).
+  def self.look_einstellung
+    sys = Database.system
+    sys.is_a?(Hash) && sys['look_off'] == true
+  end
+
+  def self.look_einstellung_speichern(aus)
+    return false unless $project_name
+
+    path = File.join(Project.data_path($project_name), 'system.json')
+    return false unless File.exist?(path)
+
+    sys = JSON.parse(File.read(path, encoding: 'UTF-8'))
+    return false unless sys.is_a?(Hash)
+
+    sys['look_off'] = aus ? true : false
+    Project.write_json(path, sys)
+  rescue StandardError => e
+    Rune::Log.warn("Optik-Einstellung nicht gespeichert: #{e.message}")
+    false
   end
 
   # Etappe 35: "sky" der Karte an den Renderer (world::sky_look in C++).
@@ -571,6 +637,7 @@ end
     Database.reset!
     sys = Database.system
     Rune::Window.title = "#{sys['name'] || name} - Rune3D"
+    @look_aus = look_einstellung
     Rune::Log.info("Projekt '#{name}' intern gewählt " \
                    "(#{Database.map_ids.size} Karten)")
     true
@@ -587,6 +654,7 @@ end
     Database.reset!
     sys = Database.system
     Rune::Window.title = "#{sys['name'] || name} - Rune3D"
+    @look_aus = look_einstellung
     @mode = nil
     setup
     Rune::Input.capture = true
@@ -792,6 +860,11 @@ end
       items << { 'label' => label, 'act' => [:load, s], 'off' => info.nil? }
     end
     items << { 'label' => 'Zurück zum Spiel', 'act' => [:resume] }
+    # B-Optik: Bild-Effekte der Karte abschaltbar (schwacher Rechner). Der
+    # Eintrag erscheint nur, wenn die Karte überhaupt eine Optik hat.
+    if @map_look && defined?(MapLook) && !MapLook.post_settings(@map_look).first.nil?
+      items << { 'label' => "Bild-Effekte   #{@look_aus ? 'aus' : 'an'}", 'act' => [:look] }
+    end
     items << { 'label' => 'Zum Titelbildschirm', 'act' => [:title] }
     # A5: Debug-Szene nur im Debugmodus, Ende-Dialog immer.
     items << { 'label' => 'Debug', 'act' => [:debug] } if @debug && defined?(Scene_Debug)
@@ -1040,6 +1113,12 @@ end
       # A5: eigenständige Szene statt Unterfenster - Skripte dürfen sie ersetzen.
       close_menu
       $scene = Scene_Equip.new if defined?(Scene_Equip)
+    when :look
+      an = toggle_look!
+      Rune::Sound.play('klick', 0.5)
+      Rune::Log.info("Bild-Effekte #{an ? 'an' : 'aus'} (Menü)")
+      # Menü offen lassen, damit man den Unterschied direkt sieht; der
+      # Eintrag zeigt den neuen Zustand (Liste wird je Frame neu gebaut).
     when :debug
       close_menu
       $scene = Scene_Debug.new if defined?(Scene_Debug)
@@ -1275,6 +1354,7 @@ end
         Rune::Log.info("Playtest: Projekt '#{sys['name'] || env_project}' " \
                        "direkt geladen (#{Database.map_ids.size} Karten)")
         Rune::Window.title = "#{sys['name'] || env_project} - Rune3D"
+        @look_aus = look_einstellung
         Rune::Input.capture = true
         # B8: "Titelbild zeigen" nimmt den Titelweg (Neues Spiel/Laden),
         # aber im gebundenen Projekt. Ohne die Option bleibt der Direktstart.

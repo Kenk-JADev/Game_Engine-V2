@@ -33,6 +33,7 @@ require 'state'
 require 'save_state' # A9: RGSS-Anteil im Spielstand ($game_system/Screen/Bilder)
 require 'issues'
 require 'mapcheck'   # Etappe 19a: Karten-Daten prüfen (Regeln wie im Editor)
+require 'map_look'   # B-Optik: "look" der Karte -> Post-Kette (Bloom/Vignette/...)
 require 'passage'    # Etappe 19k.3: Passierbarkeit (Block-Zonen + Hindernisse)
 require 'characters' # A7: Spieler/Event/Figur als gemeinsame Adresse (XP 111/122/202)
 require 'operands'   # A7: Helden-/Gegner-/Figurwerte als Operand (XP 122)

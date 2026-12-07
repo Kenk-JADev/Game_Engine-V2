@@ -36,6 +36,7 @@ module Backend
     'map_effects'       => :backend, # Karten-/Bildschirm-Effekte -> 3D
     'map_objects'       => :backend, # Karten-Objekte -> 3D-Knoten
     'mapcheck'          => :backend, # Karten-Daten prüfen (Editor-Regeln)
+    'map_look'          => :backend, # B-Optik: "look" der Karte -> Post-Kette
     'mover'             => :backend, # Bewegungsrouten -> 3D
     'node'              => :backend, # Szenengraph-Knoten (3D)
     'party'             => :backend, # Party-Zustand; XP Game_Party delegiert hierher

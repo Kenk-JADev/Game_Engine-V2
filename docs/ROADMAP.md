@@ -1368,6 +1368,43 @@ wandern (Sinus/Tiefpass in `src/core`), dann verschwindet auch der
 verbleibende Sekundenbruchteil. `scripts.json` bekommt einen gemeinsamen
 Cache, sobald ein Profil zeigt, dass er zählt - heute sind es ~7 ms.
 
+## Karten-Optik „look" (Etappe B-Optik, umgesetzt)
+
+Die 3D-Karte kann seit dieser Etappe ihr **Bild** selbst beschreiben - ohne
+eigenen Shader und ohne Script. Ein optionaler Block in der Kartendatei
+schaltet die vorhandene Post-Kette (`gfx/post_settings.h`) ein:
+
+```json
+"look": { "preset": "lebendig", "bloom": 0.7, "saturation": 1.2 }
+```
+
+* **Ohne `look`** bleibt das Bild exakt wie bisher (Kette aus) - alte Karten,
+  der Editor und der nackte Engine-Start sind nicht betroffen.
+* **Presets** (reine Daten in `game/engine/map_look.rb`): `natuerlich`,
+  `lebendig`, `warm`, `kalt`, `nacht`, `traum`, `film` sowie `aus`/`keine`.
+  Einzelne Felder überschreiben das Preset: `bloom`, `vignette`, `saturation`,
+  `contrast`, `brightness`, `temperature`, `dof` (Zahlen, geklemmt) und
+  `smaa`, `ao`, `outline` (Schalter). Unbekannte Felder, falsche Typen und
+  nicht-endliche Zahlen werden zu **Warnungen** (Log + MapCheck), nie zu einem
+  Abbruch.
+* **Abschaltbar**: Menü → „Bild-Effekte an/aus" (`Game.toggle_look!`); die
+  Wahl steht als `look_off` in `system.json` und überlebt F5/Neustart. Damit
+  kann ein schwacher Rechner die Effekte dauerhaft aus lassen.
+* **Editor-F2** hat dafür bewusst kein Feld, **behält den Block aber** beim
+  Speichern - maschinell bewacht von `tools/editor_workflow_test.cpp`
+  (inkl. Gegenprobe: absichtliches Entfernen muss auffallen) und
+  `tools/sync_test.rb`.
+* **MapCheck** prüft den Block über denselben Feldkatalog (`MapLook::FELDER`),
+  den die Laufzeit benutzt - kein zweiter Katalog.
+* **Demo**: `projekte/dorf` trägt `{"preset": "lebendig"}` auf `dorf` und
+  `welt01`, damit der Unterschied beim F4-Playtest sofort sichtbar ist.
+
+Tests: `tools/map_look_test.rb` (Vertrag, Presets, Klemmen, Warnungen,
+Anwendung auf `Rune::Gfx.post` mit Attrappe), `tools/sync_test.rb`
+(Editor-Erhalt + eine Quelle), `tools/editor_workflow_test.cpp` (F2).
+Noch offen: eigenes Formularfeld in F2 (Preset-Auswahl) und Karten-Vorschau
+im Editor; siehe Backlog.
+
 # Prioritäten-Vorschlag (Reihenfolge)
 
 **Zuerst (Hoch, großer Hebel) — Zielarchitektur A0 verwirklichen:**

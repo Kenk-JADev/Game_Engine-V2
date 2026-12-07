@@ -22,6 +22,7 @@
 #  Kopflos testbar: ruby -I game/engine tools/mapcheck_test.rb
 # ============================================================================
 require 'json'
+require 'map_look'   # B-Optik: Feldkatalog für "look" (eine Quelle)
 
 module MapCheck
   # Schweregrade wie im Editor (issue_report): 1 = Warnung, 2 = Fehler.
@@ -1814,6 +1815,30 @@ module MapCheck
           pruefe_farbe(pano['color'], wo)
         else
           melde(FEHLER, wo, 'ist kein Objekt')
+        end
+      end
+
+      # B-Optik: "look" der Karte. Die Feldliste kommt aus MapLook, damit
+      # Prüfung und Anwendung dieselbe Quelle haben (kein zweiter Katalog).
+      unless (look = map['look']).nil?
+        wo = "#{@karte_name} look"
+        if !look.is_a?(Hash)
+          melde(FEHLER, wo, 'ist kein Objekt')
+        elsif defined?(MapLook)
+          _post, warnungen = MapLook.post_settings(look)
+          warnungen.each { |w| melde(WARNUNG, wo, w) }
+          MapLook::SCHALTER.each do |feld|
+            next unless look.key?(feld) && ![true, false].include?(look[feld]) && !look[feld].nil?
+
+            melde(WARNUNG, wo, "'#{feld}' ist kein Bool; gilt als aus")
+          end
+          MapLook::FELDER.each do |feld, (_ziel, lo, hi)|
+            wert = look[feld]
+            next if wert.nil? || wert == false
+            next if wert.is_a?(Numeric) && wert.to_f.finite? && wert >= lo && wert <= hi
+
+            melde(WARNUNG, wo, "'#{feld}' muss zwischen #{lo} und #{hi} liegen; wird geklemmt")
+          end
         end
       end
 
