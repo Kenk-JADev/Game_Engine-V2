@@ -534,7 +534,9 @@ check('Probe kippt nach dem Block zurueck (Ausnahme inklusive)') do
   rescue RuntimeError
     nil
   end
-  XPMenuBridge.save_probe_active? == false && FileTest.exist?('Save1.rxdata') == false
+  # Save9.rxdata gibt es nirgends - so bleibt der Check auch auf CRuby
+  # gueltig, wo die kaputte Save1.rxdata im Wurzelverzeichnis liegt.
+  XPMenuBridge.save_probe_active? == false && FileTest.exist?('Save9.rxdata') == false
 end
 check('Titel-Eintrag folgt dem Slot: alle leer -> gesperrt') do
   leer = Module.new do
@@ -627,6 +629,25 @@ check('Scene_Load lädt Slot 1 (Save2) und setzt die Karte') do
 end
 
 puts '== 7. Zähler und Schalter =='
+check('XP::Game reicht Unbekanntes an die Engine weiter (Game.scene)') do
+  # Namensraum-Falle: Projekt-Scripts laufen per XP.module_eval, dort gewinnt
+  # XP::Game gegen ::Game. In XP heisst das Engine-Modul aber Game.
+  ::Game.define_singleton_method(:nur_im_test) { 42 } unless ::Game.respond_to?(:nur_im_test)
+  XP::Game.respond_to?(:nur_im_test) && XP::Game.nur_im_test == 42
+end
+check('XP::Game meldet unbekannte Namen weiter als unbekannt') do
+  !XP::Game.respond_to?(:gibt_es_wirklich_nicht) &&
+    (begin
+       XP::Game.gibt_es_wirklich_nicht
+       false
+     rescue NoMethodError
+       true
+     end)
+end
+check('ingame_rgss/ingame_stats bleiben eigene Methoden (kein Durchreichen)') do
+  XP::Game.ingame_rgss? == true && XP::Game.ingame_stats.is_a?(Hash)
+end
+
 stats = XP::Game.ingame_stats
 check('Spieler-Updates werden gezählt') { stats[:player].to_i.positive? }
 check('Bewegungen werden gezählt') { stats[:moves].to_i.positive? }

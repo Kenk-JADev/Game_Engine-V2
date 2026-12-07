@@ -45,6 +45,20 @@ module XP
 
     def self.ingame_rgss? = instance_variable_get(:@ingame_rgss) != false
 
+    # Namensraum-Falle: Projekt-Scripts laufen per XP.module_eval, dort
+    # gewinnt XP::Game gegen ::Game. In XP heisst das Engine-Modul aber
+    # schlicht Game (Game.scene, Game.map, Game.gy ...). Darum reicht XP::Game
+    # alles Unbekannte an ::Game weiter, statt mit NoMethodError zu sterben.
+    def self.method_missing(name, *args, &block)
+      return ::Game.public_send(name, *args, &block) if defined?(::Game) && ::Game.respond_to?(name)
+
+      super
+    end
+
+    def self.respond_to_missing?(name, include_private = false)
+      (defined?(::Game) && ::Game.respond_to?(name)) || super
+    end
+
     def self.ingame_stat(key, delta = 1)
       @stats[key] = (@stats[key] || 0) + delta
       nil
