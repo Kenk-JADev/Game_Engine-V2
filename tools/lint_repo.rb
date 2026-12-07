@@ -200,7 +200,9 @@ if git?
 
   binaer = trackte.select { |p| BINAER_ENDUNGEN.include?(File.extname(p).downcase) }
   if binaer.any?
-    warnung("Binär-Artefakte im Index (gehören nach build/): #{binär.join(', ')}")
+    # Akzente im Variablennamen sind in Ruby erlaubt, aber eine Tippfalle:
+    # CRuby wirft NameError (ruby.wasm übersprang diesen Zweig bisher).
+    warnung("Binär-Artefakte im Index (gehören nach build/): #{binaer.join(', ')}")
   else
     ok('keine Binär-Artefakte im Index')
   end
