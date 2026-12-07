@@ -517,6 +517,54 @@ check('Fenster ueberlebt die fehlende Marshal-Datei (kein EOFError)') do
     w.contents.w == 608 && w.instance_variable_get(:@file_exist) == true
 end
 
+puts '== 5c. Titel-"Fortsetzen" fragt den Slot, nicht Save1.rxdata =='
+
+check('FileTest-Probe nur im Titel aktiv (sonst echtes Dateisystem)') do
+  # Save2.rxdata = Slot 1, im Testprojekt belegt; im Testbaum liegt keine
+  # solche Datei -> im Titel true, ausserhalb false.
+  innen = XPMenuBridge.save_probe { FileTest.exist?('Save2.rxdata') }
+  aussen = FileTest.exist?('Save2.rxdata')
+  # Fremde Namen (Karten, Daten) bleiben immer das echte Dateisystem.
+  fremd = XPMenuBridge.save_probe { FileTest.exist?('game/main.rb') }
+  innen == true && aussen == false && fremd == true
+end
+check('Probe kippt nach dem Block zurueck (Ausnahme inklusive)') do
+  begin
+    XPMenuBridge.save_probe { raise 'kaputt' }
+  rescue RuntimeError
+    nil
+  end
+  XPMenuBridge.save_probe_active? == false && FileTest.exist?('Save1.rxdata') == false
+end
+check('Titel-Eintrag folgt dem Slot: alle leer -> gesperrt') do
+  leer = Module.new do
+    def self.projekt = 'testprojekt'
+    def self.save_exist?(_slot) = false
+    def self::MAX_SLOTS = 4
+  end
+  alt = ::Game_FileSystem
+  Object.send(:remove_const, :Game_FileSystem)
+  Object.const_set(:Game_FileSystem, leer)
+  begin
+    aktiv = XPMenuBridge.save_probe { FileTest.exist?('Save1.rxdata') }
+    aktiv == false
+  ensure
+    Object.send(:remove_const, :Game_FileSystem)
+    Object.const_set(:Game_FileSystem, alt)
+  end
+end
+check('Scene_Title wird umhaengt (prepend durch install!)') do
+  module XP
+    class Scene_Title
+      def main = [:titel]
+    end
+  end
+  XPMenuBridge.install!
+  # Zweiter install! darf nichts doppelt einhaengen.
+  XPMenuBridge.install!
+  XP::Scene_Title.ancestors.count(XPSceneTitleContinue) == 1
+end
+
 check('ohne Spieltaste gibt die Brücke die Bewegung wieder frei') do
   # Wichtig gegen "Spieler läuft nach dem Dialog weiter": hold_moving MUSS
   # zurückgesetzt werden, sobald keine Sperre mehr anliegt.

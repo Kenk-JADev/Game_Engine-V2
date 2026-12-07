@@ -111,6 +111,36 @@ module XPSlot
 end
 
 # ============================================================================
+#  Scene_Title (070): "Fortsetzen" haengt in XP 070 an
+#  `FileTest.exist?("SaveN.rxdata")` (Zeile 49). Liegt eine alte/kaputte
+#  Save1.rxdata im Spielordner, ist der Eintrag aktiv, Enter oeffnet
+#  Scene_Load - und das Marshal-Laden stirbt beim ersten Frame, noch vor der
+#  Karte. In Rune3D ist der Spielstand ein Projekt-Slot, keine Datei; darum
+#  beantwortet "gibt es diese Datei?" waehrend Scene_Title#main der Slot.
+#
+#  Der Haken gilt NUR in diesem Block (Flag), nicht global: alles andere im
+#  Spiel sieht weiter das echte Dateisystem.
+# ============================================================================
+module XPSaveFileProbe
+  def exist?(path)
+    if XPMenuBridge.save_probe_active? && path.to_s =~ /\ASave(\d+)\.rxdata\z/i
+      slot = (Regexp.last_match(1).to_i - 1)
+      return ::Game_FileSystem.save_exist?(slot) if defined?(::Game_FileSystem)
+      return false
+    end
+    super
+  end
+end
+
+module XPSceneTitleContinue
+  # Waehrend XP 070 den Titel aufbaut, zaehlen Projekt-Slots statt Dateien.
+  # Damit stimmen Aktivierung des Eintrags, Cursor und graue Beschriftung.
+  def main
+    XPMenuBridge.save_probe { super }
+  end
+end
+
+# ============================================================================
 #  Scene_Save (078): statt Marshal in "Save1.rxdata" der Engine-Spielstand.
 #  Fenster, Cursor, Sounds und Abbruch bleiben der XP-Code aus 077/078.
 # ============================================================================
@@ -263,6 +293,19 @@ end
 module XPMenuBridge
   module_function
 
+  # Flag fuer die SaveN.rxdata-Probe in Scene_Title (XPSaveFileProbe).
+  def save_probe_active? = @save_probe == true
+
+  # Fuehrt einen Block aus, in dem "gibt es SaveN.rxdata?" den Projekt-Slot
+  # meint. Sicher verschachtelt: der aeussere Zustand wird wiederhergestellt.
+  def save_probe
+    vorher = @save_probe
+    @save_probe = true
+    yield
+  ensure
+    @save_probe = vorher
+  end
+
   def install!
     return false unless defined?(::XP) && defined?(::Game_FileSystem)
 
@@ -279,6 +322,13 @@ module XPMenuBridge
     end
     if ::XP.const_defined?(:Window_SaveFile) && !::XP::Window_SaveFile.ancestors.include?(XPSaveFileWindow)
       ::XP::Window_SaveFile.prepend(XPSaveFileWindow)
+    end
+    if ::XP.const_defined?(:Scene_Title) && !::XP::Scene_Title.ancestors.include?(XPSceneTitleContinue)
+      ::XP::Scene_Title.prepend(XPSceneTitleContinue)
+    end
+    # Die Probe haengt an FileTest - nur einmal und nur, wenn es die Klasse gibt.
+    if defined?(::FileTest) && !::FileTest.singleton_class.ancestors.include?(XPSaveFileProbe)
+      ::FileTest.singleton_class.prepend(XPSaveFileProbe)
     end
     true
   end

@@ -977,3 +977,10 @@ end
 
 require 'xp_interpreter' # B-2: XP::Interpreter-Lader (erweitert XPBoot)
 require 'xp_scenes'      # B-3: XP::Scene_*-Lader + XPSceneBridge (erweitert XPBoot)
+# B-6: Ingame-Bruecken. Sie stehen hier und nicht nur in boot.rb, damit
+# `XPBoot.load!` ueberall denselben Laufzeitbaum hat - auch in Tests, die nur
+# xp_boot laden. Ohne sie liefe XP 045 (Window_SaveFile) ungebremst und
+# `Scene_Title` faende eine kaputte Save1.rxdata im Wurzelverzeichnis.
+require 'rgss_figure'      # Figur (Tempo/Richtung) aus RGSS
+require 'xp_ingame_bridge' # Game_Player/Scene_Map -> Engine-Physik
+require 'xp_menu_bridge'   # Menue/Speichern/Laden aus den XP-Fenstern

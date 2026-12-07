@@ -33,7 +33,7 @@ end
 $LOAD_PATH.unshift(File.join(Rune::ROOT, 'game', 'engine'))
 %w[data state issues party shop name_input combat operands weather fade interpreter
    scripts rgss xp_boot xp_manifest xp_interpreter xp_command_bridge xp_scenes
-   graphics rgss_font].each { |m| require m }
+   xp_menu_bridge graphics rgss_font].each { |m| require m }
 
 $fail = 0
 def check(name)
@@ -46,6 +46,11 @@ rescue StandardError, ScriptError => e
 end
 
 RGSS.setup
+# Wie boot.rb: erst die Bruecke, dann die Szenen. Ohne install! pruefte der
+# Test die rohe XP-Klasse, die eine SaveN.rxdata liest (in CI liegt eine
+# kaputte Save1.rxdata im Wurzelverzeichnis -> EOFError). Getestet werden soll
+# aber der Laufzeitweg mit Bruecke.
+XPMenuBridge.install!
 Database.reset!
 Party.setup(Database.database)
 RGSS.load_data_globals
