@@ -185,9 +185,19 @@ jobs:
       - name: Bauen (Rune3D.exe + RuneEditor.exe)
         shell: pwsh
         run: |
-          try { .\build.ps1 -Clean }
+          $log = Join-Path $env:RUNNER_TEMP 'rune-bau.log'
+          try {
+            .\build.ps1 -Clean *>&1 | Tee-Object -FilePath $log
+          }
           catch {
             Write-Host "::error title=Windows-Bau::$($_.Exception.Message)"
+            # Die eigentliche Compilerzeile steht nur im Log (Artefaktspeicher
+            # ist hier nicht abrufbar). Sie wandert als zweite Annotation mit.
+            $zeilen = Get-Content $log -Tail 20 -ErrorAction SilentlyContinue
+            if ($zeilen) {
+              $text = (($zeilen -join "`n") -replace '%','%25') -replace "`r",'%0D' -replace "`n",'%0A'
+              Write-Host "::error title=Windows-Bau-Auszug::$text"
+            }
             throw
           }
 

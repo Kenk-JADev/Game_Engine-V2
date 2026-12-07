@@ -162,6 +162,29 @@ VSOut vs_transform(VSOut o, VSIn i, float4x4 w, float4 tint, float4 size, float4
     return o;
 }
 
+// 3D-Optimierung: instanzierte Modelle. Statt den Konstantpuffer je Instanz
+// neu zu schreiben, liest der Vertex-Shader Weltmatrix/Groesse/Params aus
+// Slot 0/1 je Instanz-ID; Farbe rechnet der Pixel-Shader mit. Die Nicht-
+// Instanz-Zweige bleiben unverändert (Boxen, Gelände, Schatten zustandslos);
+// gWorld/gColor/gSize/gParams sind dort weiterhin gültig.
+//
+// Die Puffer stehen VOR ihrer ersten Verwendung: fxc/D3DCompile liest
+// Deklarationen nur vorwärts, ein spaeteres cbuffer waere "undefined
+// identifier" (und damit ein Baufehler des ganzen Renderers).
+cbuffer InstanceCB : register(b2)
+{
+    float4x4 gInstWorld[64];
+};
+cbuffer InstanceParamsCB : register(b3)
+{
+    float4   gInstColor[64];
+    float4   gInstSize[64];
+    float4   gInstParams[64];
+};
+
+// Vorwaertsdeklaration ohne Semantik: die Semantik gehoert an die Definition.
+float4 shade_pixel(VSOut i, float4 params, float4 tint);
+
 VSOut VSMain(VSIn i)
 {
     VSOut o;
@@ -178,24 +201,6 @@ VSOut VSMainInst(VSIn i, uint iid : SV_InstanceID)
     // Shader-Quelle). Dadurch wird nur das instanzierte Paar gezogen.
     return o;
 }
-
-// 3D-Optimierung: instanzierte Modelle. Statt den Konstantpuffer je Instanz
-// neu zu schreiben, liest der Vertex-Shader Weltmatrix/Groesse/Params aus
-// Slot 0/1 je Instanz-ID; Farbe rechnet der Pixel-Shader mit. Die Nicht-
-// Instanz-Zweige bleiben unverändert (Boxen, Gelände, Schatten zustandslos);
-// gWorld/gColor/gSize/gParams sind dort weiterhin gültig.
-cbuffer InstanceCB : register(b2)
-{
-    float4x4 gInstWorld[64];
-};
-cbuffer InstanceParamsCB : register(b3)
-{
-    float4   gInstColor[64];
-    float4   gInstSize[64];
-    float4   gInstParams[64];
-};
-
-float4 shade_pixel(VSOut i, float4 params, float4 tint);
 
 float4 PSMain(VSOut i) : SV_TARGET
 {
