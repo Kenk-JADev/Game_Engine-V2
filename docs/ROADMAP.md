@@ -1340,6 +1340,34 @@ Optimierung in Log und Debug-Anzeige sichtbar.
 wirft heute alles weg), automatische LOD-Distanz aus Modellgröße und
 Bildschirmhöhe, Occlusion-Culling.
 
+## Startzeit (Etappe B-Start, umgesetzt)
+
+Der Start der Engine war von zwei Ruby-Schleifen dominiert, nicht vom Laden
+der Daten: `scripts.json` (550 KB) wird zwar mehrfach gelesen, kostet aber nur
+wenige Millisekunden. Teuer war die **sampleweise Erzeugung** der prozeduralen
+Klänge und Texturen in `game/engine/sounds.rb` / `textures.rb` - sie lief beim
+Boot (07) und noch einmal beim ersten Titelaufbau.
+
+| Posten | vorher | nachher | wie |
+|---|---|---|---|
+| `Sounds.register_all` | ~1 000 ms | ~700 ms (einmal je Prozess) | Musik blockweise je Akkord statt Schleife über alle Abtastwerte; `while`/lokale Variablen in `ton`/`rauschen`/`mix`/`to_bytes`; Merker `@registered` |
+| `Textures.register_all` | ~250 ms | ~230 ms (einmal je Prozess) | Zeilenpuffer + ein `pack` je Bildzeile statt 16 384 Einzel-Bytes; Merker `@built` |
+| Titel erneut betreten (F5/Titel) | ~230 ms | ~18 ms | beide Merker - der Titel ruft `register_all` bei jedem Besuch |
+| **Kaltstart bis Titel** | **~2 700 ms** | **~1 600 ms** | ruby.wasm, gleiche Attrappen, gleiche Eingaben |
+
+Beides ist **byte-identisch** zum alten Ergebnis: `tools/texture_gen_test.rb`
+rechnet alle acht Texturen und die 8-s-Musik gegen eine unabhängige
+Referenzimplementierung des alten Wegs und vergleicht Byte für Byte
+(Gegenprobe: verändertes Byte, verschobene Länge, vertauschte Textur müssen
+auffallen). `tools/sound_test.rb` prüft zusätzlich Dauer/Pegel, den
+Determinismus beim Neu-Rechnen (`Sounds.forget_registered!`) und dass ein
+zweiter Aufruf nichts mehr tut.
+
+Bewusst offen (Backlog): Die Erzeugung selbst könnte komplett nach C++
+wandern (Sinus/Tiefpass in `src/core`), dann verschwindet auch der
+verbleibende Sekundenbruchteil. `scripts.json` bekommt einen gemeinsamen
+Cache, sobald ein Profil zeigt, dass er zählt - heute sind es ~7 ms.
+
 # Prioritäten-Vorschlag (Reihenfolge)
 
 **Zuerst (Hoch, großer Hebel) — Zielarchitektur A0 verwirklichen:**

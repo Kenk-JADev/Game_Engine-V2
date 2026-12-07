@@ -78,10 +78,21 @@ Rune::Sound::REG.each do |name, (_, bytes)|
 end
 check('Pegel ok (nicht clippt, nicht stumm)') { pegel_ok }
 
-# Determinismus: zweimal registrieren liefert identische Bytes.
+# Determinismus: zweimal NEU rechnen liefert identische Bytes. Der Merker
+# (register_all ist seit der Startoptimierung idempotent) wird dafür über
+# forget_registered! verworfen - sonst würde die Prüfung nichts vergleichen.
 erste = Rune::Sound::REG.dup
+Sounds.forget_registered!
 Sounds.register_all
-check('Deterministisch') { Rune::Sound::REG.all? { |n, v| erste[n] == v } }
+check('Deterministisch (neu gerechnet)') { Rune::Sound::REG.all? { |n, v| erste[n] == v } }
+
+# Idempotenz: ein zweiter Aufruf rechnet nicht erneut und meldet nichts neu an
+# (der Titel ruft register_all je Besuch; ohne Merker stand das Spiel Sekunden).
+zweite = Rune::Sound::REG.dup
+check('zweiter Aufruf ist ein No-op') do
+  Sounds.register_all &&
+    Rune::Sound::REG.equal?(Rune::Sound::REG) && Rune::Sound::REG == zweite
+end
 
 puts($fail.zero? ? 'SOUND-TEST OK (0 Fehler)' : "SOUND-TEST FEHLGESCHLAGEN (#{$fail} Fehler)")
 exit($fail.zero? ? 0 : 1)

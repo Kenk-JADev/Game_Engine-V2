@@ -32,81 +32,101 @@ module Textures
     v < 0 ? 0 : (v > 255 ? 255 : v)
   end
 
-  # Buffer als Binärstring, Pixel für Pixel RGBA.
-  def self.make(seed)
-    buf = String.new(capacity: SIZE * SIZE * 4, encoding: 'ASCII-8BIT')
-    r = rng(seed)
-    [buf, r]
+  # Zeilenpuffer: 64 Byte je Pixelzeile werden gesammelt und EINMAL als
+  # Binärstring angehängt. Der frühere Weg schrieb 16 384 Einzel-Bytes je
+  # Textur in einen String (buf[i] = ...chr) und war beim Start der teuerste
+  # Teil der Texturen; das Ergebnis ist Byte für Byte dasselbe
+  # (tools/texture_gen_test.rb prüft alle acht gegen eine Referenzrechnung).
+  def self.make(_seed)
+    String.new(capacity: SIZE * SIZE * 4, encoding: 'ASCII-8BIT')
   end
 
-  def self.put(buf, x, y, cr, cg, cb)
-    i = (y * SIZE + x) * 4
-    buf[i]     = clamp8(cr).chr
-    buf[i + 1] = clamp8(cg).chr
-    buf[i + 2] = clamp8(cb).chr
-    buf[i + 3] = 255.chr
+  def self.zeile
+    Array.new(SIZE * 4, 0)
+  end
+
+  # Klemmen und Runden direkt hier statt über clamp8: derselbe Wert, aber je
+  # Pixel vier Methodenaufrufe weniger (8 Texturen x 4096 Pixel).
+  def self.put(buf, x, cr, cg, cb)
+    i = x * 4
+    v = cr.round
+    buf[i] = v < 0 ? 0 : (v > 255 ? 255 : v)
+    v = cg.round
+    buf[i + 1] = v < 0 ? 0 : (v > 255 ? 255 : v)
+    v = cb.round
+    buf[i + 2] = v < 0 ? 0 : (v > 255 ? 255 : v)
+    buf[i + 3] = 255
   end
 
   # ------------------------------------------------------- einzelne Texturen
 
   # Gras: grüne Grundfläche mit Rauschen und vereinzelt helleren Halmen.
   def self.gras
-    buf, r = make(11)
-    SIZE.times do |y|
+    out, r = make(11), rng(11)
+    SIZE.times do
+      buf = zeile
       SIZE.times do |x|
         n = r.call * 2.0 - 1.0
         blade = r.call < 0.04 ? 26 : 0
-        put(buf, x, y, 88 + n * 14 + blade, 124 + n * 16 + blade, 62 + n * 10)
+        put(buf, x, 88 + n * 14 + blade, 124 + n * 16 + blade, 62 + n * 10)
       end
+      out << buf.pack('C*')
     end
-    buf
+    out
   end
 
   # Weg: Erdboden mit dunklen Steinchen.
   def self.weg
-    buf, r = make(22)
-    SIZE.times do |y|
+    out, r = make(22), rng(22)
+    SIZE.times do
+      buf = zeile
       SIZE.times do |x|
         n = r.call * 2.0 - 1.0
         stone = r.call < 0.05 ? -28 : 0
-        put(buf, x, y, 142 + n * 16 + stone, 120 + n * 14 + stone, 90 + n * 12 + stone)
+        put(buf, x, 142 + n * 16 + stone, 120 + n * 14 + stone, 90 + n * 12 + stone)
       end
+      out << buf.pack('C*')
     end
-    buf
+    out
   end
 
   # Wand: heller Verputz mit feinem Rauschen.
   def self.wand
-    buf, r = make(33)
-    SIZE.times do |y|
+    out, r = make(33), rng(33)
+    SIZE.times do
+      buf = zeile
       SIZE.times do |x|
         n = r.call * 2.0 - 1.0
-        put(buf, x, y, 186 + n * 10, 176 + n * 10, 152 + n * 9)
+        put(buf, x, 186 + n * 10, 176 + n * 10, 152 + n * 9)
       end
+      out << buf.pack('C*')
     end
-    buf
+    out
   end
 
   # Dach: Schindelreihen (8 Pixel hoch), jede Reihe leicht versetzt geschattet.
   def self.dach
-    buf, r = make(44)
+    out, r = make(44), rng(44)
     SIZE.times do |y|
+      buf = zeile
       row = y / 8
       shade = [row * 7 % 23, 14].min
       SIZE.times do |x|
         n = r.call * 2.0 - 1.0
         edge = (y % 8 == 0) ? -34 : 0        # dunkle Fuge zwischen den Reihen
-        put(buf, x, y, 148 + n * 12 - shade + edge, 66 + n * 10 - shade / 2 + edge,
+        put(buf, x, 148 + n * 12 - shade + edge, 66 + n * 10 - shade / 2 + edge,
             50 + n * 8 - shade / 2 + edge)
       end
+      out << buf.pack('C*')
     end
-    buf
+    out
   end
 
   # Holz: vier vertikale Bretter mit Maserungsstreifen.
   def self.holz
-    buf, r = make(55)
+    out, r = make(55), rng(55)
     SIZE.times do |y|
+      buf = zeile
       SIZE.times do |x|
         plank = x / 16
         base = [0, 8, -10, 4][plank]
@@ -114,51 +134,58 @@ module Textures
         streak = r.call < 0.06 ? -14 : 0
         gap = (x % 16 == 0) ? -36 : 0          # Fuge zwischen den Brettern
         n = r.call * 2.0 - 1.0
-        put(buf, x, y, 112 + base + n * 8 + grain + streak + gap,
+        put(buf, x, 112 + base + n * 8 + grain + streak + gap,
             76 + base * 0.7 + n * 7 + grain / 2 + streak + gap,
             48 + base * 0.5 + n * 6 + grain / 2 + streak + gap)
       end
+      out << buf.pack('C*')
     end
-    buf
+    out
   end
 
   # Laub: dunkles Blattgrün mit fleckigen hellen Stellen.
   def self.laub
-    buf, r = make(66)
-    SIZE.times do |y|
+    out, r = make(66), rng(66)
+    SIZE.times do
+      buf = zeile
       SIZE.times do |x|
         n = r.call * 2.0 - 1.0
         blob = r.call < 0.08 ? 20 : 0
-        put(buf, x, y, 47 + n * 10 + blob, 108 + n * 14 + blob, 54 + n * 10 + blob / 2)
+        put(buf, x, 47 + n * 10 + blob, 108 + n * 14 + blob, 54 + n * 10 + blob / 2)
       end
+      out << buf.pack('C*')
     end
-    buf
+    out
   end
 
   # Rinde: braune vertikale Streifen (Stamm).
   def self.rinde
-    buf, r = make(77)
+    out, r = make(77), rng(77)
     SIZE.times do |y|
+      buf = zeile
       SIZE.times do |x|
         streak = ((x * 5 + (y / 6) * 3) % 17 == 0) ? -24 : 0
         n = r.call * 2.0 - 1.0
-        put(buf, x, y, 92 + n * 10 + streak, 66 + n * 8 + streak / 2, 48 + n * 7 + streak / 2)
+        put(buf, x, 92 + n * 10 + streak, 66 + n * 8 + streak / 2, 48 + n * 7 + streak / 2)
       end
+      out << buf.pack('C*')
     end
-    buf
+    out
   end
 
   # Fels: grau mit hellen/dunklen Flecken.
   def self.fels
-    buf, r = make(88)
-    SIZE.times do |y|
+    out, r = make(88), rng(88)
+    SIZE.times do
+      buf = zeile
       SIZE.times do |x|
         n = r.call * 2.0 - 1.0
         blob = r.call < 0.07 ? (r.call < 0.035 ? -26 : 22) : 0
-        put(buf, x, y, 124 + n * 12 + blob, 122 + n * 12 + blob, 116 + n * 11 + blob)
+        put(buf, x, 124 + n * 12 + blob, 122 + n * 12 + blob, 116 + n * 11 + blob)
       end
+      out << buf.pack('C*')
     end
-    buf
+    out
   end
 
   # ------------------------------------------------------------ Anmeldung
@@ -176,11 +203,21 @@ module Textures
 
   # Alle Texturen an die Engine reichen. Bei F5 erneut aufgerufen; der
   # Renderer verwendet vorhandene Namens-Slots und unveränderte Pixel wieder.
+  #
+  # Die Bytes werden nur EINMAL je Prozess gerechnet und dann wiederverwendet:
+  # die Erzeugung ist deterministisch und hängt an keinem Projekt, und der
+  # Titel-Bildschirm ruft register_all bereits beim ersten Betreten auf -
+  # ohne den Merker rechnete jeder Titelbesuch/F5 die acht Texturen neu.
   def self.register_all
     LIST.each do |name, maker|
-      Rune::Gfx.texture(name, SIZE, SIZE, maker.call)
+      Rune::Gfx.texture(name, SIZE, SIZE, (@built ||= {})[name] ||= maker.call)
     end
     true
+  end
+
+  # Nur für Werkzeuge/Tests: Merker der erzeugten Bytes verwerfen.
+  def self.forget_built!
+    @built = nil
   end
 
   MAX_DIMENSION = 4096

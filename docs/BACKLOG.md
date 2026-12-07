@@ -2119,3 +2119,21 @@ erledigt, der Splat-Weichübergang seit B7).
 ### [Engine] Mal-Werkzeug radierte nicht im Live-Test — erledigt (18e)
 - Ursache: MK_SHIFT = 0x4 (nicht 0x8 — 0x8 ist Strg).
 - Behoben in: Etappe 18e.
+
+### [Engine] Startzeit: prozedurale Klänge/Texturen rechnet Ruby — offen (Ausbau, Etappe B-Start)
+
+- Symptom: Der Kaltstart bis zum Titel dauerte ~2,7 s (ruby.wasm, gleiche
+  Attrappen). Profil: `Sounds.register_all` ~1 000 ms (`musik` allein ~500 ms
+  für 8 s bei 11 025 Hz), `Textures.register_all` ~250 ms - nicht das Laden
+  der Daten (`scripts.json` 550 KB: ~7 ms).
+- Stand: sampleweise Schleifen auf `while`/lokale Variablen umgestellt, Musik
+  blockweise je Akkord, Zeilenpuffer für Texturen, Merker je Prozess
+  (`@registered`/`@built`). Kaltstart ~1,6 s, Titel erneut ~18 ms statt
+  ~230 ms; alles byte-identisch (`tools/texture_gen_test.rb`). Siehe ROADMAP
+  „Startzeit“.
+- Offen: die Synthese ganz nach C++ ziehen (Sinus/Tiefpass/Puffer in
+  `src/core`, Ruby reicht nur Parameter) - dann fällt der Rest weg. Ebenso
+  prüfen, ob die Sounds überhaupt vor dem ersten `play` gebraucht werden
+  (lazy beim ersten Titel/Spielstart).
+- Betroffene Stellen: `game/engine/sounds.rb`, `game/engine/textures.rb`,
+  `game/editor/boot.rb`, `tools/sound_test.rb`, `tools/texture_gen_test.rb`.
