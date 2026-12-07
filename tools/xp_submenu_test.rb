@@ -244,8 +244,16 @@ check('Window_PlayTime/Gold/Steps zeichnen ihre Werte') do
     !gezeichnet { XP::Window_Steps.new }.empty?
 end
 check('Window_SaveFile und Window_BattleStatus laufen ohne Fehler') do
+  # B-6: das Fenster liest KEINE Marshal-Datei mehr (das warf in CI
+  # EOFError, weil dort keine SaveN.rxdata liegt) - es zeigt den Projekt-Slot.
   !gezeichnet { XP::Window_SaveFile.new(0, 'saves/Save01.rxdata') }.empty? &&
     !gezeichnet { XP::Window_BattleStatus.new }.empty?
+end
+check('Window_SaveFile ueberlebt eine fehlende/defekte Altdatiei') do
+  # Alte XP-Projekte koennen eine kaputte Save1.rxdata mitbringen; ein
+  # unlesbarer Slot darf das Fenster nicht abstuerzen lassen.
+  gezeichnet { XP::Window_SaveFile.new(1, 'Save1.rxdata') }
+  true
 end
 
 puts '== Laden mit Waffen/Rüstungen über die XP-Szene =='

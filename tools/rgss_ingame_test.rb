@@ -452,15 +452,69 @@ check('belegter Slot: Nummer, Zeit, Datum') do
 end
 check('leerer Slot: nur die Nummer') { XPSaveSlotText.zeilen(nil, 0) == ['Datei1'] }
 check('Fensterklasse wird überschrieben (prepend)') do
+  # Attrappe wie XP 045: Window_SaveFile ERBT von Window_Base und liest im
+  # Konstruktor die Marshal-Datei. Die Attrappe wirft dabei EOFError - genau
+  # der Fehler aus der CI ('089 - Main' starb an einer kaputten Save1.rxdata).
   module XP
-    class Window_SaveFile
-      attr_reader :file_index
-      def initialize(_i, _f); end
+    class Window_Base
+      def initialize(x, y, w, h)
+        @x = x
+        @y = y
+        @w = w
+        @h = h
+      end
+      def width = @w
+      def height = @h
+      def contents = @contents
+      def contents=(b)
+        @contents = b
+      end
+      def normal_color = :normal
+    end
+
+    class Window_SaveFile < Window_Base
+      def initialize(_i, _f)
+        Marshal.load('')
+      end
       def refresh; end
     end
   end
   XPMenuBridge.install!
   XP::Window_SaveFile.ancestors.include?(XPSaveFileWindow)
+end
+
+check('Fenster ueberlebt die fehlende Marshal-Datei (kein EOFError)') do
+  # Beweis, dass die Brücke den XP-Konstruktor gar nicht erst aufruft: die
+  # Attrappe oben würde werfen. Erwartet werden XPs Maße und der Slot-Index.
+  class Bitmap
+    attr_reader :w, :h
+    def initialize(w, h)
+      @w = w
+      @h = h
+    end
+    def clear; end
+    def draw_text(*_a); end
+    # ::Rect, weil die Attrappe IM Namensraum Bitmap steht.
+    def text_size(t) = ::Rect.new(0, 0, t.to_s.length * 8, 16)
+    def font = (@font ||= Font.new)
+  end
+  class Font
+    attr_accessor :color
+  end
+  class Rect
+    attr_accessor :width, :height
+    def initialize(x = 0, y = 0, w = 0, h = 0)
+      @x = x
+      @y = y
+      @width = w
+      @height = h
+    end
+  end
+  # Slot 1 ist im Testprojekt belegt (siehe 5a) - das Fenster muss das aus
+  # Game_FileSystem zeigen, obwohl es die Datei nicht liest.
+  w = XP::Window_SaveFile.new(1, 'Save2.rxdata')
+  w.instance_variable_get(:@file_index) == 1 && w.width == 640 &&
+    w.contents.w == 608 && w.instance_variable_get(:@file_exist) == true
 end
 
 check('ohne Spieltaste gibt die Brücke die Bewegung wieder frei') do

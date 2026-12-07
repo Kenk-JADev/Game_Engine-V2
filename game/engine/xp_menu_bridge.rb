@@ -196,15 +196,33 @@ module XPSaveSlotText
 end
 
 module XPSaveFileWindow
-  # Nach dem XP-Initialisieren (das ohne Marshal-Dateien leer bleibt) die
-  # Slot-Daten setzen und neu zeichnen. Kein Marshal, keine Datei.
+  # XP 045 liest im Konstruktor `Save<N>.rxdata` per Marshal.load. In einem
+  # Rune3D-Projekt gibt es solche Dateien nicht (oder nur eine kaputte alte):
+  # `super` würde also eine EOFError/TypeError werfen und den Ladebildschirm
+  # mitreißen. Darum wird das Fenster hier selbst gebaut - mit denselben
+  # Maßen und Feldern wie XP 045, aber ohne Datei. Das übernimmt der
+  # Initialisierer der direkten Oberklasse (bei XP: Window_Base); einen
+  # fremden Aufbau erkennen wir am fehlenden Window_Base und fallen auf den
+  # XP-Weg zurück.
   def initialize(file_index, filename)
-    super
-    return unless defined?(::Game_FileSystem)
+    basis = if defined?(::XP::Window_Base) && self.class.superclass <= ::XP::Window_Base
+              self.class.superclass.instance_method(:initialize)
+            end
+    return super unless basis && defined?(::Bitmap)
 
-    @engine_info = ::Game_FileSystem.save_info(file_index)
+    basis.bind(self).call(0, 64 + (file_index.to_i % 4) * 104, 640, 104)
+    self.contents = ::Bitmap.new(width - 32, height - 32)
+    @file_index = file_index
+    @filename = filename
+    @time_stamp = Time.at(0)
+    @engine_info = defined?(::Game_FileSystem) ? ::Game_FileSystem.save_info(file_index) : nil
     @file_exist = !@engine_info.nil?
+    @selected = false
     refresh
+  rescue StandardError => e
+    Rune::Log.warn("Speicherfenster #{file_index}: #{e.class}: #{e.message}")
+    @engine_info = nil
+    @file_exist = false
   end
 
   # XP zeichnet "File1" plus Zeit/Datum; ohne Marshal-Daten zeichnen wir
