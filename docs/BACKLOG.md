@@ -27,6 +27,42 @@ erledigt, der Splat-Weichübergang seit B7).
 ---
 
 ## Offen
+
+### [Engine] Ingame-RGSS: offene Punkte — offen (B-6)
+- Symptom: Der Ingame-Lauf über die XP-Defaultscripts ist gebaut und kopflos
+  getestet, aber drei Stellen sind noch nicht am echten Fenster belegt.
+- Vermutung/Analyse (je Punkt eigene Ursache):
+  1. **Sichtprüfung fehlt.** `tools/rgss_ingame_test.rb` prüft die Naht mit
+     Attrappen. Ob Tempo-Gefühl (0,9…6,2 m/s), Animationsmuster und
+     Kamera-Nachlauf in 3D stimmen, zeigt erst der Live-Lauf
+     (`docs/WINDOWS_RUBY_LIVE_TEST.md`-Muster, D3D11-WARP-Job).
+  2. **Doppelter Spieler-Takt.** `XP::Scene_Map#update` ruft `$game_player.update`
+     und `Game.update_map_step`. Solange der Main-Fiber (089) läuft, ist das
+     genau ein Takt; fällt der Fiber weg, übernimmt `Game.update(dt)` den
+     Karten-Schritt. Beide Wege sind durch den Frame-Merker
+     (`@map_step_stamp`) getrennt, aber ein echter Mischbetrieb
+     (Fiber stirbt mitten im Frame) ist nicht getestet.
+  3. **Bewusst abweichend:** `XP::Game_Event`-Trigger (Kachelgleichheit in 022)
+     laufen nicht, weil 3D keine Kacheln hat — Auslöser kommen aus der
+     Engine (A10). Ein Projekt-Script, das `$game_player.check_event_trigger_*`
+     erwartet, findet dort nichts.
+- Betroffene Stellen: `game/engine/xp_ingame_bridge.rb`,
+  `game/engine/xp_menu_bridge.rb`, `game/main.rb` (`update_map_step`,
+  `xp_ingame_activity?`), `src/world/physics.cpp` (`push_input`).
+- Gefunden in: B-6 (Ingame in 100 % RGSS).
+
+### [Grafik] 3D-Optimierung: noch kein Modell-Cache — offen (C14)
+- Symptom: `Renderer::clear_meshes` wirft bei jedem Kartenwechsel alle Meshes
+  weg (auch die der Engine-Prefabs, die sich nicht ändern) und lädt sie neu.
+- Vermutung/Analyse: Meshes sind an den GPU-Puffer gebunden; ein Cache müsste
+  über `set_mesh_lod`/`add_model` einen Schlüssel (Datei + Optionen) und einen
+  Besitzzähler bekommen. Ohne Cache ist der Kartenwechsel sichtbar langsamer.
+  Ebenfalls offen: LOD-Distanz automatisch aus Modellgröße + Bildschirmhöhe,
+  Occlusion-Culling.
+- Betroffene Stellen: `src/gfx/renderer.cpp` (`clear_meshes`, `add_model`),
+  `src/gfx/model_optimize.h`.
+- Gefunden in: C14.
+
 ### [Editor] Diskriminierte Unions für MoveStep/ForceAction/Targets — offen (A7)
 - Symptom: MoveStep, ForceAction und die Ziel-Angaben (Targets) zeigen weiter
   alle Felder gleichzeitig statt nur die der gewählten Variante.
@@ -544,6 +580,30 @@ erledigt, der Splat-Weichübergang seit B7).
 - Gefunden in: Runde 12 (Y4-Nachgang).
 
 ## Erledigt
+
+### [CI] Speicherfenster/Titel lasen echte Marshal-Dateien — erledigt (B-6)
+- Symptom: Der Ruby-Engine-Job war auf CRuby rot („82 OK, 5 fehlgeschlagen“),
+  ruby.wasm aber grün; gemeldet wurden `EOFError` in `Window_SaveFile`, im
+  Main-Script `089 - Main` und in vier Fiber-Checks.
+- Ursache (zwei Stellen, gleiche Wurzel): XP 045 liest im Konstruktor
+  `Save1.rxdata` per `Marshal.load`, XP 070 entscheidet „Fortsetzen“ über
+  `FileTest.exist?("Save1.rxdata")`. Im Repo liegt seit `2019f4d` eine 28 Byte
+  große, abgebrochene `Save1.rxdata`; ruby.wasm hat kein Dateisystem und sah
+  das Problem nie.
+- Fix: `XPSaveFileWindow` baut das Fenster selbst (Initialisierer der direkten
+  Oberklasse, Maße/Felder wie XP 045, Slot-Info aus `Game_FileSystem`);
+  während `XP::Scene_Title#main` beantwortet eine `FileTest`-Probe die Frage
+  „gibt es `SaveN.rxdata`?“ aus den Projekt-Slots (nur in diesem Block, per
+  Flag). Zusätzlich `XP::Game.method_missing` → `::Game` (Projekt-Scripts
+  laufen im XP-Namensraum).
+- Tests: `tools/rgss_ingame_test.rb` (Attrappe erbt wie XP von `Window_Base`
+  und wirft absichtlich `EOFError`; neuer Abschnitt 5c für die Titel-Probe),
+  `tools/xp_submenu_test.rb` (kaputte `Save1.rxdata`).
+- Betroffene Stellen: `game/engine/xp_menu_bridge.rb`,
+  `game/engine/xp_ingame_bridge.rb`, `game/engine/xp_boot.rb`.
+- Gefunden in: B-6 (CI-Lauf 47841619961), behoben mit `7d718c7`, `339d7f3`,
+  `bdad829`.
+
 ### [Editor] Hilfe-Fenster ließ sich ziehen, aber der Inhalt blieb stehen — erledigt (P1 3.1)
 - Symptom: Das Hilfe-Fenster hat `WS_THICKFRAME`, `help_proc` behandelte aber
   kein `WM_SIZE`. Ziehen am Rand vergrößerte nur den Rahmen; die Inhalte
@@ -2059,3 +2119,41 @@ erledigt, der Splat-Weichübergang seit B7).
 ### [Engine] Mal-Werkzeug radierte nicht im Live-Test — erledigt (18e)
 - Ursache: MK_SHIFT = 0x4 (nicht 0x8 — 0x8 ist Strg).
 - Behoben in: Etappe 18e.
+
+### [Engine] Startzeit: prozedurale Klänge/Texturen rechnet Ruby — offen (Ausbau, Etappe B-Start)
+
+- Symptom: Der Kaltstart bis zum Titel dauerte ~2,7 s (ruby.wasm, gleiche
+  Attrappen). Profil: `Sounds.register_all` ~1 000 ms (`musik` allein ~500 ms
+  für 8 s bei 11 025 Hz), `Textures.register_all` ~250 ms - nicht das Laden
+  der Daten (`scripts.json` 550 KB: ~7 ms).
+- Stand: sampleweise Schleifen auf `while`/lokale Variablen umgestellt, Musik
+  blockweise je Akkord, Zeilenpuffer für Texturen, Merker je Prozess
+  (`@registered`/`@built`). Kaltstart ~1,6 s, Titel erneut ~18 ms statt
+  ~230 ms; alles byte-identisch (`tools/texture_gen_test.rb`). Siehe ROADMAP
+  „Startzeit“.
+- Offen: die Synthese ganz nach C++ ziehen (Sinus/Tiefpass/Puffer in
+  `src/core`, Ruby reicht nur Parameter) - dann fällt der Rest weg. Ebenso
+  prüfen, ob die Sounds überhaupt vor dem ersten `play` gebraucht werden
+  (lazy beim ersten Titel/Spielstart).
+- Betroffene Stellen: `game/engine/sounds.rb`, `game/engine/textures.rb`,
+  `game/editor/boot.rb`, `tools/sound_test.rb`, `tools/texture_gen_test.rb`.
+
+### [Editor] Karten-Optik „look": noch kein Formularfeld — offen (Ausbau, Etappe B-Optik)
+
+- Was: Der `look`-Block einer Karte (Bloom/Vignette/Farbe/AO/SMAA/Tiefe,
+  Presets in `game/engine/map_look.rb`) wirkt im Spiel, ist im Menü
+  abschaltbar und überlebt Editor-Speichern - aber F2 hat dafür noch keine
+  Bedienung. Kartenautorinnen müssen den Block derzeit von Hand in die
+  Kartendatei schreiben.
+- Nächster Schritt: Reiter „Optik" in `src/editor/map_props_form.h` mit
+  Preset-Auswahl + Reglern (Muster: Reiter „Himmel & Licht", Etappe 36);
+  Vorschau über `terrain_preview.h`. Feldkatalog weiterhin NUR aus
+  `MapLook::FELDER` ableiten, sonst entsteht ein zweiter Katalog.
+- Kleiner Zusatz: Die Post-Kette läuft über ein HDR-Ziel; auf sehr alten
+  GPUs/WARP kostet Bloom messbar Bildrate. `look_off` in `system.json` ist
+  die Notbremse - ein Hinweis im Log wäre hilfreich, wenn die Bildrate
+  dauerhaft unter ~30 fps liegt.
+- Betroffene Stellen: `game/engine/map_look.rb`, `game/main.rb`
+  (`apply_map_look`, Menüpunkt „Bild-Effekte"), `game/engine/mapcheck.rb`,
+  `src/editor/map_props_form.h`, `tools/map_look_test.rb`,
+  `tools/sync_test.rb`, `tools/editor_workflow_test.cpp`.

@@ -215,5 +215,8 @@
   "panorama": {
     "color": 4026293
   },
-  "note": ""
+  "note": "",
+  "look": {
+    "preset": "lebendig"
+  }
 }

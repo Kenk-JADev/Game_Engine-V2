@@ -4,7 +4,94 @@
 zuerst und vollständig. `ROADMAP.md`, `BACKLOG.md`, `architecture.md` und
 `XP_VERGLEICH.md` sind Nachschlagewerke, keine Lesepflicht.
 
-Stand: Arbeitskopie als ZIP **ohne `.git`** (kein Commit/Push/CI möglich),
+**Stand-Commit: `04e6667` auf `arena/7a6b40d2-game-engine-v2` (PR #4) —
+CI 4/4 grün (Repo-Hygiene, Ruby-Engine, C++-Logik, Windows-Bau inkl. WARP und
+UI-Smoke). Die Windows-Sichtprüfung von Hand bleibt offen (siehe unten).**
+
+**Startzeit + Karten-Optik (Etappe B-Start / B-Optik).** Kurzfassung:
+
+* Start: `game/engine/sounds.rb` und `textures.rb` rechnen ihre Klänge/Bilder
+  jetzt byte-identisch, aber ~1,6 s statt ~2,7 s beim Kaltstart; Titel erneut
+  betreten 18 ms statt 230 ms (`@registered`/`@built`, Musik blockweise,
+  Zeilenpuffer). Gegenprobe: **`tools/texture_gen_test.rb`** (neu) vergleicht
+  alle acht Texturen und die 8-s-Musik gegen eine unabhängige Referenz des
+  alten Rechenwegs.
+* Karten-Optik: neuer optionaler `"look"`-Block der Karte
+  (`game/engine/map_look.rb`, Presets `natuerlich/lebendig/warm/kalt/nacht/
+  traum/film/aus`) schaltet Bloom/Vignette/Farbe/AO/SMAA/Tiefe ein; Menü
+  „Bild-Effekte an/aus" (`Game.toggle_look!`), Wahl als `look_off` in
+  `system.json`. Ohne `look` bleibt das Bild wie bisher. Tests:
+  `tools/map_look_test.rb` (neu), `tools/sync_test.rb`,
+  `tools/editor_workflow_test.cpp` (F2 behält den Block, mit Gegenprobe),
+  `tools/runtime_boot_test.rb` (Szenarien `selected` und `dorf_look`).
+* Offen (Backlog): Formularfeld „Optik" in F2, Modell-Cache (C14),
+  Klang-/Textur-Erzeugung nach C++ ziehen.
+
+**Ingame in 100 % RGSS (B-6), 3D-Optimierung (C14) und der C++-Anteil
+der RGSS-Steuerung.** Kurzfassung:
+
+* `game/engine/rgss_figure.rb`, `xp_ingame_bridge.rb`, `xp_menu_bridge.rb`
+  (neu): Bewegung/Tempo/Sperren aus `Game_Player#update`, ein Karten-Takt über
+  `Game.update_map_step`, Menü/Speichern/Laden/Ende aus `XP::Scene_Menu/Save/
+  Load/End` auf den Projekt-Slots. Kopflos grün: `tools/rgss_ingame_test.rb`
+  (47 Prüfungen, Sabotage-Gegenproben gemacht).
+* `game/main.rb`: Kartenlogik als `Game.karten_schritt`, ein Aufrufweg für
+  Engine- und XP-Takt (`Game.update_map_step`, Frame-Merker), Begegnungen als
+  `Game.begegnung_schritt`, `Game.xp_ingame_activity?` hält `update(dt)` aus
+  dem XP-Takt heraus.
+* `src/gfx/model_optimize.h`, `draw_batch.h`, `draw_cmd.h` (neu) + Renderer:
+  Modell-Aufbereitung, Vertex-Cluster-LOD, Instanz-Zeichnen, Sichtkegel;
+  `Rune::Gfx.parse_model(text, lod_distance, opts)`. Kopflos grün:
+  `tools/model_optimize_test.cpp` (48 Prüfungen, in `build.ps1` **und** CI).
+* `src/world/physics.*`: `push_input`/`hold_moving` — ein Script führt die
+  Bewegung, die Engine rechnet; ohne frischen Eintrag steht der Spieler.
+* Tests: `rgss_ingame_test` und `model_optimize_test` sind in `build.ps1` und
+  `.github/workflows/ci.yml` eingetragen.
+
+**Nächste Schritte:** Windows-Bau + Live-Sichtprüfung (Physik-Gefühl, XP-Fenster,
+LOD-Umschaltung), Modell-Cache (Backlog C14), und die drei offenen Punkte aus
+`docs/BACKLOG.md` „Ingame-RGSS: offene Punkte“.
+
+**Was in dieser Sitzung am CI-Weg gefunden und behoben wurde** (jeweils eigener
+Commit mit Begründung im Text):
+
+1. `tools/lint_repo.rb` stürzte bei getrackten Binärdateien ab (Umlaut-Variable
+   `binär` → `binaer`); damit war der Hygiene-Job generell rot.
+2. `XPSaveFileWindow` rief `super`, also XPs `Window_SaveFile#initialize` (045),
+   das `Save1.rxdata` per `Marshal.load` liest. Auf CRuby (CI) warf das
+   `EOFError` und riss `scripts_compile` (089) und vier Fiber-Checks mit.
+   Die Brücke baut das Fenster jetzt selbst (Initialisierer der direkten
+   Oberklasse, Maße/Felder wie XP 045, Slot-Info aus `Game_FileSystem`).
+3. `XP::Scene_Title` (070) entscheidet „Fortsetzen“ über
+   `FileTest.exist?("SaveN.rxdata")`; die kaputte `Save1.rxdata` im Repo
+   aktivierte den Eintrag, Enter landete in `Scene_Load` → `EOFError`.
+   Während `Scene_Title#main` beantwortet die Brücke diese Frage jetzt aus den
+   Projekt-Slots (Flag, also nur in diesem Block).
+4. `XP::Game` reicht unbekannte Methoden an `::Game` weiter
+   (`method_missing`/`respond_to_missing?`): Projekt-Scripts laufen per
+   `XP.module_eval`, dort gewann `XP::Game` gegen `::Game` → `Game.scene`
+   war im Script nicht erreichbar.
+5. `game/engine/editor.rb`, `launcher.rb` und `tools/editor_test.rb` waren
+   toter Code bzw. luden ihn; `backend_test`/`prefabs_test` verlangten ihre
+   Abwesenheit. Entfernt, `Backend::ROLLEN` um `rgss_figure`,
+   `xp_ingame_bridge`, `xp_menu_bridge` ergänzt.
+6. `tools/json_test.cpp` baute mit `-Werror` nicht (fehlende
+   `using namespace rune::editor`, `math::` ohne `rune::math`). Dahinter lagen
+   **acht** veraltete Erwartungen (Pinselzahl der Dorfkarte 40 statt 35,
+   „abgesetzt“ = y fehlt/0, Orthografie-Ursprung Auge+halbe Spannweite,
+   Rückfallname `Evt #n`, `integer_text()` statt `text()`, kleinste freie
+   Event-ID). Jetzt 1777 Checks, 0 Fehler.
+7. `src/gfx/renderer.cpp` inkludierte `gfx/model_optimize.h` nicht und
+   deklarierte die Instanz-`cbuffer` erst nach ihrer Verwendung (HLSL liest
+   nur vorwärts). Beides behoben — der Windows-Bau war die ganze Zeit rot.
+
+**Diagnose-Tipp:** Job-Logs (`gh run view --log-failed`,
+`actions/jobs/<id>/logs`) antworten hier leer/`EOF`/404. Lesbar sind nur
+`check-runs/<id>/annotations`. Darum schreibt der Windows-Bau-Schritt in
+`.github/workflows/ci.yml` einen Fehlerauszug als Annotation
+(`Tee-Object` nach `$RUNNER_TEMP`, letzte 20 Zeilen).
+
+Älterer Stand: Arbeitskopie als ZIP **ohne `.git`** (kein Commit/Push/CI möglich),
 zuletzt geprüft am 2026-12-03 (nur statische Prüfungen; kein Build). Ausgangsstand war Branch
 `arena/40646a51-game-engine-v2`, Commit `660131b` (mkxp-z-Eintrag, Abschnitt 8);
 B9 war dort fertig, CI 4/4 grün. In dieser Kopie sind zusätzlich **P1 3.1**

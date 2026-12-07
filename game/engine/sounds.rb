@@ -20,17 +20,25 @@ module Sounds
   end
 
   # Sinus mit Hüllkurve (attack/decay in Sekunden).
+  #
+  # Die Schleife rechnet mit lokalen Variablen und `while` statt mit
+  # `n.times` und einem Block: das ist beim Start deutlich schneller
+  # (tools/texture_gen_test.rb prüft die Bytes gegen die alte Rechnung).
   def ton(freq, seconds, vol: 0.8, attack: 0.005, decay: nil, slide: 0.0)
     n = (seconds * RATE).to_i
     decay ||= seconds
-    out = [0.0] * n
+    out = Array.new(n)
     phase = 0.0
-    n.times do |i|
-      t = i.to_f / RATE
-      f = freq + slide * (t / seconds)
-      phase += 2 * Math::PI * f / RATE
-      env = t < attack ? t / attack : [1.0 - (t - attack) / decay, 0.0].max
+    rate = RATE.to_f
+    tau = 2 * Math::PI
+    i = 0
+    while i < n
+      t = i / rate
+      phase += tau * (freq + slide * (t / seconds)) / rate
+      env = t < attack ? t / attack : 1.0 - (t - attack) / decay
+      env = 0.0 if env < 0.0
       out[i] = Math.sin(phase) * vol * env
+      i += 1
     end
     out
   end
@@ -41,27 +49,40 @@ module Sounds
     decay ||= seconds
     rnd = lcg(seed)
     out = Array.new(n) { rnd.call }
-    # Einfacher Tiefpass: über glatt Nachbarn mitteln.
+    # Einfacher Tiefpass: über glatt Nachbarn mitteln (gleiche Rechnung wie
+    # früher, nur mit lokalen Variablen und while-Schleifen).
     geg = Array.new(n, 0.0)
     sum = 0.0
-    n.times do |i|
+    rate = RATE.to_f
+    i = 0
+    while i < n
       sum += out[i]
       sum -= out[i - glatt] if i >= glatt
-      geg[i] = sum / [i + 1, glatt].min
+      geg[i] = sum / (i + 1 < glatt ? i + 1 : glatt)
+      i += 1
     end
-    n.times do |i|
-      t = i.to_f / RATE
-      env = [1.0 - t / decay, 0.0].max
+    i = 0
+    while i < n
+      t = i / rate
+      env = 1.0 - t / decay
+      env = 0.0 if env < 0.0
       geg[i] = geg[i] * env * 8.0 * vol
+      i += 1
     end
     geg
   end
 
   def mix(*parts)
-    n = parts.map { |p| p.size }.max
+    n = 0
+    parts.each { |p| n = p.size if p.size > n }
     out = Array.new(n, 0.0)
     parts.each do |p|
-      p.each_with_index { |v, i| out[i] += v }
+      i = 0
+      m = p.size
+      while i < m
+        out[i] += p[i]
+        i += 1
+      end
     end
     out
   end
@@ -71,48 +92,88 @@ module Sounds
   end
 
   def to_bytes(samples)
-    samples.map do |v|
+    n = samples.size
+    out = Array.new(n)
+    i = 0
+    while i < n
+      v = samples[i]
       v = 32767.0 if v > 32767.0
       v = -32768.0 if v < -32768.0
-      (v * 32767).round
-    end.pack('v*')
+      out[i] = (v * 32767).round
+      i += 1
+    end
+    out.pack('v*')
   end
 
-  # Hintergrundmusik: 8-s-Loop, vier Akkord-Pads (Am - F - C - G), je 2 s
-  # mit weichem Anstieg/Abfall. Leicht verstimte zweite Stimme für Wärme.
-  # Bei MUSIK_RATE erzeugt, damit der Start schnell bleibt.
+  # Musik: 8 s Akkord-Loop (Am-F-C-G) mit zwei leicht verstimmten Sinus je Ton.
+  #
+  # Klanggleich zum früheren Aufbau (gleiche Phasen, gleiche Reihenfolge der
+  # Additionen), aber blockweise statt über eine verschachtelte Schleife mit
+  # Array-Zugriff je Abtastwert: die Phasen laufen als lokale Variablen
+  # weiter, die Schrittweiten stehen vorher fest. Das war mit ~1,5 s der
+  # teuerste Posten des ganzen Starts (7 936 Blöcke x 6 Sinus).
+  # Gegenprobe: tools/texture_gen_test.rb prüft die Bytes gegen eine
+  # Referenzrechnung, tools/sound_test.rb Dauer und Pegel.
+  AKKORDE = [
+    [220.00, 261.63, 329.63],   # Am
+    [174.61, 220.00, 261.63],   # F
+    [261.63, 329.63, 392.00],   # C
+    [196.00, 246.94, 293.66],   # G
+  ].freeze
+
   def musik
     rate = MUSIK_RATE
     n = (8.0 * rate).to_i
-    akkorde = [
-      [220.00, 261.63, 329.63],   # Am
-      [174.61, 220.00, 261.63],   # F
-      [261.63, 329.63, 392.00],   # C
-      [196.00, 246.94, 293.66],   # G
-    ]
+    block = (2.0 * rate).to_i        # ein Akkord dauert 2 s
     out = Array.new(n, 0.0)
-    phasen = akkorde.map { |a| Array.new(a.size, 0.0) }
-    phasen2 = akkorde.map { |a| Array.new(a.size, 0.0) }
-    n.times do |i|
-      t = i.to_f / rate
-      k = (t / 2.0).to_i % 4          # aktueller Akkord
-      tl = t - k * 2.0                # Zeit im Akkord
-      env = if tl < 0.5 then tl / 0.5
-            elsif tl > 1.5 then (2.0 - tl) / 0.5
-            else 1.0 end
-      akkorde[k].each_with_index do |f, j|
-        phasen[k][j] += 2 * Math::PI * f / rate
-        phasen2[k][j] += 2 * Math::PI * f * 1.004 / rate
-        out[i] += (Math.sin(phasen[k][j]) + Math.sin(phasen2[k][j])) * env
+    (0...AKKORDE.size).each do |k|
+      tone = AKKORDE[k]
+      d1 = 2 * Math::PI * tone[0] / rate
+      d2 = 2 * Math::PI * tone[0] * 1.004 / rate
+      e1 = 2 * Math::PI * tone[1] / rate
+      e2 = 2 * Math::PI * tone[1] * 1.004 / rate
+      g1 = 2 * Math::PI * tone[2] / rate
+      g2 = 2 * Math::PI * tone[2] * 1.004 / rate
+      p1 = p2 = q1 = q2 = r1 = r2 = 0.0
+      basis = k * block
+      block.times do |m|
+        tl = m.to_f / rate
+        env = if tl < 0.5 then tl / 0.5
+              elsif tl > 1.5 then (2.0 - tl) / 0.5
+              else 1.0 end
+        p1 += d1; p2 += d2; q1 += e1; q2 += e2; r1 += g1; r2 += g2
+        out[basis + m] =
+          (Math.sin(p1) + Math.sin(p2) + Math.sin(q1) + Math.sin(q2) +
+           Math.sin(r1) + Math.sin(r2)) * env
       end
     end
-    peak = out.map { |v| v.abs }.max
+    peak = 0.0
+    out.each { |v| a = v.abs; peak = a if a > peak }
     sk = 0.42 / peak
-    out.map { |v| v * sk }
+    out.map! { |v| v * sk }
+    out
   end
 
   # Alle Sounds anlegen und bei der Engine anmelden.
+  #
+  # Einmal je Prozess: die Erzeugung ist deterministisch (kein Projektbezug)
+  # und kostete vor der Optimierung über eine Sekunde, weil die 8-s-Musik
+  # sampleweise in Ruby entstand. tools/sound_test.rb prüft, dass das
+  # Ergebnis byte-gleich bleibt und zehnmaliges Registrieren nichts ändert.
   def register_all
+    return true if @registered
+
+    register_all!
+    @registered = true
+    true
+  end
+
+  # Nur für Werkzeuge/Tests: Merker verwerfen, damit neu gerechnet wird.
+  def forget_registered!
+    @registered = false
+  end
+
+  def register_all!
     # Schritt: kurzes, dumpfes Tritt-Rauschen
     schritt = mix(
       rauschen(0.09, vol: 0.30, decay: 0.07, glatt: 14, seed: 101),

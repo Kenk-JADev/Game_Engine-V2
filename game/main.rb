@@ -18,6 +18,7 @@ require 'pictures' unless defined?(Pictures)
 # B5: Boden-Vorlagen aus dem F9-Register Tilesets.
 require 'tilesets' unless defined?(Tilesets)
 require 'playtest' unless defined?(Playtest)   # B8: Playtest-Optionen (F4)
+require 'map_look' unless defined?(MapLook)    # B-Optik: "look" der Karte
 
 module Game
   # ---------------------------------------------------------------- Aufbau
@@ -120,6 +121,71 @@ end
     end
     Rune::Gfx.fog(fog['on'] == true, fog['color'].nil? ? 0xBFD8EC : fog['color'],
                   fog['far'].nil? ? 180.0 : fog['far'])
+    apply_map_look(map['look'])
+  end
+
+  # B-Optik: der optionale "look"-Block der Karte (siehe map_look.rb). Er
+  # schaltet die Post-Kette des Renderers (Bloom/Vignette/Farbe/AO/SMAA) ein,
+  # ohne dass ein Script etwas tun muss - und ohne "look" bleibt das Bild
+  # exakt wie bisher. @look_aus (Menü „Optik aus“) überstimmt die Karte, damit
+  # ein schwacher Rechner das jederzeit abschalten kann.
+  def self.apply_map_look(look)
+    @map_look = look.is_a?(Hash) ? look : nil
+    if @look_aus
+      Rune::Gfx.post = nil if Rune::Gfx.respond_to?(:post=)
+      return false
+    end
+    return false unless defined?(MapLook) && Rune::Gfx.respond_to?(:post=)
+
+    post, warnungen = MapLook.post_settings(@map_look)
+    warnungen.each { |w| Rune::Log.warn("Optik: #{w}") }
+    Rune::Gfx.post = post
+    if post
+      Rune::Log.info("Karten-Optik: #{MapLook.beschreibung(@map_look)}")
+    end
+    !post.nil?
+  end
+
+  # Optik zur Laufzeit an/aus (Menü, Debug, eigenes Script). Ohne Argument
+  # schaltet es um und liefert den neuen Zustand (true = Optik aktiv).
+  def self.look_aus?(wert = nil)
+    @look_aus = wert unless wert.nil?
+    !!@look_aus
+  end
+
+  def self.set_look_aus(aus)
+    @look_aus = aus ? true : false
+    look_einstellung_speichern(@look_aus)
+    apply_map_look(@map_look) if @map
+    !@look_aus
+  end
+
+  def self.toggle_look!
+    set_look_aus(!@look_aus)
+  end
+
+  # B-Optik: Die Abschaltung steht als "look_off" in system.json (Projekt,
+  # nicht Spielstand) - sie überlebt F5 und den Neustart. Fehlt sie, ist die
+  # Optik an (die Karte entscheidet ohnehin, ob sie eine hat).
+  def self.look_einstellung
+    sys = Database.system
+    sys.is_a?(Hash) && sys['look_off'] == true
+  end
+
+  def self.look_einstellung_speichern(aus)
+    return false unless $project_name
+
+    path = File.join(Project.data_path($project_name), 'system.json')
+    return false unless File.exist?(path)
+
+    sys = JSON.parse(File.read(path, encoding: 'UTF-8'))
+    return false unless sys.is_a?(Hash)
+
+    sys['look_off'] = aus ? true : false
+    Project.write_json(path, sys)
+  rescue StandardError => e
+    Rune::Log.warn("Optik-Einstellung nicht gespeichert: #{e.message}")
+    false
   end
 
   # Etappe 35: "sky" der Karte an den Renderer (world::sky_look in C++).
@@ -571,6 +637,7 @@ end
     Database.reset!
     sys = Database.system
     Rune::Window.title = "#{sys['name'] || name} - Rune3D"
+    @look_aus = look_einstellung
     Rune::Log.info("Projekt '#{name}' intern gewählt " \
                    "(#{Database.map_ids.size} Karten)")
     true
@@ -587,6 +654,7 @@ end
     Database.reset!
     sys = Database.system
     Rune::Window.title = "#{sys['name'] || name} - Rune3D"
+    @look_aus = look_einstellung
     @mode = nil
     setup
     Rune::Input.capture = true
@@ -792,6 +860,11 @@ end
       items << { 'label' => label, 'act' => [:load, s], 'off' => info.nil? }
     end
     items << { 'label' => 'Zurück zum Spiel', 'act' => [:resume] }
+    # B-Optik: Bild-Effekte der Karte abschaltbar (schwacher Rechner). Der
+    # Eintrag erscheint nur, wenn die Karte überhaupt eine Optik hat.
+    if @map_look && defined?(MapLook) && !MapLook.post_settings(@map_look).first.nil?
+      items << { 'label' => "Bild-Effekte   #{@look_aus ? 'aus' : 'an'}", 'act' => [:look] }
+    end
     items << { 'label' => 'Zum Titelbildschirm', 'act' => [:title] }
     # A5: Debug-Szene nur im Debugmodus, Ende-Dialog immer.
     items << { 'label' => 'Debug', 'act' => [:debug] } if @debug && defined?(Scene_Debug)
@@ -1040,6 +1113,12 @@ end
       # A5: eigenständige Szene statt Unterfenster - Skripte dürfen sie ersetzen.
       close_menu
       $scene = Scene_Equip.new if defined?(Scene_Equip)
+    when :look
+      an = toggle_look!
+      Rune::Sound.play('klick', 0.5)
+      Rune::Log.info("Bild-Effekte #{an ? 'an' : 'aus'} (Menü)")
+      # Menü offen lassen, damit man den Unterschied direkt sieht; der
+      # Eintrag zeigt den neuen Zustand (Liste wird je Frame neu gebaut).
     when :debug
       close_menu
       $scene = Scene_Debug.new if defined?(Scene_Debug)
@@ -1275,6 +1354,7 @@ end
         Rune::Log.info("Playtest: Projekt '#{sys['name'] || env_project}' " \
                        "direkt geladen (#{Database.map_ids.size} Karten)")
         Rune::Window.title = "#{sys['name'] || env_project} - Rune3D"
+        @look_aus = look_einstellung
         Rune::Input.capture = true
         # B8: "Titelbild zeigen" nimmt den Titelweg (Neues Spiel/Laden),
         # aber im gebundenen Projekt. Ohne die Option bleibt der Direktstart.
@@ -1587,7 +1667,114 @@ end
     return if process_temp_scene_change
     px, py, pz = Rune::Player.position
     Weather.update(dt, px, py, pz)   # Etappe 17h: Regen/Schnee um den Spieler
+    @last_dt = dt.to_f
 
+    # Ohne RGSS-Ingame-Lauf treibt die Engine-Karte selbst (Rückfall). Mit
+    # laufender XP-Quelle tut das XP::Scene_Map#update über update_map_step -
+    # dann hier NICHT doppelt, sonst liefen Auslöser und NPCs zweimal.
+    unless xp_ingame_activity?
+      # Ohne Engine-Kartenaufruf gäbe es keine Meter-Kachel für Begegnungen:
+      # der Schritt kommt aus dem Schritt-Sound/Tracking dieses Frames.
+      karten_schritt(px, py, pz, dt, encounter_schritt)
+      @kachel_schritt = nil
+      # Ein im Karten-Schritt gestarteter Zufallskampf übernimmt den Frame:
+      # die Karte steht still, die Kampfszene zeichnet (wie vorher, als die
+      # Prüfung hinter dem Szenen-Update lag).
+      if defined?(Battle) && Battle.active?
+        Rune::Simulation.paused = true
+        return
+      end
+    end
+    # Begegnungen prüft karten_schritt (dort liegt der Kachel-Merker); im
+    # XP-Takt stellt 071 - Scene_Map.battle_calling selbst.
+    xp_szene_fallback!
+    @scene.update(dt)
+    update_picking
+  end
+
+  # Fährt gerade ein XP-Defaultscript die Karte (Game_Player/Scene_Map)?
+  # Dann gehört ihr der Karten-Schritt - update(dt) hält sich heraus, sonst
+  # liefen Interpreter, Auslöser und NPCs doppelt. Ohne XP-Quelle oder nach
+  # dem Fallback (Fiber tot) treibt die Engine-Karte selbst.
+  def self.xp_ingame_activity?
+    return false unless xp_ui_active?
+    return false unless defined?(XP::Game) && XP::Game.respond_to?(:ingame_rgss?)
+    return false unless XP::Game.ingame_rgss?
+
+    xp_map_scene? || Scripts.respond_to?(:main_active?) && Scripts.main_active?
+  rescue StandardError
+    false
+  end
+
+  # ------------------------------------------------------------------------
+  #  Zufallskampf-Prüfung (W: XP zählt pro Kachel).
+  #
+  #  Sie gehört zum KARTEN-SCHRITT: dort erkennt die Engine die gelaufene
+  #  Kachel (@kachel_schritt), und dort muss sie im selben Frame greifen -
+  #  ob der Takt nun aus update(dt) oder aus XP::Scene_Map#update kommt.
+  #  Events haben Vorrang: ein im selben Schritt ausgelöstes Event darf nicht
+  #  zusammen mit einem Zufallskampf starten. Ein gesperrter oder
+  #  fehlgeschlagener Kampf lässt den Zähler bei 0; der nächste Schritt
+  #  versucht es erneut. Nach Erfolg steht die Welt sofort still.
+  #  Gibt true zurück, wenn in diesem Frame ein Kampf gestartet ist.
+  # ------------------------------------------------------------------------
+  def self.begegnung_schritt(px = nil, py = nil, pz = nil, schritt = nil)
+    px, py, pz = Rune::Player.position unless px
+    schritt = @kachel_schritt if schritt.nil?
+    @kachel_schritt = nil
+    return false unless schritt && @last_pos && $game_player && $game_map
+
+    $game_player.decrease_encounter_count
+    liste = $game_map.encounter_list
+    return false if $game_player.encounter_count != 0 || liste.empty?
+    return false if $game_system && $game_system.encounter_disabled
+    return false if @interpreter.running?
+    return false if defined?(Battle) && Battle.active?
+    return false unless battle_start(liste.sample)
+
+    $game_player.make_encounter_count
+    @prompt = nil
+    Rune::Simulation.paused = true
+    true
+  end
+
+  # ------------------------------------------------------------------------
+  #  Ingame in 100 % RGSS: EIN Karten-Schritt für beide Taktgeber.
+  #
+  #  Bisher stand die Kartenlogik (Auslöser, NPCs, Interpreter-Flags,
+  #  Begegnungen) mitten in update(dt). Mit den XP-Defaultscripts als
+  #  Spielablauf ruft XP::Scene_Map#update denselben Code über
+  #  Game.update_map_step - sonst gäbe es zwei Interpreter und doppelte
+  #  Auslöser. Die Methode ist idempotent pro Frame (Frame-Merker), damit ein
+  #  versehentlicher Doppelaufruf nichts doppelt auslöst.
+  # ------------------------------------------------------------------------
+  def self.update_map_step
+    return false unless @mode == :game
+    return false if defined?(Battle) && Battle.active?
+    stamp = @time.to_f
+    return false if @map_step_stamp == stamp
+
+    @map_step_stamp = stamp
+    return false if process_temp_scene_change
+
+    px, py, pz = Rune::Player.position
+    Weather.update(@last_dt.to_f, px, py, pz) if defined?(Weather)
+    # Ohne Engine-Schritt gibt es keine Meter-Kachel: RGSS zählt Schritte
+    # selbst (Game_Player#increase_steps). Ein laufender Engine-Schritt wird
+    # in update(dt) übernommen, darum false.
+    karten_schritt(px, py, pz, @last_dt.to_f, false)
+    @map_step_happened = true
+    true
+  rescue StandardError => e
+    Rune::Log.error("Karten-Schritt: #{e.class}: #{e.message}")
+    Issues.report('Karte', "Karten-Schritt: #{e.class}: #{e.message}", severity: 'error')
+    false
+  end
+
+  # Der eigentliche Schritt (aus update(dt) herausgelöst, unverändert).
+  # dt = Frame-Zeit (Engine-Takt), encounter_schritt = dieser Frame hat eine
+  # Kachel verdient (nur die Engine zählt Meter; RGSS zählt Schritte).
+  def self.karten_schritt(px, py, pz, dt = 0.0, encounter_schritt = false)
     # D3 (XP-Gleichheit): Die Karte lebt weiter, während ein Textfenster
     # offen ist. Seitenbedingungen, NPC-Bewegung und NPC-Kollision laufen
     # deshalb VOR der Interpreter-Abfrage; nur die Auslöser (auto/touch/E)
@@ -1701,24 +1888,12 @@ end
     # versucht es erneut. Nach Erfolg steht die Welt sofort still.
     # Ein Script kann nach dem Vormerken teleportieren und damit die
     # Schritt-Referenz zurücksetzen; dann darf der alte Schritt nicht zählen.
-    if encounter_schritt && @last_pos && $game_player && $game_map
-      $game_player.decrease_encounter_count
-      liste = $game_map.encounter_list
-      if $game_player.encounter_count == 0 && !liste.empty? &&
-         !($game_system && $game_system.encounter_disabled) &&
-         !@interpreter.running? && !(defined?(Battle) && Battle.active?)
-        if battle_start(liste.sample)
-          $game_player.make_encounter_count
-          @prompt = nil
-          Rune::Simulation.paused = true
-          return
-        end
-      end
-    end
+    # Der Kampfstart braucht den Kachel-Merker aus DIESEM Frame; ein
+    # abgelehnter/gesperrter Schritt lässt den Zähler bei 0 (nächster Schritt
+    # versucht es erneut), darum wird der Merker hier verbraucht.
+    begegnung_schritt(px, py, pz, encounter_schritt) if encounter_schritt
+    @kachel_schritt = nil
 
-    xp_szene_fallback!
-    @scene.update(dt)
-    update_picking
   end
 
   # S7-Sicherheitsnetz: Eine XP-Szene kann nur der Main-Fiber fahren (sie hat

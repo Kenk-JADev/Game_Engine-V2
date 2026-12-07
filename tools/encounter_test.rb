@@ -574,7 +574,7 @@ check('NPC-Auto-Event bleibt nach Game-Save/Load mit Project-Attrappe ausgelöst
   Game.enter_map('start')
   Game.instance_variable_set(:@intro, nil)
   game_frame(0.016)
-  ausgelöst = Game.npcs.first.event.fired && Game.interpreter.running?
+  ausgeloest = Game.npcs.first.event.fired && Game.interpreter.running?
   gespeichert = Game.save_game(1) && Project.save_data['npcs'].first['fired'] == true
   geladen = Game.load_game(1)
   wiederhergestellt = Game.npcs.first.event.fired
@@ -582,7 +582,7 @@ check('NPC-Auto-Event bleibt nach Game-Save/Load mit Project-Attrappe ausgelöst
   # D1 (Z6): XP-Autorun startet nach dem Laden erneut - 'fired' sperrt
   # auto nicht mehr, die aktive Seite läuft weiter (oder der geladene
   # Zustand läuft ohnehin schon - beide Wege enden mit laufendem Event).
-  ausgelöst && gespeichert && geladen && wiederhergestellt &&
+  ausgeloest && gespeichert && geladen && wiederhergestellt &&
     Game.interpreter.running?
 ensure
   karte.delete('npcs') if karte

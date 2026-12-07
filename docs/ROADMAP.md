@@ -494,12 +494,20 @@ nach ihrer Rolle markiert (Zielarchitektur A0): `Backend::ROLLEN` klassifiziert
 jedes Modul als `:backend` (3D-/RGSS-Anbindung bzw. Zustands-/Datendienst, den
 die XP-Scripts nutzen — bleibt dauerhaft, perspektivisch C++-Bindung) oder
 `:uebergang` (Spiellogik, die das gleichnamige XP-Defaultscript trägt — bleibt
-als Boot-/Engine-Fallback und wird mit A5/A6 abgelöst). Stand: **37 Backend- /
-26 Übergangsgerüst-Module** (63 klassifizierte Module, `backend.rb` selbst
-zählt nicht mit). Tote Doppellogik wurde entfernt: `launcher.rb`
-(290 Zeilen, alter Projekt-Launcher, seit AB durch `Scene_Title` ersetzt, nirgends
-require't) ist gelöscht — die Repo-Hygiene meldet dadurch keine ungenutzten
-Module mehr. Die RGSS-Schicht (`rgss.rb`) ist als Backend markiert: die live an
+als Boot-/Engine-Fallback und wird mit A5/A6 abgelöst). Stand nach B-6:
+**40 Backend- / 26 Übergangsgerüst-Module** (66 klassifizierte Module,
+`backend.rb` selbst zählt nicht mit); als Backend neu eingeordnet sind
+`rgss_figure`, `xp_ingame_bridge` und `xp_menu_bridge` (B-6 — ohne sie blieb
+„alle Engine-Module klassifiziert“ rot). Tote Doppellogik ist entfernt:
+`launcher.rb` (290 Zeilen, alter Projekt-Launcher, seit AB durch `Scene_Title`
+ersetzt, nirgends require't) und `editor.rb` (691 Zeilen, seit Etappe 19t nicht
+mehr geladen) sind gelöscht, `tools/editor_test.rb` lud nur den toten Editor und
+entfiel (seine Prefab-/Texturprüfungen stehen in `prefabs_test.rb`). Beide
+Löschungen standen schon vorher in dieser Datei, lagen aber nicht im Baum —
+erst mit B-6 wurden die Prüfungen „kein editor.rb im Laufzeitbaum“ und
+„launcher.rb entfernt“ tatsächlich grün.
+
+Die RGSS-Schicht (`rgss.rb`) ist als Backend markiert: die live an
 `GameState` gekoppelten Wrapper (`GameTemp`…`GameSelfSwitches`) sind der
 Zustand-Backend-Ersatz für XPs Speicher-Arrays (000–004); `GameParty`/
 `GamePlayer`/`GameMap`/`GameScreen` sind der Boot-Fallback für ein nacktes
@@ -511,6 +519,31 @@ ablösen — ihr Abbau ist an A5/A6 und den weiteren Brücken-Ausbau gekoppelt,
 nicht an einen blinden Schnitt, der den getesteten Engine-Pfad bräche.
 Nachweis: `tools/backend_test.rb` (23 Prüfungen: Klassifikation vollständig,
 `launcher` entfernt, Backend-Module gebootet, Kernzuordnung A0).
+
+**B-6 umgesetzt (Ingame in 100 % RGSS):** Bewegung, Kartenlogik, Menü,
+Speichern/Laden, Kampf und Übergänge laufen über die XP-Defaultscripts; die
+Engine liefert nur noch Backend und RGSS-Primitive.
+
+| Teil | Datei | Was aus dem Script kommt |
+|---|---|---|
+| Bewegung | `game/engine/rgss_figure.rb`, `XP-Defaultscript/018–022` | `Input.dir4` → Richtung und Tempo (`move_speed` 1–6 → 0,9…6,2 m/s, Shift = Laufen) gehen als Wunschrichtung an die Physik (`Rune::Player.move_input`). Sperren (Textfenster, Interpreter, Bewegungsroute) frieren den Spieler über `hold_moving` ein. |
+| Karten-Takt | `game/engine/xp_ingame_bridge.rb`, `071 - Scene_Map` | `XP::Scene_Map#update` fährt Karte, Interpreter, Auslöser, NPCs und Begegnungen über `Game.update_map_step` — **ein** Takt für beide Wege (Frame-Merker gegen Doppellauf). Die `call_*`-Weiche (Kampf/Laden/Namenseingabe/Menü/Speichern/Debug) und der Begegnungsblock aus 071 bleiben XP-Code. |
+| Spieler-Status | `xp_ingame_bridge.rb` (`XPIngamePlayerSync`) | Da die Engine-Brücke `Game_Player#update` bereits ersetzt, ruft die Brücke `update_move` (XP-Steuerung) selbst und spiegelt danach die Physikposition in `@x/@y/real_x/real_y`. Der Begegnungszähler läuft wie in XP pro Kachel (1 m). |
+| Menü | `game/engine/xp_menu_bridge.rb`, `072 + 031–060` | `Input::B` → `$game_temp.menu_calling` → `call_menu` → `XP::Scene_Menu` mit den XP-Fenstern. |
+| Speichern/Laden | `xp_menu_bridge.rb`, `077–079` | `XP::Scene_Save`/`Scene_Load`/`Window_SaveFile` bedienen die **Projekt-Slots** (`Game_FileSystem` → `Project.save_info`, `Game.save_game/load_game`). Slot-Nummer statt `SaveN.rxdata`; das Fenster zeigt Nummer, Karte, Spielzeit und Datum aus dem Slot. |
+| Ende | `xp_menu_bridge.rb`, `080` | „Zum Titel“ läuft über `Game.to_title!` (Karte/Projekt abbauen), Fenster und Bestätigung bleiben XP. |
+
+Bewusste Entscheidungen: **ein Spielstand-Format** (JSON im Projekt, lesbar und
+versionsfest — XP-Marshal wird nicht nachgebaut), **ein** Karten-Takt, und
+`XP::Game.ingame_rgss = false` schaltet jederzeit auf die Engine-Steuerung
+zurück (Fallback bleibt testbar). Namensraum-Falle: in einem Top-Level-Modul
+zeigt `Scene_Map` auf die **Engine**-Klasse; die Brücke holt XP-Klassen
+deshalb explizit aus `XP`. Nachweis: `tools/rgss_ingame_test.rb`
+(47 Prüfungen: Bewegung/Tempo/Sperren, Frame-Merker, `call_*`-Weiche,
+Begegnungsregel, Spielstand-Slots, Speicherfenster-Texte, Zähler) inkl.
+Sabotage-Gegenproben (entferntes `move_input`, ausgeschalteter Kachel-Zähler,
+verschobener Slot-Index, entfernte `call_*`-Weiche, entfernter Super-Fallback
+werden alle rot).
 
 **Volle RGSS-Kompatibilität wird erst behauptet, wenn S1–S8 + Boot-Umstellung
 getestet sind** — d. h. ein Spiel läuft tatsächlich über die Defaultscripts im
@@ -1243,6 +1276,7 @@ der D3D-Teil wird über den Windows-CI-Job verifiziert.
 | C3 | Ambient Occlusion (umschaltbar) | ✅ umgesetzt | SSAO aus linearisierter Tiefe (Radius/Intensität/Bias/Reichweite), Toggle |
 | C4 | Texture Filtering mit Levels | ✅ umgesetzt | Sampler point/bilinear/trilinear/anisotrop + GenerateMips; Rune::Gfx.texture_filter |
 | C5 | Models und Scenery | ✅ umgesetzt | Portabler OBJ-Loader + Mesh-Instanzen (add_mesh/push_mesh); Rune::Gfx.parse_model/model/clear_models |
+| C14 | 3D-Optimierung: Modell-Aufbereitung, LOD, Instanz-Zeichnen | ✅ umgesetzt | `gfx/model_optimize.h` + `gfx/draw_batch.h` (portabel, kopflos geprüft): Ursprung/Standfläche, Wunschhöhe, Verschweissen, Degenerate, Normalen, Vertex-Cluster-LOD, Sichtkegel-Test, Zeichenbündelung; Renderer: `DrawIndexedInstanced` (bis 64 gleiche Mesh+Textur), LOD-Umschaltung ab Distanz. Ruby: `Rune::Gfx.parse_model(text, lod_distance, opts)` |
 | C6 | Reflections (z. B. Wasser) | ✅ umgesetzt | Echte planare Szenen-Reflexion (Spiegel-Target, Unterwasser-Clip) + Fresnel + Wellen; Himmel-Fallback am Bildschirmrand |
 | C7 | Bloom | ✅ umgesetzt | Bright-Pass + Gauß-Blur (halbe Auflösung) + additive Komposition |
 | C8 | Outline | ✅ umgesetzt | Tiefen-Kantenerkennung im Kompositions-Shader (Intensität/Schwelle/Breite) |
@@ -1263,6 +1297,113 @@ separabler Gauß), dann Komposition (Bloom addieren, Color Correction,
 Vignette) auf den Backbuffer; UI bleibt darüber. Ruby: `Rune::Gfx.post =
 { bloom: true, bloom_intensity: 0.8, vignette: true, color: true,
 saturation: 1.2, ... }`, `nil` schaltet ab, `Rune::Gfx.post` liest.
+
+**C14 (3D-Optimierung, umgesetzt):** Die Karte bestand aus Boxen plus je
+Modell einem eigenen Zeichenaufruf; mitgelieferte Modelle kamen mit beliebigem
+Ursprung, doppelten Vertices und ohne LOD. Jetzt gilt für jedes Modell dieselbe
+Aufbereitung (`src/gfx/model_optimize.h`, Win32-frei und kopflos getestet in
+`tools/model_optimize_test.cpp`, 48 Prüfungen):
+
+* **Ursprung/Standfläche** — `model_move_to_origin` legt das Modell auf
+  Min-Y = 0 und zentriert XZ; ein optionaler `pivot` (Drehpunkt aus dem
+  Modellierer, z. B. Türangel) wird vorher abgezogen.
+* **Wunschhöhe** — `model_fit_height` skaliert auf eine Höhe in Metern
+  (Wunschmaß aus der Karte, nicht Modellierer-Einheiten).
+* **Verschweissen** — `model_weld_vertices` fasst identische Vertices zusammen
+  (Position, Normale, UV, Farbe müssen übereinstimmen — harte Kanten bleiben).
+* **Degenerate** — `model_drop_degenerate` entfernt Dreiecke mit doppelten oder
+  unbenutzten Indizes. Diese Prüfung sitzt bewusst **auch im LOD-Pfad**: eine
+  LOD-Stufe, die nur noch entartete Dreiecke hat, zeigt nichts und wird
+  verworfen, statt ein Objekt unsichtbar zu machen.
+* **Normalen** — flächengewichtet, wenn die Datei keine mitbringt.
+* **LOD** — `model_cluster_lod` (Vertex-Cluster über ein Zellgitter) als
+  grobe Fernstufe; zu grob ausgefallene Stufen werden verworfen (lieber keine
+  Stufe als ein verschwindendes Objekt).
+* **Sichtbarkeit** — `model_sphere_in_view` prüft die Objektkugel konservativ
+  gegen die Sichtpyramide (`model_cmd_radius` = halbe Raumdiagonale).
+* **Zeichenbündel** — `model_draw_command_batches` /
+  `model_mesh_instance_batches` sortieren nach Textur + Blend + Tiefe bzw. bei
+  Meshes **Mesh zuerst** (dort ist der Vertexbuffer der teure Wechsel, nicht
+  die Textur), damit der Renderer `DrawIndexedInstanced` je Gruppe nutzen kann.
+
+Ruby-Seite (`src/ruby/vm.cpp`): `Rune::Gfx.parse_model(text)` bleibt wie bisher
+(Mesh-ID). Zusatzargumente: `parse_model(text, lod_distance)` und
+`parse_model(text, lod_distance, opts)` mit `:origin`, `:weld`, `:normals`,
+`:pivot`, `:fit_height`, `:lod_cell`. Das Hauptmodell und die LOD-Stufe laufen
+über denselben Aufbereitungspfad (`Renderer::add_model`), damit beim
+Umschalten kein anderes Beleuchtungsbild entsteht. Der Einzelpfad bleibt als
+Rückfall, wenn der Instanz-Shader auf der Ziel-GPU/WARP nicht angelegt werden
+kann. Zähler `instanced_draws`/`lod_draws`/`culled_draws` machen die
+Optimierung in Log und Debug-Anzeige sichtbar.
+
+**Noch offen (Backlog):** Modell-Caching über Kartengrenzen (`clear_meshes`
+wirft heute alles weg), automatische LOD-Distanz aus Modellgröße und
+Bildschirmhöhe, Occlusion-Culling.
+
+## Startzeit (Etappe B-Start, umgesetzt)
+
+Der Start der Engine war von zwei Ruby-Schleifen dominiert, nicht vom Laden
+der Daten: `scripts.json` (550 KB) wird zwar mehrfach gelesen, kostet aber nur
+wenige Millisekunden. Teuer war die **sampleweise Erzeugung** der prozeduralen
+Klänge und Texturen in `game/engine/sounds.rb` / `textures.rb` - sie lief beim
+Boot (07) und noch einmal beim ersten Titelaufbau.
+
+| Posten | vorher | nachher | wie |
+|---|---|---|---|
+| `Sounds.register_all` | ~1 000 ms | ~700 ms (einmal je Prozess) | Musik blockweise je Akkord statt Schleife über alle Abtastwerte; `while`/lokale Variablen in `ton`/`rauschen`/`mix`/`to_bytes`; Merker `@registered` |
+| `Textures.register_all` | ~250 ms | ~230 ms (einmal je Prozess) | Zeilenpuffer + ein `pack` je Bildzeile statt 16 384 Einzel-Bytes; Merker `@built` |
+| Titel erneut betreten (F5/Titel) | ~230 ms | ~18 ms | beide Merker - der Titel ruft `register_all` bei jedem Besuch |
+| **Kaltstart bis Titel** | **~2 700 ms** | **~1 600 ms** | ruby.wasm, gleiche Attrappen, gleiche Eingaben |
+
+Beides ist **byte-identisch** zum alten Ergebnis: `tools/texture_gen_test.rb`
+rechnet alle acht Texturen und die 8-s-Musik gegen eine unabhängige
+Referenzimplementierung des alten Wegs und vergleicht Byte für Byte
+(Gegenprobe: verändertes Byte, verschobene Länge, vertauschte Textur müssen
+auffallen). `tools/sound_test.rb` prüft zusätzlich Dauer/Pegel, den
+Determinismus beim Neu-Rechnen (`Sounds.forget_registered!`) und dass ein
+zweiter Aufruf nichts mehr tut.
+
+Bewusst offen (Backlog): Die Erzeugung selbst könnte komplett nach C++
+wandern (Sinus/Tiefpass in `src/core`), dann verschwindet auch der
+verbleibende Sekundenbruchteil. `scripts.json` bekommt einen gemeinsamen
+Cache, sobald ein Profil zeigt, dass er zählt - heute sind es ~7 ms.
+
+## Karten-Optik „look" (Etappe B-Optik, umgesetzt)
+
+Die 3D-Karte kann seit dieser Etappe ihr **Bild** selbst beschreiben - ohne
+eigenen Shader und ohne Script. Ein optionaler Block in der Kartendatei
+schaltet die vorhandene Post-Kette (`gfx/post_settings.h`) ein:
+
+```json
+"look": { "preset": "lebendig", "bloom": 0.7, "saturation": 1.2 }
+```
+
+* **Ohne `look`** bleibt das Bild exakt wie bisher (Kette aus) - alte Karten,
+  der Editor und der nackte Engine-Start sind nicht betroffen.
+* **Presets** (reine Daten in `game/engine/map_look.rb`): `natuerlich`,
+  `lebendig`, `warm`, `kalt`, `nacht`, `traum`, `film` sowie `aus`/`keine`.
+  Einzelne Felder überschreiben das Preset: `bloom`, `vignette`, `saturation`,
+  `contrast`, `brightness`, `temperature`, `dof` (Zahlen, geklemmt) und
+  `smaa`, `ao`, `outline` (Schalter). Unbekannte Felder, falsche Typen und
+  nicht-endliche Zahlen werden zu **Warnungen** (Log + MapCheck), nie zu einem
+  Abbruch.
+* **Abschaltbar**: Menü → „Bild-Effekte an/aus" (`Game.toggle_look!`); die
+  Wahl steht als `look_off` in `system.json` und überlebt F5/Neustart. Damit
+  kann ein schwacher Rechner die Effekte dauerhaft aus lassen.
+* **Editor-F2** hat dafür bewusst kein Feld, **behält den Block aber** beim
+  Speichern - maschinell bewacht von `tools/editor_workflow_test.cpp`
+  (inkl. Gegenprobe: absichtliches Entfernen muss auffallen) und
+  `tools/sync_test.rb`.
+* **MapCheck** prüft den Block über denselben Feldkatalog (`MapLook::FELDER`),
+  den die Laufzeit benutzt - kein zweiter Katalog.
+* **Demo**: `projekte/dorf` trägt `{"preset": "lebendig"}` auf `dorf` und
+  `welt01`, damit der Unterschied beim F4-Playtest sofort sichtbar ist.
+
+Tests: `tools/map_look_test.rb` (Vertrag, Presets, Klemmen, Warnungen,
+Anwendung auf `Rune::Gfx.post` mit Attrappe), `tools/sync_test.rb`
+(Editor-Erhalt + eine Quelle), `tools/editor_workflow_test.cpp` (F2).
+Noch offen: eigenes Formularfeld in F2 (Preset-Auswahl) und Karten-Vorschau
+im Editor; siehe Backlog.
 
 # Prioritäten-Vorschlag (Reihenfolge)
 

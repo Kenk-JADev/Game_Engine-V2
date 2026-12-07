@@ -177,18 +177,30 @@ Maximum" für die Listengröße gibt es nicht — Neu/Löschen bleibt der Weg.
 |---|---|---|
 | Scene_Title (New Game/Continue/Shutdown, per Script überschreibbar) | `Scene_Title` + `Scene_File` (Continue → Slot-Wähler), Launcher entfernt, Override via Projekt-autoload vor dem Szenenaufbau (LOGIK_PRUEFUNG AB, Runde 12) | ✅ |
 | Scene_Map | **`XP::Scene_Map` ist der Default** (S7): `ensure_main_scene!` → `neue_karten_szene`. Karte hält bei Kampf über den XP-Szenenwechsel an (`break if $scene != self`); ein Karten-Interpreter (`map_interpreter` = `Game.interpreter`). Engine-`Scene_Map` bleibt Fallback ohne XP-Quelle / bei totem Fiber | ✅ |
-| Scene_Menu (Item/Skill/Equip/Status/Save/End + PlayTime/Steps/Gold + Gesichter) | Esc-Menü: Gegenstand/Fertigkeit/Status, Speichern/Laden, Titel; Party-Panel mit **prozeduralen Gesichtern** (Farbe + Initialen + HP-Streifen, 20b-Nacharbeit) | ⚠️ Gesichter sind keine Bilddateien (Equip/Ausrüstung ist inzwischen vorhanden) |
+| Scene_Menu (Item/Skill/Equip/Status/Save/End + PlayTime/Steps/Gold + Gesichter) | **`XP::Scene_Menu` (072) mit den XP-Fenstern** (B-6): `Input::B` → `$game_temp.menu_calling` → `call_menu`. Das eingebaute Esc-Menü bleibt der Fallback ohne XP-Quelle. Menüpunkt „Speichern“ → `XP::Scene_Save`, „Beenden“ → `XP::Scene_End` | ✅ Ablauf kopflos geprüft (`rgss_ingame_test`); Esc-Menü bleibt als Fallback; Gesichter im XP-Fenster sind Bilddateien, im Engine-Fallback prozedural |
 | Scene_Item (Items außerhalb des Kampfs) | `XP::Scene_Item` aus den Defaults, Engine-`Scene_Item` als Fallback; Bestand über die übersetzte ID-Grenze | ⚠️ Sichtprüfung Windows offen |
 | Scene_Skill | Menüpunkt „Fertigkeit": Held → Fertigkeiten mit MP-Kosten und Beschreibung (nur Ansehen wie XP) | ⚠️ kein Anwenden außerhalb des Kampfes |
 | Scene_Equip | `XP::Scene_Equip` + `Window_EquipLeft/Right/Item` aus den Defaults; Ausrüstung in XP-Sicht (Integer-Indizes, vier nach `kind` getrennte Plätze), `weapon_set`/`armor_set` aus `classes[]`, `equippable?` über `Party.equipment_allowed?`. Engine-`Scene_Equip` bleibt Fallback | ✅ Fensterinhalt kopflos geprüft (`xp_submenu_test`); Pixel-Sichtprüfung Windows offen |
 | Scene_Status | `XP::Scene_Status` + `Window_Status` aus den Defaults (Name/Klasse/Level, HP/SP, ATK/PDEF/MDEF/EVA, EXP und Rest-EXP, Ausrüstung); Engine-`Scene_Status` bleibt Fallback | ✅ Fensterinhalt kopflos geprüft (`xp_submenu_test`); Pixel-Sichtprüfung Windows offen |
-| Scene_File / Save / Load | Slots im Menü | ✅ sinngemäß |
-| Scene_End (Beenden) | — | ❌ |
+| Scene_File / Save / Load | **`XP::Scene_Save`/`Scene_Load` + `Window_SaveFile` auf den Projekt-Slots** (B-6): Slot-Nummer statt `SaveN.rxdata`, Fenster zeigt Nummer/Karte/Spielzeit/Datum aus `Game_FileSystem`; gespeichert wird über `Game.save_game` (JSON im Projekt) | ✅ Ablauf kopflos geprüft; **bewusst anders:** ein Spielstand-Format (JSON), kein XP-Marshal |
+| Scene_End (Beenden) | **`XP::Scene_End` (080)**; „Zum Titel“ läuft über `Game.to_title!`, Fenster und Bestätigung sind XP | ✅ |
 | Scene_Battle | `XP::Scene_Battle` besitzt den Szenen-Lebenszyklus (`XPBattleBridge`, S8): Kampf aus `$game_temp`-Flags starten, in Frames warten, `battle_proc` mit XP-Code 0/1/2, zurück zur Karte. Simulation/Zeichnung: `battle.rb` (3D, A6-Mathematik) | ⚠️ 3D-Kampf statt 2D-Spriteset_Battle/Kampffenster (bewusst, A10); Sichtprüfung Windows offen |
 | Scene_Shop | — | ✅ `XP::Scene_Shop` aus den Defaults; `XPDialogBridge` bindet das Rechenmodul `Shop` an (A10: Engine-Dialog statt 2D-Fenster) |
 | Scene_Name (Namenseingabe) | — | ✅ `XP::Scene_Name` aus den Defaults; `XPDialogBridge` bindet `NameInput` an (A10: Engine-Dialog statt 2D-Fenster) |
 | Scene_Gameover | eigene Szene `Scene_Gameover` (Game-Over-Panel, Taste → Titel) | ✅ |
-| Scene_Debug | — | ❌ (kein Debug-Fenster; B8 setzt im Playtest nur `$DEBUG`, eigene Skripte können darauf reagieren) |
+| Scene_Debug | **`XP::Scene_Debug` (088)** über die `debug_calling`-Weiche aus 071 (F9 bei `$DEBUG`); B8 setzt im Playtest `$DEBUG` | ⚠️ Aufrufweg steht, Sichtprüfung Windows offen |
+
+**Bewegung und Karten-Takt (B-6).** Der Spieler wird jetzt von den
+Defaultscripts gefahren: `Input.dir4` → `move_right/left/up/down` →
+`update_move` (018–022), Tempo aus `move_speed` (1 → 0,9 m/s … 6 → 6,2 m/s,
+Shift ×1,9). In 3D gibt es keine Kacheln: die *Richtung* geht an die Physik
+(`Rune::Player.move_input`), die *Position* kommt aus der Physik zurück in
+`@x/@y/real_x/real_y`. XP-Sperren (Textfenster, laufender Interpreter,
+Bewegungsroute) frieren den Spieler über `hold_moving` ein. `XP::Scene_Map#update`
+fährt Karte, Interpreter, Auslöser und NPCs über `Game.update_map_step` — ein
+Takt, ein Interpreter. `encounter_disabled`/`menu_disabled`/`save_disabled`
+aus `$game_system` gelten unverändert. Abweichung (A10): Event-Auslöser kommen
+aus der Engine (Kachelgleichheit aus 022 greift nicht).
 
 **Standardtexte (`$data_system.words`).** XP hatte einen Teil der
 Beschriftungen fest in den Defaultscripts („New Game", „Play Time", „Buy",
@@ -261,7 +273,7 @@ projekt-eigenes 089, ist idempotent und legt eine `.bak` an;
 | `$data_skills/$data_states/$data_common_events` | ✅ (Hash über die IDs, 20a/20c) | ⚠️ bewusst anders: Zugriff über `$data_states['gift']` statt Index 1 |
 | `$data_classes/$data_weapons/$data_armors/$data_animations/$data_tilesets` | — | ❌ |
 | `Graphics/Input/Audio`, `Sprite/Window/Viewport/Bitmap` | ✅ | ⚠️ kein Bitmap-Dateiladen, kein freeze/transition, Audio ohne Pitch |
-| `$scene` + Szenen | ✅ (Scripts können Szenen stellen) | ⚠️ Engine-Takt statt eigener Hauptschleife |
+| `$scene` + Szenen | ✅ (Scripts können Szenen stellen; Menü/Speichern/Laden/Ende laufen seit B-6 über `XP::Scene_Menu`/`Scene_Save`/`Scene_Load`/`Scene_End`) | ⚠️ Engine-Takt statt eigener Hauptschleife (B-6: `XP::Scene_Map#update` fährt die Karte, ein Takt) |
 | Tilemap/Plane | — | ❌ bewusst (3D-Terrain ersetzt Kachel-Ebenen) |
 | XP-Defaultscripts (90 Dateien) direkt nutzbar | Manifest `game/engine/xp_manifest.rb` (S1): Reihenfolge, Stufen, Engine-Konflikte; 51 Klassenrümpfe laden isoliert, 38 brauchen RGSS-Grafik, 089 Main gesperrt; 000–004 durch Engine-Wrapper ersetzt, API-Vertrag in `tools/xp_contract_test.rb` (S2); Etappe 28: F11 zeigt alle 90 Defaults, Start lädt sie im Namensraum `XP`, Fehler im Backtrace-Fenster. **Der Spielablauf läuft jetzt aus den XP-Dateien**: `XP::Scene_Map` ist die Default-Karte, `XP::Scene_Battle` besitzt den Kampf-Lebenszyklus (`XPBattleBridge`), UI-Deferral für Menü/Titel/Text. Projekt-Overrides gewinnen (Defaults vor `Scripts.run_startup`) | ✅ Kern läuft (B-XP, S7/S8-Verzahnung). **Alle 90 Defaults stehen in der Projekt-`scripts.json`** (Vorlage + Demo, 92 Einträge); `XPScriptsImport.merge` ergänzt inkrementell und lässt vorhandene/überschriebene Defaults bytegleich. `XPBoot` besitzt das Laden, `Scripts.run_startup` evaluiert keine Defaults mehr (der zweite Durchlauf überschrieb die Brücken). Laden/Namenseingabe laufen über `Game_Temp` → `Scene_Map#call_shop/call_name` → `XP::Scene_Shop/Scene_Name` (`XPDialogBridge`). Offen: Windows-Sichtprüfung |
 

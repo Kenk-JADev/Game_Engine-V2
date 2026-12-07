@@ -229,6 +229,11 @@ int main(int argc, char** argv) {
         // Bei sim_paused, etwa während eines Kampfes, steht die Physik still;
         // Kamera und Ruby-Oberfläche laufen weiter.
         if (!app.sim_paused) {
+            // Ingame-RGSS: Fuehrt ein Script die Bewegung (Game_Player#update),
+            // nutzt die Physik dessen Wunschrichtung statt WASD - sonst wuerde
+            // die Engine zusaetzlich laufen (Ruckeln). Die Frische prueft
+            // Physics::update selbst: eine Richtung gilt nur fuer den Frame,
+            // in dem das Script sie gesetzt hat.
             physics.update(dt, in, camera.yaw, terrain);
         }
         camera.target = physics.position();

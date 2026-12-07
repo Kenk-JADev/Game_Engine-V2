@@ -10,6 +10,9 @@
 
 #include "math/math.h"
 #include "gfx/mesh_vertex.h"
+#include "gfx/model_loader.h"
+#include "gfx/draw_cmd.h"
+#include "gfx/draw_batch.h"
 #include "gfx/ui.h"
 #include "world/atlas.h"
 #include "world/terrain_limits.h"
@@ -23,26 +26,6 @@
 #include <chrono>
 
 namespace rune::gfx {
-
-struct DrawCmd {
-    math::Vec3 pos;
-    math::Vec3 size;
-    math::Vec3 rot;
-    math::Vec4 color;
-    int        tex;   // Index in die Texturliste, -1 = untexturiert
-    float      tile;  // Kachelgrösse in Metern (<=0: UV wie geliefert)
-};
-
-// C5: eine platzierte Modell-Instanz (Mesh-ID + Welt-Transform).
-struct MeshCmd {
-    int        mesh;  // Index in die Mesh-Liste
-    math::Vec3 pos;
-    math::Vec3 size;
-    math::Vec3 rot;
-    math::Vec4 color;
-    int        tex;
-    float      tile;
-};
 
 // Direct3D-11-Renderer: sammelt Box-Draws während eines Frames und zeichnet sie
 // danach in einem Rutsch (Ruby füllt die Draw-List).
@@ -68,6 +51,11 @@ public:
     // C5: Models/Scenery. Registriert ein Mesh (MeshVertex + uint32-Indizes)
     // und liefert eine ID; push_mesh platziert eine Instanz pro Frame.
     int  add_mesh(const std::vector<MeshVertex>& verts, const std::vector<uint32_t>& indices);
+    // 3D-Optimierung: Mesh registrieren, aber vorher aufbereiten (identische
+    // Vertices verschweissen, Degenerate entfernen, fehlende Normalen
+    // berechnen) und optional eine LOD-Stufe fuer die Ferne hinterlegen.
+    int  add_model(const ModelData& data, bool weld = true, int lod_mesh = -1,
+                   float lod_distance = 0.0f);
     void clear_meshes();
     void push_mesh(int mesh, const math::Vec3& pos, const math::Vec3& size,
                    const math::Vec3& rot, uint32_t rgb, int tex = -1, float tile = 0.0f);
@@ -154,6 +142,27 @@ public:
     const WaterSettings& water() const { return m_water; }
 
     int  draw_count() const { return static_cast<int>(m_cmds.size()); }
+
+    // --- 3D-Optimierung (Instanz-Zeichnen) -------------------------------
+    // Modelle mit gleichem Mesh und gleicher Textur werden als EINE
+    // DrawIndexedInstanced-Aufgabe gezeichnet (bis kMaxInstances Stueck).
+    // mesh_lod: optionale groebere Stufe desselben Modells, die ab
+    // lod_distance (Meter) genommen wird (0 = aus, immer mesh).
+    // instanced_draws()/lod_draws() sind Zaehler fuer Log, Tests und die
+    // Debug-Anzeige - ohne sie waere die Optimierung unsichtbar.
+    static constexpr int kMaxInstances = 64;
+
+    bool instancing_ready() const { return m_inst_vs && m_inst_ps && m_inst_world_cb && m_inst_params_cb; }
+    void set_mesh_lod(int mesh, int lod_mesh, float lod_distance);
+    void set_cull(bool on) { m_cull_on = on; }
+    bool cull() const { return m_cull_on; }
+    int  instanced_draws() const { return m_last_instanced_draws; }
+    int  lod_draws() const { return m_last_lod_draws; }
+    int  culled_draws() const { return m_last_culled; }
+    // Sichtbarkeit fuer Skripte (Rune::Gfx.visible?) und interne Pruefungen.
+    bool sphere_visible(const math::Vec3& center, float radius) const {
+        return model_sphere_in_view(view_frustum_from_vp(m_view_proj), center, radius);
+    }
 
     ID3D11Device* device() const { return m_device; }
     Ui&           ui() { return m_ui; }
@@ -293,9 +302,26 @@ private:
     ID3D11Buffer*            m_terrain_ib = nullptr;
 
     // C5: registrierte Meshes + platzierte Instanzen dieses Frames.
-    struct GpuMesh { ID3D11Buffer* vb = nullptr; ID3D11Buffer* ib = nullptr; int count = 0; };
+    struct GpuMesh {
+        ID3D11Buffer* vb = nullptr;
+        ID3D11Buffer* ib = nullptr;
+        int count = 0;
+        int lod_mesh = -1;
+        float lod_distance = 0.0f;
+    };
     std::vector<GpuMesh>     m_meshes;
     std::vector<MeshCmd>     m_mesh_cmds;
+
+    // 3D-Optimierung: Instanzpfad (vs/ps + zwei Konstantpuffer).
+    ID3D11VertexShader*      m_inst_vs = nullptr;
+    ID3D11PixelShader*       m_inst_ps = nullptr;
+    ID3D11Buffer*            m_inst_world_cb = nullptr;
+    ID3D11Buffer*            m_inst_params_cb = nullptr;
+    bool                     m_cull_on = true;
+    int                      m_last_instanced_draws = 0;
+    int                      m_last_lod_draws = 0;
+    int                      m_last_culled = 0;
+    void draw_mesh_instances();
 
     Ui                       m_ui;
     std::string              m_shot_path;

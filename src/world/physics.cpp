@@ -108,15 +108,45 @@ float Physics::terrain_floor(Vec3 pos, const Terrain& terrain) const {
     return floor_h;
 }
 
+// Ingame-RGSS: Wunschrichtung von aussen (Game_Player#update, move_route ...).
+// Werte -1..1, werden geklemmt. `run` entspricht Shift in RGSS (4-Dash?).
+void Physics::push_input(float forward, float side, bool run) {
+    m_has_external = true;
+    m_ext_fresh = true;
+    m_ext_fwd = std::clamp(forward, -1.0f, 1.0f);
+    m_ext_side = std::clamp(side, -1.0f, 1.0f);
+    m_ext_run = run;
+}
+
 void Physics::update(float dt, const core::InputState& in, float yaw, const Terrain& terrain) {
     dt = std::clamp(dt, 0.0f, 0.05f);
 
-    // --- Wunschrichtung aus WASD, relativ zur Blickrichtung
+    // --- Wunschrichtung: RGSS-Script (extern) hat Vorrang, sonst WASD.
     float fwd = 0.0f, side = 0.0f;
-    if (in.down('W')) fwd += 1.0f;
-    if (in.down('S')) fwd -= 1.0f;
-    if (in.down('D')) side += 1.0f;
-    if (in.down('A')) side -= 1.0f;
+    bool run = in.down(VK_SHIFT);
+    // Sobald ein Script die Bewegung fuehrt (external_input), gilt NUR noch
+    // seine Wunschrichtung - die Engine greift nie heimlich auf WASD zurueck,
+    // sonst liefe der Spieler mit W/A/S/D weiter, waehrend ein Dialog oder
+    // Menue die Steuerung hat. Eine Wunschrichtung gilt ausserdem genau fuer
+    // den Frame, in dem das Script sie gesetzt hat; ohne frischen Eintrag
+    // steht der Spieler (Taste losgelassen, Szene pausiert).
+    // Zurueck zu WASD geht es nur ueber clear_input (Script gibt die Fuehrung
+    // ab), z. B. wenn die RGSS-Karte ihre Szene verlaesst.
+    const bool external = m_has_external;
+    const bool frisch = m_ext_fresh;
+    m_ext_fresh = false;
+    if (external) {
+        const bool bewegen = frisch && !m_hold_moving;
+        fwd = bewegen ? m_ext_fwd : 0.0f;
+        side = bewegen ? m_ext_side : 0.0f;
+        run = frisch ? (run || m_ext_run) : false;
+    } else {
+        if (in.down('W')) fwd += 1.0f;
+        if (in.down('S')) fwd -= 1.0f;
+        if (in.down('D')) side += 1.0f;
+        if (in.down('A')) side -= 1.0f;
+        if (m_hold_moving) { fwd = 0.0f; side = 0.0f; }
+    }
 
     const float sy = std::sin(yaw);
     const float cy = std::cos(yaw);
@@ -131,9 +161,10 @@ void Physics::update(float dt, const core::InputState& in, float yaw, const Terr
     }
 
     float sp = speed;
-    if (in.down(VK_SHIFT)) sp *= run_multiplier;
+    if (run) sp *= run_multiplier;
     m_vel.x = wish.x * sp;
     m_vel.z = wish.z * sp;
+    m_wish = wish;
 
     // --- Sprung (Etappe 39): nur wenn die Karte manuelles Springen erlaubt.
     // Der Gate sitzt hier vor der Physik, weil Ruby erst danach tickt.

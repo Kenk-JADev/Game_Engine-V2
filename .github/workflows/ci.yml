@@ -92,6 +92,13 @@ jobs:
             -Isrc src/world/terrain.cpp tools/terrain_test.cpp -o terrain_test
           ./terrain_test
 
+      - name: 3D-Optimierung (Modelle, LOD, Zeichenbündel) prüfen
+        run: |
+          g++ -std=c++20 -O2 -Wall -Wextra -Werror \
+            -Wno-unused-parameter -Wno-missing-field-initializers \
+            -Isrc tools/model_optimize_test.cpp -o model_optimize_test
+          ./model_optimize_test
+
       - name: WAV-Leser und Pitch portabel prüfen (Etappe 21)
         run: |
           g++ -std=c++20 -O2 -Wall -Wextra -Werror -Isrc tools/wav_test.cpp -o wav_test
@@ -172,9 +179,27 @@ jobs:
         shell: pwsh
         run: echo "RUNE_MSYS_ROOT=${{ steps.msys2.outputs.msys2-location }}" >> $env:GITHUB_ENV
 
+      # Logs der Job-Schritte sind im Artefakt-Speicher oft nicht abrufbar
+      # (leere Antwort). Die letzte Fehlerzeile wandert darum als Annotation
+      # in die Oberflaeche - von dort laesst sich der Fehler diagnostizieren.
       - name: Bauen (Rune3D.exe + RuneEditor.exe)
         shell: pwsh
-        run: .\build.ps1 -Clean
+        run: |
+          $log = Join-Path $env:RUNNER_TEMP 'rune-bau.log'
+          try {
+            .\build.ps1 -Clean *>&1 | Tee-Object -FilePath $log
+          }
+          catch {
+            Write-Host "::error title=Windows-Bau::$($_.Exception.Message)"
+            # Die eigentliche Compilerzeile steht nur im Log (Artefaktspeicher
+            # ist hier nicht abrufbar). Sie wandert als zweite Annotation mit.
+            $zeilen = Get-Content $log -Tail 20 -ErrorAction SilentlyContinue
+            if ($zeilen) {
+              $text = (($zeilen -join "`n") -replace '%','%25') -replace "`r",'%0D' -replace "`n",'%0A'
+              Write-Host "::error title=Windows-Bau-Auszug::$text"
+            }
+            throw
+          }
 
       - name: Tests (C++-Logik, Windows-Dateien und Unicode-Pfade, Ruby-Brücken)
         shell: pwsh

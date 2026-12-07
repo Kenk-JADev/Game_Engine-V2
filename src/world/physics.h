@@ -46,6 +46,19 @@ public:
 
     void update(float dt, const core::InputState& in, float yaw, const Terrain& terrain);
 
+    // 3D-Optimierung / Ingame-RGSS: Windows-Taste oder RGSS-Script?
+    // Die Engine liest WASD standardmaessig selbst. Sobald ein RGSS-Script
+    // (XP::Game_Player#update) die Bewegung fuehren soll, setzt es die
+    // Wunschrichtung hier - dann gilt NUR sie (`external_input`), sonst
+    // weiterhin WASD. `hold_moving` friert die Bewegung ein (z. B. offenes
+    // Pause-Menue in RGSS), ohne die Physik (Gravitation) anzuhalten.
+    void push_input(float forward, float side, bool run);
+    void clear_input() { m_has_external = false; m_ext_fresh = false; m_ext_fwd = m_ext_side = 0.0f; m_ext_run = false; }
+    void set_hold_moving(bool hold) { m_hold_moving = hold; }
+    bool external_input() const { return m_has_external; }
+    bool holding() const { return m_hold_moving; }
+    math::Vec3 wish_direction() const { return m_wish; }
+
     math::Vec3 position() const { return m_pos; }
     void teleport(math::Vec3 p);
     // Spieler aus einem Kreis (XZ) um (cx,cz) herausschieben — NPC-Kollision.
@@ -76,6 +89,14 @@ private:
 
     math::Vec3 m_pos{0.0f, 0.0f, 0.0f};
     math::Vec3 m_vel{0.0f, 0.0f, 0.0f};
+    // Ingame-RGSS: extern gesetzte Wunschrichtung (siehe push_input).
+    math::Vec3 m_wish{0.0f, 0.0f, 0.0f};
+    bool  m_has_external = false;
+    bool  m_ext_fresh = false;   // Wunschrichtung stammt aus DIESEM Frame
+    float m_ext_fwd = 0.0f;
+    float m_ext_side = 0.0f;
+    bool  m_ext_run = false;
+    bool  m_hold_moving = false;
     bool  m_on_ground = false;
     float m_ground_h = 0.0f;
     std::vector<Aabb> m_solids;

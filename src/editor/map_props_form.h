@@ -3,6 +3,12 @@
 //  Allgemeine F2-Karteneigenschaften: nur geänderte Felder übernehmen.
 //  Ohne Win32, damit Encounter-Änderungen und gleichzeitig bearbeitete
 //  Eigenschaften keine unberührten Kartendaten überschreiben.
+//
+//  B-Optik: Der optionale "look"-Block (Bild-Effekte, game/engine/map_look.rb)
+//  hat bewusst KEIN Formularfeld - er wird von F2 aber garantiert nicht
+//  verworfen. Ein Karten-Speichern aus dem Editor darf die Optik einer Karte
+//  nicht stillschweigend löschen; genau das prüft
+//  tools/editor_workflow_test.cpp (Gegenprobe) und tools/sync_test.rb.
 // ============================================================================
 
 #include "editor/blocked_form.h"
@@ -439,6 +445,9 @@ inline MapPropsChanges map_props_apply(JsonValue& root, const MapPropsForm& befo
         changes.atmosphere = changes.changed = true;
     }
 
+    // B-Optik: "look" bleibt unangetastet stehen. Nur ein vorhandenes
+    // Nicht-Objekt (kaputte Handbearbeitung) wird wie bei bgm/sky gemeldet,
+    // nicht überschrieben - map_props_check lehnt den Dialog dann ab.
     if (blocked.changed) {
         if (!blocked.value.arr.empty()) root.set("blocked", blocked.value);
         else {

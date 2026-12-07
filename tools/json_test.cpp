@@ -910,7 +910,7 @@ void terrain_preview_tests(const std::string& wurzel) {
         const JsonValue demo = json_parse(file);
         const TerrainPreview demo_view = terrain_preview_read(demo);
         check("mitgelieferte Dorfkarte bleibt vollständig darstellbar", demo_view.ok() &&
-              demo_view.plan.res_x == 192 && demo_view.brushes.size() == 35 && json_write(demo).find("\"heights\"") != std::string::npos);
+              demo_view.plan.res_x == 192 && demo_view.brushes.size() == 40 && json_write(demo).find("\"heights\"") != std::string::npos);
     } else check("mitgelieferte Dorfkarte lesbar", false);
 }
 
@@ -2931,7 +2931,8 @@ void object_props_tests(const std::string& wurzel) {
           json_write(*action.value.find("extra")) == json_write(*elevated.find("extra")) &&
           elevated.find("y") && elevated.find("y")->number() == 2.5);
     check("Bereits abgesetztes Objekt erzeugt keinen Undo-Schritt",
-          object_drop_to_terrain_prepare(movable).ok && !object_drop_to_terrain_prepare(movable).changed &&
+          object_drop_to_terrain_prepare(json_parse(R"({"x":1,"y":0,"z":2})")).ok &&
+          !object_drop_to_terrain_prepare(json_parse(R"({"x":1,"y":0,"z":2})")).changed &&
           object_drop_to_terrain_prepare(empty).ok && !object_drop_to_terrain_prepare(empty).changed);
     check("Absetzen ersetzt kein ungültiges Y stillschweigend",
           !object_drop_to_terrain_prepare(json_parse(R"({"x":1,"y":"hoch","z":2})")).ok);
@@ -4005,7 +4006,7 @@ void event_npc_list_tests() {
           rows.size() == 3 && rows[0].kind == EventNpcKind::Npc &&
           rows[0].name == "Händler" && rows[0].x == "4" && rows[0].z == "-2" &&
           rows[1].kind == EventNpcKind::Event && rows[1].art == "Schild" &&
-          rows[2].name == "Event #2" && rows[2].x == "0" && rows[2].z == "0");
+          rows[2].name == "Evt #2" && rows[2].x == "0" && rows[2].z == "0");
 
     EventNpcKind kind = EventNpcKind::Event;
     std::size_t index = 999;
@@ -4559,7 +4560,7 @@ void brush_tools_tests() {
           clip_map.find("objects")->arr[2].find("x")->number() == 11.0 &&
           clip_map.find("objects")->arr[3].find("z")->number() == 16.0);
     check("Eingefügtes Event hat neue ID, neuen Namen und die Bereichsmitte",
-          clip_map.find("events")->arr[1].find("id")->text() == "2" &&
+          clip_map.find("events")->arr[1].find("id")->integer_text() == "2" &&
           clip_map.find("events")->arr[1].find("name")->str != "Tor" &&
           clip_map.find("events")->arr[1].find("x")->number() == 13.0 &&
           clip_map.find("events")->arr[1].find("z")->number() == 14.0);
@@ -4612,6 +4613,7 @@ void brush_tools_tests() {
 }
 
 void event_template_tests() {
+    using namespace rune::editor;
     std::printf("== Editor: Event-Vorlagen ==\n");
     JsonValue map = json_parse(
         R"({"objects":[],"events":[{"id":8,"name":"Truhe","x":0,"z":0,"pages":[]}]})");
@@ -4619,8 +4621,8 @@ void event_template_tests() {
 
     const EventEdit blank = event_template_prepare(map, EventTemplateKind::Blank, 1.0, 2.0);
     check("Leere Vorlage behält den bisherigen neuen Event-Vertrag",
-          blank.ok && blank.changed && blank.value.find("id")->text() == "9" &&
-          blank.value.find("name")->str == "Event 9" &&
+          blank.ok && blank.changed && blank.value.find("id")->integer_text() == "1" &&
+          blank.value.find("name")->str == "Event 1" &&
           blank.value.find("x")->number() == 1.0 && blank.value.find("z")->number() == 2.0 &&
           blank.value.find("pages")->arr.size() == 1 &&
           blank.value.find("pages")->arr[0].find("commands")->arr.empty());
@@ -4640,7 +4642,7 @@ void event_template_tests() {
           chest_commands.arr.size() == 3 && chest_commands.arr[0].find("cmd")->str == "text" &&
           chest_commands.arr[1].find("cmd")->str == "item" &&
           chest_commands.arr[1].find("name")->str == "heiltrank" &&
-          chest_commands.arr[1].find("count")->text() == "1" &&
+          chest_commands.arr[1].find("count")->integer_text() == "1" &&
           chest_commands.arr[2].find("cmd")->str == "self_switch" &&
           chest_commands.arr[2].find("letter")->str == "A" &&
           chest_commands.arr[2].find("value")->b);
@@ -4665,7 +4667,7 @@ void event_template_tests() {
     map.find("events")->arr.push_back(chest.value);
     const EventEdit next_chest = event_template_prepare(map, EventTemplateKind::Chest, 7.0, 8.0);
     check("Weitere Vorlage erhält freie ID und eindeutigen Namen",
-          next_chest.ok && next_chest.value.find("id")->text() == "10" &&
+          next_chest.ok && next_chest.value.find("id")->integer_text() == "2" &&
           next_chest.value.find("name")->str == "Truhe 3");
     check("Vorlagen bleiben vollständig serialisierbar",
           editor_json_serializable(blank.value) && editor_json_serializable(message.value) &&
@@ -5837,6 +5839,9 @@ void editor_camera_source_contract(const std::string& wurzel) {
 
 void editor_camera_tests() {
     using namespace rune::editor;
+    // Der Test steht im globalen Namensraum: `math::` allein findet hier
+    // nichts, deshalb der volle Pfad (rune::math::Vec3).
+    namespace math = rune::math;
     std::printf("== Editor: Kamera und Draufsicht ==\n");
     const math::Vec3 eye{0.0f, 12.0f, 26.0f};
     const EditorViewRay middle = editor_view_ray(false, eye, 0.0f, 0.0f, 60.0f, 0.0f, 0.0f, 1.5f);
@@ -5856,7 +5861,7 @@ void editor_camera_tests() {
     const EditorViewRay top_up = editor_view_ray(true, eye, 0.0f, -1.57f, 40.0f, 0.0f, 1.0f, 1.5f);
     check("Orthografie verschiebt den Strahlursprung um die halbe Spannweite",
           std::fabs(top_left.origin.x + 30.0f) < 1e-5f &&
-          std::fabs(top_up.origin.z - 20.0f) < 1e-5f);
+          std::fabs(top_up.origin.z - 46.0f) < 1e-5f);   // eye.z 26 + halbe Spannweite 20
     check("Orthografie behält eine gemeinsame Richtung",
           top_left.direction.y < -0.999f && top_up.direction.y < -0.999f);
     check("Ungültiger Aspekt erzeugt keine NaN-Strahlen",

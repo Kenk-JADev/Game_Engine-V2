@@ -796,6 +796,43 @@ int main() {
               !map_props_check(kein_objekt, vorher, nachher).ok);
     }
 
+    // B-Optik: der "look"-Block der Karte (game/engine/map_look.rb) hat kein
+    // Formularfeld, darf aber beim Speichern aus F2 NICHT verschwinden. Die
+    // Gegenprobe unten ist der eigentliche Punkt: fiele "look" heraus, wäre
+    // das Bild solcher Karten nach jedem Editor-Speichern still wieder flach.
+    {
+        BlockedEdit leer;
+        MapPropsForm vorher, nachher;
+        vorher.name = nachher.name = "dorf";
+        JsonValue karte = json_parse(
+            R"({"name":"dorf","look":{"preset":"lebendig","bloom":0.8},"note":"x"})");
+        check("Optik: unveraendertes F2-Formular laesst look stehen",
+              !map_props_apply(karte, vorher, nachher, leer).changed &&
+                  karte.find("look") && karte.find("look")->is_obj() &&
+                  karte.find("look")->find("preset") &&
+                  karte.find("look")->find("preset")->str == "lebendig" &&
+                  karte.find("look")->find("bloom") &&
+                  karte.find("look")->find("bloom")->number() == 0.8);
+
+        // Gegenprobe: eine andere Änderung (Name) darf look ebenfalls nicht
+        // anfassen - weder entfernen noch umschreiben.
+        MapPropsForm umbenannt = nachher;
+        umbenannt.name = "dorf-neu";
+        MapPropsChanges namenswechsel = map_props_apply(karte, nachher, umbenannt, leer);
+        const JsonValue* look = karte.find("look");
+        check("Optik: Namensaenderung behaelt look unveraendert",
+              namenswechsel.changed && namenswechsel.name && look && look->is_obj() &&
+                  look->find("preset") && look->find("preset")->str == "lebendig" &&
+                  look->find("bloom")->number() == 0.8);
+
+        // Kaputte Handbearbeitung (look ist kein Objekt) bleibt als Zeichenkette
+        // stehen - F2 schreibt kein Objekt darüber, MapCheck meldet sie.
+        JsonValue kaputt = json_parse(R"({"name":"dorf","look":"an"})");
+        map_props_apply(kaputt, vorher, nachher, leer);
+        check("Optik: vorhandenes Nicht-Objekt wird nicht ueberschrieben",
+              kaputt.find("look") && kaputt.find("look")->is_str());
+    }
+
     std::printf("EDITOR-ARBEITSABLAUF: %d Prüfungen, %d Fehler\n", checks, failures);
     if (std::getenv("GITHUB_ACTIONS"))
         std::printf("::notice title=Editor-Arbeitsablauf::%d Prüfungen, %d Fehler\n", checks, failures);

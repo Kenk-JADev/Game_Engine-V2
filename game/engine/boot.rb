@@ -33,6 +33,7 @@ require 'state'
 require 'save_state' # A9: RGSS-Anteil im Spielstand ($game_system/Screen/Bilder)
 require 'issues'
 require 'mapcheck'   # Etappe 19a: Karten-Daten prüfen (Regeln wie im Editor)
+require 'map_look'   # B-Optik: "look" der Karte -> Post-Kette (Bloom/Vignette/...)
 require 'passage'    # Etappe 19k.3: Passierbarkeit (Block-Zonen + Hindernisse)
 require 'characters' # A7: Spieler/Event/Figur als gemeinsame Adresse (XP 111/122/202)
 require 'operands'   # A7: Helden-/Gegner-/Figurwerte als Operand (XP 122)
@@ -73,6 +74,9 @@ require 'xp_boot'    # A8/B-1: XP-Game_*-Defaultscripts (005-022) + 3D-Brücken
 require 'xp_interpreter' # A8/B-2: XP::Interpreter (063-069) als RGSS-Befehlsausführung
 require 'xp_command_bridge' # A8/B-2: JSON->RGSS-Brücke zur XP-Befehlsausführung
 require 'xp_scenes'  # A8/B-3: XP::Scene_* (023-062 + 070-088) + XPSceneBridge
+require 'rgss_figure' # Ingame-RGSS: Tempo/Richtung/Koerper einer Figur
+require 'xp_ingame_bridge' # Ingame-RGSS: Game_Player faehrt die Engine-Physik
+require 'xp_menu_bridge'   # Ingame-RGSS: Menue/Speichern/Laden aus XP-Fenstern
 require 'pick'
 require 'prefabs'
 require 'map_objects'
