@@ -324,8 +324,11 @@ if ARGV[0] == '--playtest-child'
         Game.map['look'].nil? && Rune::Gfx.post.nil?
       end
       check('Karten-Optik: Menü schaltet die Effekte ab und wieder an') do
+        # Auf einer Karte MIT look prüfen - 'start' hat keine, da wäre die
+        # Kette ohnehin aus (der Test würde nichts zeigen).
+        Game.change_map(PLAYTEST_MAP)
         Game.set_look_aus(true)
-        aus = Rune::Gfx.post.nil?
+        aus = Rune::Gfx.post.nil? && Game.look_aus?
         Game.set_look_aus(false)
         aus && Rune::Gfx.post.is_a?(Hash) && !Game.look_aus?
       end
@@ -383,33 +386,41 @@ if ARGV[0] == '--playtest-child'
       end
       check('kein Fehler im Laufzeit-Log') { Rune::Log.errors.empty? }
     when 'dorf_look'
-      # Der echte Demo-Start (Welt01, look = lebendig): Post-Kette an, Menü-
-      # Abschaltung aus/an, und die Wahl landet in system.json.
+      # Der echte Demo-Start (Welt01, look = lebendig) in einer eigenen
+      # Temp-Kopie: Post-Kette an, Menü-Abschaltung aus/an, und die Wahl
+      # landet in system.json. Bewusst NICHT im Repo-Projekt, weil dieser
+      # Kindprozess sonst projekte/dorf/saves/slot1.json überschreibt.
+      # Die Kopie heißt Optik_*, gestartet wird sie über RUNE_PROJECT - im
+      # Spiel erwartet: die System-Startkarte der Demo (welt01).
       check('Demo-Projekt startet im Spiel') do
-        Game.instance_variable_get(:@mode) == :game && Game.map_id == 'welt01'
+        Game.instance_variable_get(:@mode) == :game && Game.map_id == 'welt01' &&
+          $project_name.to_s.start_with?('Optik_')
       end
+      # Der Renderer wird von der Attrappe nur gemerkt; ob das Bild wirklich
+      # anders aussieht, zeigt erst der Windows-/D3D-Lauf.
       check('look der Demo-Karte ergibt eine Post-Einstellung') do
         Game.map['look'].is_a?(Hash) && Rune::Gfx.post.is_a?(Hash) &&
           Rune::Gfx.post['bloom'] == true && Rune::Gfx.post['color'] == true &&
-          Rune::Gfx.post.key?('saturation')
+          Rune::Gfx.post.key?('saturation') && !Game.look_aus?
       end
       check('Abschalten setzt die Post-Kette auf nil') do
-        Game.set_look_aus(true) == false && Rune::Gfx.post.nil? && Game.look_aus?
+        aus = Game.set_look_aus(true)
+        aus == false && Rune::Gfx.post.nil? && Game.look_aus?
       end
       check('Einschalten stellt dieselbe Optik wieder her') do
-        vorher = { 'bloom' => true, 'color' => true }
-        wieder = Game.set_look_aus(false) && Rune::Gfx.post
-        wieder.is_a?(Hash) && vorher.all? { |k, v| wieder[k] == v }
+        an = Game.set_look_aus(false)
+        post = Rune::Gfx.post
+        an == true && post.is_a?(Hash) && post['bloom'] == true && post['color'] == true
       end
       check('Wahl steht dauerhaft in system.json (nicht im Spielstand)') do
+        # system.json liegt unter Rune::ROOT/projekte/<name>/data; Project::BASE
+        # zeigt dorthin (Rune::ROOT ist im Kindprozess das Temp-Verzeichnis).
+        path = File.join(Project.data_path($project_name), 'system.json')
         Game.set_look_aus(true)
-        sys = JSON.parse(File.read(File.join(Project.data_path('dorf'), 'system.json'),
-                                   encoding: 'UTF-8'))
-        gesetzt = sys['look_off'] == true
+        gesetzt = JSON.parse(File.read(path, encoding: 'UTF-8'))['look_off'] == true
         Game.set_look_aus(false)
-        nachher = JSON.parse(File.read(File.join(Project.data_path('dorf'), 'system.json'),
-                                      encoding: 'UTF-8'))
-        gesetzt && nachher['look_off'] == false
+        nachher = JSON.parse(File.read(path, encoding: 'UTF-8'))['look_off']
+        gesetzt && nachher == false
       end
       check('kein Fehler im Laufzeit-Log') { Rune::Log.errors.empty? }
     when 'battle_save'
@@ -893,7 +904,13 @@ Dir.mktmpdir('rune-laufzeit-') do |root|
   # Karten {"preset": "lebendig"}. Hier wird nur geprüft, dass der Block bis
   # zur Post-Einstellung durchkommt und die Abschaltung greift - das Bild
   # selbst braucht D3D (Windows-Job/manuell).
-  env = playtest_env.call('dorf', nil)
+  #
+  # Eigene Kopie von projekte/dorf: dieser Kindprozess schaltet die Optik um
+  # und schreibt dabei system.json - im Elternprozess würde er sonst den
+  # Demo-Spielstand projekte/dorf/saves/slot1.json überschreiben.
+  look_project = 'Optik_' + PLAYTEST_PROJECT
+  FileUtils.cp_r(File.join(repo, 'projekte', 'dorf'), File.join(root, 'projekte', look_project))
+  env = playtest_env.call(look_project, nil)
   out, err, status = Open3.capture3(env, RbConfig.ruby, '-EUTF-8', File.expand_path(__FILE__),
                                     '--playtest-child', root, 'dorf_look')
   ok = status.success? && out.include?('PLAYTEST-KIND OK (0 Fehler)')
