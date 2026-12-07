@@ -179,9 +179,17 @@ jobs:
         shell: pwsh
         run: echo "RUNE_MSYS_ROOT=${{ steps.msys2.outputs.msys2-location }}" >> $env:GITHUB_ENV
 
+      # Logs der Job-Schritte sind im Artefakt-Speicher oft nicht abrufbar
+      # (leere Antwort). Die letzte Fehlerzeile wandert darum als Annotation
+      # in die Oberflaeche - von dort laesst sich der Fehler diagnostizieren.
       - name: Bauen (Rune3D.exe + RuneEditor.exe)
         shell: pwsh
-        run: .\build.ps1 -Clean
+        run: |
+          try { .\build.ps1 -Clean }
+          catch {
+            Write-Host "::error title=Windows-Bau::$($_.Exception.Message)"
+            throw
+          }
 
       - name: Tests (C++-Logik, Windows-Dateien und Unicode-Pfade, Ruby-Brücken)
         shell: pwsh
