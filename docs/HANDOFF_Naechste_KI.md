@@ -4,9 +4,28 @@
 zuerst und vollständig. `ROADMAP.md`, `BACKLOG.md`, `architecture.md` und
 `XP_VERGLEICH.md` sind Nachschlagewerke, keine Lesepflicht.
 
-**Stand-Commit: `5a942e3` auf `arena/7a6b40d2-game-engine-v2` (PR #4) —
+**Stand-Commit: `04e6667` auf `arena/7a6b40d2-game-engine-v2` (PR #4) —
 CI 4/4 grün (Repo-Hygiene, Ruby-Engine, C++-Logik, Windows-Bau inkl. WARP und
 UI-Smoke). Die Windows-Sichtprüfung von Hand bleibt offen (siehe unten).**
+
+**Startzeit + Karten-Optik (Etappe B-Start / B-Optik).** Kurzfassung:
+
+* Start: `game/engine/sounds.rb` und `textures.rb` rechnen ihre Klänge/Bilder
+  jetzt byte-identisch, aber ~1,6 s statt ~2,7 s beim Kaltstart; Titel erneut
+  betreten 18 ms statt 230 ms (`@registered`/`@built`, Musik blockweise,
+  Zeilenpuffer). Gegenprobe: **`tools/texture_gen_test.rb`** (neu) vergleicht
+  alle acht Texturen und die 8-s-Musik gegen eine unabhängige Referenz des
+  alten Rechenwegs.
+* Karten-Optik: neuer optionaler `"look"`-Block der Karte
+  (`game/engine/map_look.rb`, Presets `natuerlich/lebendig/warm/kalt/nacht/
+  traum/film/aus`) schaltet Bloom/Vignette/Farbe/AO/SMAA/Tiefe ein; Menü
+  „Bild-Effekte an/aus" (`Game.toggle_look!`), Wahl als `look_off` in
+  `system.json`. Ohne `look` bleibt das Bild wie bisher. Tests:
+  `tools/map_look_test.rb` (neu), `tools/sync_test.rb`,
+  `tools/editor_workflow_test.cpp` (F2 behält den Block, mit Gegenprobe),
+  `tools/runtime_boot_test.rb` (Szenarien `selected` und `dorf_look`).
+* Offen (Backlog): Formularfeld „Optik" in F2, Modell-Cache (C14),
+  Klang-/Textur-Erzeugung nach C++ ziehen.
 
 **Ingame in 100 % RGSS (B-6), 3D-Optimierung (C14) und der C++-Anteil
 der RGSS-Steuerung.** Kurzfassung:
