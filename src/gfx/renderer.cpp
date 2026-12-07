@@ -15,7 +15,8 @@
 #include "gfx/smaa_reference.h"
 #include "gfx/smaa_area_tex.h"
 #include "gfx/smaa_search_tex.h"
-#include "gfx/renderer.h"   // 3D-Optimierung: Meshes, Instanzpfad
+#include "gfx/model_optimize.h"   // 3D-Optimierung: Verschweissen/LOD/Normalen
+#include "gfx/renderer.h"         // 3D-Optimierung: Meshes, Instanzpfad
 
 using namespace rune::core;
 using namespace rune::math;
@@ -2482,9 +2483,11 @@ int Renderer::add_mesh(const std::vector<MeshVertex>& verts, const std::vector<u
 // gfx/model_optimize.h (kopflos getestet).
 int Renderer::add_model(const ModelData& data, bool weld, int lod_mesh, float lod_distance) {
     ModelData work = data;
-    ModelFixResult fix;
-    fix.welded = weld ? model_weld_vertices(work) : 0;
-    fix.dropped = model_drop_degenerate(work);
+    // Nur die Aufbereitung selbst ist hier wichtig (Zahlen fuer Log/Tests
+    // liefert model_prepare in gfx/model_optimize.h) - kein ungenutztes
+    // Zwischenobjekt, das -Wunused-but-set-variable reizen wuerde.
+    if (weld) model_weld_vertices(work);
+    model_drop_degenerate(work);
     bool has_normals = false;
     for (const MeshVertex& v : work.verts) {
         if (v.nrm.x != 0.0f || v.nrm.y != 0.0f || v.nrm.z != 0.0f) { has_normals = true; break; }
